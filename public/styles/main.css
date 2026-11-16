@@ -143,6 +143,7 @@ legend { font-weight: 600; padding: 0 6px; }
 .medium { width: min(760px, 100%); margin: 0 auto; }
 .page-head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
 .page-head p { margin: 0; }
+.page-head h1, .page-head h2 { margin-bottom: 0; }
 .stack > * + * { margin-top: 16px; }
 
 .hero {
@@ -182,7 +183,8 @@ legend { font-weight: 600; padding: 0 6px; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
 .facts div { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px; text-align: center; }
 .facts strong { display: block; font-size: 1.2rem; }
-.recipe-columns { display: grid; grid-template-columns: 1fr 1.6fr; gap: 24px; align-items: start; }
+.recipe-columns { display: grid; grid-template-columns: 1fr 1.6fr; gap: 24px; align-items: start; margin-bottom: 20px; }
+.recipe-columns .card + .card { margin-top: 0; }
 @media (max-width: 760px) { .recipe-columns { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr 1fr 1fr; } }
 .recipe-columns ul, .recipe-columns ol { padding-left: 20px; margin: 0; }
 .recipe-columns li { margin-bottom: 8px; white-space: pre-line; }

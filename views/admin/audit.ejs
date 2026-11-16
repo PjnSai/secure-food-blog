@@ -20,8 +20,8 @@
             <tr class="<%= e.flagged ? "flagged" : "" %>">
               <td><%= formatDateTime(e.created_at) %></td>
               <td class="mono"><%= e.action %><% if (e.flagged) { %> <span class="badge badge-red">flag</span><% } %></td>
-              <td><%= e.actor_handle ? "@" + e.actor_handle : "—" %></td>
-              <td><%= e.target_handle ? "@" + e.target_handle : (e.target_id ? e.target_id.slice(0, 8) + "…" : "—") %></td>
+              <td><%= e.actor_handle ? "@" + e.actor_handle : "-" %></td>
+              <td><%= e.target_handle ? "@" + e.target_handle : (e.target_id ? e.target_id.slice(0, 8) + "..." : "-") %></td>
               <td class="mono small"><%= Object.keys(e.details || {}).length ? JSON.stringify(e.details) : "" %></td>
               <td class="mono small"><%= e.ip_address || "" %></td>
             </tr>

@@ -23,3 +23,18 @@ test("only server-generated file names are ever used as paths", () => {
   assert.ok(!isStoredImageName("3f2504e0-4f89-41d3-9a0c-0305e82c3301.html"));
   assert.ok(!isStoredImageName("..\\..\\.env"));
 });
+
+test("GPS/EXIF metadata is removed from JPEG photos", async () => {
+  const { stripJpegMetadata } = await import("../../utils/images.js");
+  const seg = (marker, body) => Buffer.concat([Buffer.from([0xff, marker]), Buffer.from([(body.length + 2) >> 8, (body.length + 2) & 255]), body]);
+  const exif = seg(0xe1, Buffer.from("Exif\0\0GPS 52.6309N 1.2974E"));
+  const jfif = seg(0xe0, Buffer.from("JFIF\0"));
+  const scan = Buffer.from([0xff, 0xda, 0x00, 0x02, 1, 2, 3, 0xff, 0xd9]);
+  const photo = Buffer.concat([Buffer.from([0xff, 0xd8]), jfif, exif, scan]);
+  const cleaned = stripJpegMetadata(photo);
+  assert.ok(!cleaned.includes("GPS"));
+  assert.ok(cleaned.includes("JFIF"));
+  assert.ok(cleaned.subarray(-scan.length).equals(scan));
+  const broken = Buffer.from([0xff, 0xd8, 0x00, 0x01]);
+  assert.equal(stripJpegMetadata(broken), broken, "malformed files are left alone, not crashed on");
+});

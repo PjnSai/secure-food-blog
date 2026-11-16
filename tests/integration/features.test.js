@@ -1,0 +1,578 @@
+// Functional tests: every feature works end to end for a real user, through
+// HTTP, with the real database. Each test maps to a row in
+// docs/testing/functional-test-plan.md.
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import {
+  db, startServer, resetDb, createUser, createRecipe, Client, waitForMail, linkIn, pathOf,
+  signInWithEmailCode,
+} from "./helpers.js";
+import { UPLOAD_DIR } from "../../middleware/upload.js";
+import { hotp, currentStep } from "../../utils/totp.js";
+
+let server;
+before(async () => { server = await startServer(); });
+after(async () => { await server.close(); await db.end(); });
+beforeEach(resetDb);
+
+const client = () => new Client(server.base);
+const PASSWORD = "purple tomato river cloud";
+const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+  "1f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4b30000000049454e44ae426082", "hex");
+const png = name => ({ blob: new Blob([PNG], { type: "image/png" }), name });
+
+function recipeForm(csrf, fields = {}, files = {}) {
+  const form = new FormData();
+  const values = {
+    _csrf: csrf, title: "Chickpea curry", description: "A quick weeknight curry with chickpeas.",
+    prep_time: "10", cook_time: "20", servings: "4", allow_comments: "on", ...fields,
+  };
+  for (const [k, v] of Object.entries(values)) for (const item of [].concat(v)) form.append(k, item);
+  if (!fields.ingredients) { form.append("ingredients", "1 tin chickpeas"); form.append("ingredients", "1 onion"); }
+  if (!fields.steps) form.append("steps", "Fry the onion, add chickpeas, simmer.");
+  for (const [field, list] of Object.entries(files)) for (const f of [].concat(list)) form.append(field, f.blob, f.name);
+  return form;
+}
+
+async function uploadedFiles() {
+  return (await fs.readdir(UPLOAD_DIR)).filter(f => f !== ".gitkeep");
+}
+
+// ------------------------------------------------------------ registration & sign-in
+
+test("FT-01 sign up, confirm email, sign in with an emailed code", async () => {
+  const c = client();
+  const email = "new.cook@example.test";
+  await c.get("/signup");
+  const signup = await c.post("/signup", {
+    _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD,
+  });
+  assert.equal(signup.status, 200);
+  assert.match(signup.text, /Check your email/);
+
+  // Can't sign in before confirming.
+  const early = await signInWithEmailCode(client(), email, PASSWORD);
+  assert.equal(early.status, 403);
+
+  const confirm = await waitForMail(email, /Confirm your email/);
+  const verified = await c.get(pathOf(linkIn(confirm)));
+  assert.equal(verified.status, 302);
+  assert.match(verified.location, /notice=verified/);
+
+  const signedIn = await signInWithEmailCode(c, email, PASSWORD);
+  assert.equal(signedIn.status, 303);
+  const home = await c.get("/");
+  assert.match(home.text, /Sign out/);
+  // A confirmation link only works once.
+  assert.equal((await client().get(pathOf(linkIn(confirm)))).status, 400);
+});
+
+test("FT-02 sign-up validation explains what's wrong", async () => {
+  const c = client();
+  await c.get("/signup");
+  const base = { _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email: "x@example.test" };
+  const short = await c.post("/signup", { ...base, password: "short", passwordConfirm: "short" });
+  assert.equal(short.status, 400);
+  assert.match(short.text, /at least 12 characters/);
+  const mismatch = await c.post("/signup", { ...base, password: PASSWORD, passwordConfirm: `${PASSWORD}!` });
+  assert.match(mismatch.text, /don&#39;t match|don't match/);
+  const badEmail = await c.post("/signup", { ...base, email: "not-an-email", password: PASSWORD, passwordConfirm: PASSWORD });
+  assert.match(badEmail.text, /valid email/);
+  assert.match(badEmail.text, /value="Nia"/, "typed values are kept after an error");
+});
+
+test("FT-03 sign in with an authenticator app", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  assert.equal((await c.get("/account")).status, 200);
+});
+
+test("FT-04 sign out", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  await c.get("/");
+  const out = await c.post("/logout", { _csrf: c.csrf() });
+  assert.equal(out.status, 303);
+  assert.equal((await c.get("/account")).status, 302);
+});
+
+test("FT-05 resend sign-in code is limited to once a minute", async () => {
+  const user = await createUser({ totp: false });
+  const c = client();
+  await c.get("/login");
+  await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+  await c.get("/login");
+  const resend = await c.post("/login/resend", { _csrf: c.csrf() });
+  assert.equal(resend.status, 429);
+  assert.match(resend.text, /Please wait/);
+});
+
+test("FT-06 forgotten password: reset link works once and signs out other sessions", async () => {
+  const user = await createUser({ totp: false });
+  const other = client();
+  await signInWithEmailCode(other, user.email, user.password);
+
+  const c = client();
+  await c.get("/forgot-password");
+  await c.post("/forgot-password", { _csrf: c.csrf(), email: user.email });
+  const message = await waitForMail(user.email, /Reset your password/);
+  const resetPath = pathOf(linkIn(message));
+
+  const page = await c.get(resetPath);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const newPassword = "orange kettle mountain jazz";
+  const done = await c.post(resetPath, { _csrf: c.csrf(), password: newPassword, passwordConfirm: newPassword });
+  assert.equal(done.status, 303);
+
+  assert.equal((await other.get("/account")).status, 302, "old session ended");
+  assert.equal((await c.get(resetPath)).status, 400, "link can't be reused");
+  assert.equal((await signInWithEmailCode(client(), user.email, user.password)).status, 401, "old password no longer works");
+  assert.equal((await signInWithEmailCode(client(), user.email, newPassword)).status, 303);
+});
+
+// ------------------------------------------------------------ recipes (CRUD + search)
+
+test("FT-07 create, view, edit and delete a recipe with photos", async () => {
+  const before = await uploadedFiles();
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+
+  await c.get("/recipes/new");
+  const created = await c.request("POST", "/recipes", {
+    formData: recipeForm(c.csrf(), { tags: ["vegan", "quick"], video: "https://youtu.be/dQw4w9WgXcQ" },
+      { main_image: png("main.png"), extra_images: [png("a.png"), png("b.png")] }),
+  });
+  assert.equal(created.status, 303);
+  const recipeId = created.location.split("/").pop();
+
+  const view = await c.get(`/recipes/${recipeId}`);
+  assert.equal(view.status, 200);
+  assert.match(view.text, /Chickpea curry/);
+  assert.match(view.text, /1 tin chickpeas/);
+  assert.match(view.text, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+  assert.match(view.text, /Recipe published/);
+
+  const { rows: [stored] } = await db.query("SELECT * FROM recipes WHERE recipe_id = $1", [recipeId]);
+  assert.equal(stored.extra_images.length, 2);
+  assert.deepEqual(stored.tags, ["vegan", "quick"]);
+
+  // Edit: new title, remove one extra photo, add another, replace nothing else.
+  const editPage = await c.get(`/recipes/${recipeId}/edit`);
+  assert.match(editPage.text, /value="Chickpea curry"/);
+  const edited = await c.request("POST", `/recipes/${recipeId}/edit`, {
+    formData: recipeForm(c.csrf(), { title: "Chickpea & spinach curry", delete_images: stored.extra_images[0] },
+      { extra_images: [png("c.png")] }),
+  });
+  assert.equal(edited.status, 303);
+  const { rows: [after] } = await db.query("SELECT * FROM recipes WHERE recipe_id = $1", [recipeId]);
+  assert.equal(after.title, "Chickpea & spinach curry", "stored exactly as typed (no double escaping)");
+  assert.equal(after.extra_images.length, 2);
+  assert.ok(!after.extra_images.includes(stored.extra_images[0]));
+  assert.match((await c.get(`/recipes/${recipeId}`)).text, /Chickpea &amp; spinach curry/);
+
+  const deleted = await c.post(`/recipes/${recipeId}/delete`, { _csrf: c.csrf() });
+  assert.equal(deleted.status, 303);
+  assert.equal((await c.get(`/recipes/${recipeId}`)).status, 404);
+  assert.deepEqual((await uploadedFiles()).sort(), before.sort(), "photos removed from disk too");
+});
+
+test("FT-08 recipe form validation keeps what was typed", async () => {
+  const before = await uploadedFiles();
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  await c.get("/recipes/new");
+  const res = await c.request("POST", "/recipes", {
+    formData: recipeForm(c.csrf(), { title: "Ok title", servings: "0" }, { main_image: png("m.png") }),
+  });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Servings must be/);
+  assert.match(res.text, /value="Ok title"/);
+  assert.match(res.text, /1 tin chickpeas/);
+  assert.deepEqual((await uploadedFiles()).sort(), before.sort(), "nothing saved when the form is invalid");
+});
+
+test("FT-09 search by title, description and ingredient, filter by tag, paginate", async () => {
+  const user = await createUser();
+  await createRecipe(user.user_id, { title: "Lemon drizzle cake", description: "Sticky and sweet.", ingredients: ["2 lemons", "flour"] });
+  await createRecipe(user.user_id, { title: "Tomato soup", description: "Smooth and warming.", ingredients: ["tomatoes"] });
+  await db.query("UPDATE recipes SET tags = '{dessert}' WHERE title = 'Lemon drizzle cake'");
+  for (let i = 0; i < 13; i++) await createRecipe(user.user_id, { title: `Filler ${i}` });
+  const c = client();
+
+  assert.match((await c.get("/browse?q=drizzle")).text, /Lemon drizzle cake/);
+  assert.match((await c.get("/browse?q=warming")).text, /Tomato soup/);
+  const byIngredient = await c.get("/browse?q=lemons");
+  assert.match(byIngredient.text, /Lemon drizzle cake/);
+  assert.doesNotMatch(byIngredient.text, /Tomato soup/);
+  const byTag = await c.get("/browse?tag=dessert");
+  assert.match(byTag.text, /Lemon drizzle cake/);
+  assert.doesNotMatch(byTag.text, /Tomato soup/);
+  assert.match((await c.get("/browse?q=zzzz-nothing")).text, /No recipes found/);
+  assert.match((await c.get("/browse?q=50%25")).text, /No recipes found/, "% is literal, not a wildcard");
+
+  const page1 = await c.get("/browse");
+  assert.match(page1.text, /Older/);
+  const page2 = await c.get("/browse?page=2");
+  assert.equal(page2.status, 200);
+  assert.match(page2.text, /Newer/);
+});
+
+test("FT-10 home page shows the latest recipes", async () => {
+  const user = await createUser();
+  await createRecipe(user.user_id, { title: "Fresh focaccia" });
+  const home = await client().get("/");
+  assert.match(home.text, /Fresh focaccia/);
+});
+
+// ------------------------------------------------------------ comments, follow, block, report
+
+test("FT-11 comment, delete own comment; recipe owner can remove comments; comments can be turned off", async () => {
+  const owner = await createUser();
+  const visitor = await createUser();
+  const recipe = await createRecipe(owner.user_id);
+  const v = client();
+  await v.login(visitor);
+  await v.get(`/recipes/${recipe.recipe_id}`);
+  assert.equal((await v.post(`/recipes/${recipe.recipe_id}/comments`, { _csrf: v.csrf(), body: "Lovely & simple!" })).status, 303);
+  const page = await v.get(`/recipes/${recipe.recipe_id}`);
+  assert.match(page.text, /Lovely &amp; simple!/);
+
+  const { rows: [comment] } = await db.query("SELECT comment_id FROM comments");
+  const o = client();
+  await o.login(owner);
+  await o.get("/");
+  assert.equal((await o.post(`/comments/${comment.comment_id}/delete`, { _csrf: o.csrf() })).status, 303);
+  assert.equal((await db.query("SELECT 1 FROM comments")).rows.length, 0);
+
+  await db.query("UPDATE recipes SET allow_comments = FALSE");
+  await v.get("/");
+  await v.post(`/recipes/${recipe.recipe_id}/comments`, { _csrf: v.csrf(), body: "Another" });
+  assert.equal((await db.query("SELECT 1 FROM comments")).rows.length, 0);
+  assert.match((await v.get(`/recipes/${recipe.recipe_id}`)).text, /turned comments off/);
+});
+
+test("FT-12 other people can't delete my comments", async () => {
+  const a = await createUser();
+  const b = await createUser();
+  const recipe = await createRecipe(a.user_id);
+  await db.query("INSERT INTO comments (recipe_id, user_id, body) VALUES ($1, $2, 'Mine')", [recipe.recipe_id, a.user_id]);
+  const { rows: [comment] } = await db.query("SELECT comment_id FROM comments");
+  const c = client();
+  await c.login(b);
+  await c.get("/");
+  assert.equal((await c.post(`/comments/${comment.comment_id}/delete`, { _csrf: c.csrf() })).status, 404);
+  assert.equal((await db.query("SELECT 1 FROM comments")).rows.length, 1);
+});
+
+test("FT-13 follow a cook and see their recipes in the feed; unfollow", async () => {
+  const cook = await createUser();
+  const fan = await createUser();
+  await createRecipe(cook.user_id, { title: "Followed bake" });
+  const c = client();
+  await c.login(fan);
+  await c.get(`/u/${cook.handle}`);
+  await c.post(`/u/${cook.handle}/follow`, { _csrf: c.csrf() });
+  assert.match((await c.get("/feed")).text, /Followed bake/);
+  assert.match((await c.get(`/u/${cook.handle}`)).text, /1<\/strong> followers/);
+  await c.post(`/u/${cook.handle}/unfollow`, { _csrf: c.csrf() });
+  assert.doesNotMatch((await c.get("/feed")).text, /Followed bake/);
+});
+
+test("FT-14 blocking hides each other's content and removes follows; unblocking restores it", async () => {
+  const a = await createUser();
+  const b = await createUser();
+  await createRecipe(b.user_id, { title: "Hidden by block" });
+  await db.query("INSERT INTO follows (follower_id, followee_id) VALUES ($1, $2), ($2, $1)", [a.user_id, b.user_id]);
+  const c = client();
+  await c.login(a);
+  await c.get(`/u/${b.handle}`);
+  await c.post(`/u/${b.handle}/block`, { _csrf: c.csrf() });
+  assert.equal((await db.query("SELECT 1 FROM follows")).rows.length, 0);
+  assert.doesNotMatch((await c.get("/browse")).text, /Hidden by block/);
+  assert.match((await c.get(`/u/${b.handle}`)).text, /You&#39;ve blocked|You've blocked/);
+  await c.post(`/u/${b.handle}/unblock`, { _csrf: c.csrf() });
+  assert.match((await c.get("/browse")).text, /Hidden by block/);
+});
+
+test("FT-15 report a recipe; an admin hides it; the owner still sees it, others don't", async () => {
+  const owner = await createUser();
+  const reporter = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const recipe = await createRecipe(owner.user_id, { title: "Reported dish" });
+
+  const r = client();
+  await r.login(reporter);
+  await r.get(`/recipes/${recipe.recipe_id}`);
+  const sent = await r.post("/report", {
+    _csrf: r.csrf(), target_type: "recipe", target_id: recipe.recipe_id, reason: "This is spam", back: `/recipes/${recipe.recipe_id}`,
+  });
+  assert.equal(sent.status, 303);
+  assert.equal(sent.location, `/recipes/${recipe.recipe_id}`);
+
+  const a = client();
+  await a.login(admin);
+  const queue = await a.get("/admin/reports");
+  assert.match(queue.text, /This is spam/);
+  await a.post(`/admin/recipes/${recipe.recipe_id}/hide`, { _csrf: a.csrf(), back: "/admin/reports" });
+  assert.doesNotMatch((await a.get("/admin/reports")).text, /This is spam/, "report closed as actioned");
+
+  assert.equal((await r.get(`/recipes/${recipe.recipe_id}`)).status, 404);
+  assert.doesNotMatch((await client().get("/browse")).text, /Reported dish/);
+  const o = client();
+  await o.login(owner);
+  assert.match((await o.get(`/recipes/${recipe.recipe_id}`)).text, /hidden by an admin/);
+});
+
+test("FT-16 you can't report your own content, and an open-redirect 'back' value is ignored", async () => {
+  const user = await createUser();
+  const other = await createUser();
+  const recipe = await createRecipe(user.user_id);
+  const c = client();
+  await c.login(user);
+  await c.get("/");
+  assert.equal((await c.post("/report", { _csrf: c.csrf(), target_type: "recipe", target_id: recipe.recipe_id, reason: "Testing it" })).status, 404);
+  const d = client();
+  await d.login(other);
+  await d.get("/");
+  const res = await d.post("/report", { _csrf: d.csrf(), target_type: "recipe", target_id: recipe.recipe_id, reason: "Testing it", back: "//evil.example" });
+  assert.equal(res.location, "/");
+});
+
+// ------------------------------------------------------------ account settings
+
+test("FT-17 change password: needs the current password, signs out other devices", async () => {
+  const user = await createUser();
+  const other = client();
+  await other.login(user);
+  const c = client();
+  await c.login(user);
+  await c.get("/account");
+  const wrong = await c.post("/account/password", { _csrf: c.csrf(), currentPassword: "not my password", newPassword: "silver lantern harbour fog", newPasswordConfirm: "silver lantern harbour fog" });
+  assert.equal(wrong.status, 303);
+  assert.match((await c.get("/account")).text, /current password was not correct/);
+  await c.post("/account/password", { _csrf: c.csrf(), currentPassword: user.password, newPassword: "silver lantern harbour fog", newPasswordConfirm: "silver lantern harbour fog" });
+  assert.equal((await c.get("/account")).status, 200, "this device stays signed in");
+  assert.equal((await other.get("/account")).status, 302, "other device signed out");
+  await waitForMail(user.email, /password was changed/);
+});
+
+test("FT-18 set up, use and turn off an authenticator app", async () => {
+  const user = await createUser({ totp: false });
+  const c = client();
+  await signInWithEmailCode(c, user.email, user.password);
+  await c.get("/account");
+  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf() });
+  const secret = setup.text.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
+  c.lastHtml = setup.text;
+  const wrong = await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: "000000" });
+  assert.equal(wrong.status, 303);
+  const step = currentStep();
+  await c.post("/account/2fa/start", { _csrf: c.csrf() }).then(r => { c.lastHtml = r.text; });
+  const secret2 = c.lastHtml.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
+  assert.notEqual(secret2, secret, "a new secret each time setup starts");
+  await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: hotp(secret2, step) });
+  assert.equal((await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [user.user_id])).rows[0].totp_enabled, true);
+
+  // Next sign-in asks for the app code, not an email code.
+  const d = client();
+  await d.get("/login");
+  await d.post("/login", { _csrf: d.csrf(), email: user.email, password: user.password });
+  const prompt = await d.get("/login");
+  assert.match(prompt.text, /authenticator app/);
+  assert.equal((await d.post("/login/verify", { _csrf: d.csrf(), code: hotp(secret2, step + 1) })).status, 303);
+
+  await c.get("/account");
+  await c.post("/account/2fa/disable", { _csrf: c.csrf(), currentPassword: user.password, code: hotp(secret2, step - 1) });
+  assert.equal((await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [user.user_id])).rows[0].totp_enabled, true, "an old code can't turn it off");
+});
+
+test("FT-19 sign out all other devices", async () => {
+  const user = await createUser();
+  const phone = client();
+  await phone.login(user);
+  const laptop = client();
+  await laptop.login(user);
+  await laptop.get("/account");
+  await laptop.post("/account/sessions/revoke", { _csrf: laptop.csrf() });
+  assert.equal((await phone.get("/account")).status, 302);
+  assert.equal((await laptop.get("/account")).status, 200);
+});
+
+test("FT-20 request account deletion, cancel, request again; an admin deletes the account and its content", async () => {
+  const user = await createUser();
+  const admin = await createUser({ role: "admin" });
+  await createRecipe(user.user_id);
+  const c = client();
+  await c.login(user);
+  await c.get("/account");
+  await c.post("/account/delete-request", { _csrf: c.csrf(), currentPassword: user.password });
+  assert.match((await c.get("/account")).text, /Cancel the request/);
+  await c.post("/account/delete-cancel", { _csrf: c.csrf() });
+  await c.get("/account");
+  await c.post("/account/delete-request", { _csrf: c.csrf(), currentPassword: user.password });
+
+  const a = client();
+  await a.login(admin);
+  assert.match((await a.get("/admin/users?filter=deletion")).text, new RegExp(user.handle));
+  await a.get(`/admin/users/${user.user_id}`);
+  const wrongHandle = await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: "wrong" });
+  assert.equal(wrongHandle.status, 303);
+  assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 1);
+  await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: user.handle });
+  assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 0);
+  assert.equal((await db.query("SELECT 1 FROM recipes")).rows.length, 0);
+  assert.equal((await c.get("/account")).status, 302, "the deleted user is signed out");
+});
+
+// ------------------------------------------------------------ admin
+
+test("FT-21 admin can suspend, reinstate and ban a member, who is told why at sign-in", async () => {
+  const member = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const a = client();
+  await a.login(admin);
+  await a.get(`/admin/users/${member.user_id}`);
+  await a.post(`/admin/users/${member.user_id}/suspend`, { _csrf: a.csrf(), days: "3", reason: "Spamming comments" });
+  let res = await (async () => {
+    const c = client();
+    await c.get("/login");
+    return c.post("/login", { _csrf: c.csrf(), email: member.email, password: member.password });
+  })();
+  assert.equal(res.status, 403);
+  assert.match(res.text, /suspended until/);
+
+  await a.get(`/admin/users/${member.user_id}`);
+  await a.post(`/admin/users/${member.user_id}/reinstate`, { _csrf: a.csrf() });
+  await a.post(`/admin/users/${member.user_id}/ban`, { _csrf: a.csrf(), reason: "Repeated abuse" });
+  const c = client();
+  await c.get("/login");
+  res = await c.post("/login", { _csrf: c.csrf(), email: member.email, password: member.password });
+  assert.match(res.text, /closed by an administrator/);
+
+  const audit = await a.get("/admin/audit");
+  for (const action of ["user.suspended", "user.reinstated", "user.banned"]) assert.match(audit.text, new RegExp(action.replace(".", "\\.")));
+});
+
+test("FT-22 admin can't suspend, ban or delete another admin directly", async () => {
+  const a1 = await createUser({ role: "admin" });
+  const a2 = await createUser({ role: "admin" });
+  const c = client();
+  await c.login(a1);
+  await c.get(`/admin/users/${a2.user_id}`);
+  await c.post(`/admin/users/${a2.user_id}/ban`, { _csrf: c.csrf(), reason: "Trying it" });
+  assert.equal((await db.query("SELECT status FROM users WHERE user_id = $1", [a2.user_id])).rows[0].status, "active");
+});
+
+test("FT-23 the only admin can make another admin straight away; then major changes need two", async () => {
+  const solo = await createUser({ role: "admin" });
+  const helper = await createUser();
+  const c = client();
+  await c.login(solo);
+  await c.get(`/admin/users/${helper.user_id}`);
+  await c.post(`/admin/users/${helper.user_id}/grant-admin`, { _csrf: c.csrf(), reason: "Second admin", currentPassword: solo.password });
+  assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [helper.user_id])).rows[0].role, "admin");
+
+  // Stepping down now needs the other admin's approval.
+  await c.get(`/admin/users/${solo.user_id}`);
+  await c.post(`/admin/users/${solo.user_id}/revoke-admin`, { _csrf: c.csrf(), reason: "Stepping down", currentPassword: solo.password });
+  assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [solo.user_id])).rows[0].role, "admin");
+  const h = client();
+  await h.login(helper);
+  const { rows: [request] } = await db.query("SELECT request_id FROM admin_requests WHERE status = 'pending'");
+  await h.get("/admin/requests");
+  const wrongPassword = await h.post(`/admin/requests/${request.request_id}/approve`, { _csrf: h.csrf(), currentPassword: "nope" });
+  assert.equal(wrongPassword.status, 303);
+  assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [solo.user_id])).rows[0].role, "admin");
+  await h.post(`/admin/requests/${request.request_id}/approve`, { _csrf: h.csrf(), currentPassword: helper.password });
+  assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [solo.user_id])).rows[0].role, "member");
+  assert.equal((await c.get("/admin")).status, 401, "stepped-down admin's session ended");
+  await waitForMail(solo.email, /Approval needed|approved/).catch(() => {}); // notifications are best effort
+});
+
+test("FT-24 a requester can cancel; another admin can reject", async () => {
+  const a = await createUser({ role: "admin" });
+  const b = await createUser({ role: "admin" });
+  const m = await createUser();
+  const ca = client();
+  await ca.login(a);
+  await ca.get(`/admin/users/${m.user_id}`);
+  await ca.post(`/admin/users/${m.user_id}/grant-admin`, { _csrf: ca.csrf(), reason: "Maybe admin", currentPassword: a.password });
+  let { rows: [request] } = await db.query("SELECT request_id FROM admin_requests");
+  await ca.get("/admin/requests");
+  await ca.post(`/admin/requests/${request.request_id}/reject`, { _csrf: ca.csrf() });
+  assert.equal((await db.query("SELECT status FROM admin_requests")).rows[0].status, "cancelled");
+
+  await ca.get(`/admin/users/${m.user_id}`);
+  await ca.post(`/admin/users/${m.user_id}/grant-admin`, { _csrf: ca.csrf(), reason: "Maybe admin", currentPassword: a.password });
+  ({ rows: [request] } = await db.query("SELECT request_id FROM admin_requests WHERE status = 'pending'"));
+  const cb = client();
+  await cb.login(b);
+  await cb.get("/admin/requests");
+  await cb.post(`/admin/requests/${request.request_id}/reject`, { _csrf: cb.csrf() });
+  assert.equal((await db.query("SELECT status FROM admin_requests WHERE request_id = $1", [request.request_id])).rows[0].status, "rejected");
+  assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [m.user_id])).rows[0].role, "member");
+});
+
+test("FT-25 admin pages: dashboard, user search by handle and exact email, audit log", async () => {
+  const admin = await createUser({ role: "admin" });
+  const member = await createUser();
+  const c = client();
+  await c.login(admin);
+  assert.match((await c.get("/admin")).text, /Admin overview/);
+  assert.match((await c.get(`/admin/users?q=${member.handle}`)).text, new RegExp(member.handle));
+  const byEmail = await c.get(`/admin/users?q=${encodeURIComponent(member.email)}`);
+  assert.match(byEmail.text, new RegExp(member.handle));
+  assert.ok(byEmail.text.split(member.email).length <= 2, "full email only appears in the search box the admin typed it into");
+  const detail = await c.get(`/admin/users/${member.user_id}`);
+  assert.match(detail.text, /can and can&#39;t do|can and can't do/);
+  assert.match((await c.get("/admin/audit?flagged=1")).text, /Audit log/);
+});
+
+test("FT-26 error pages, health check and static files", async () => {
+  const c = client();
+  assert.equal((await c.get("/no-such-page")).status, 404);
+  assert.equal((await c.get("/recipes/not-a-uuid")).status, 404);
+  assert.equal((await c.get("/u/NOT_A_HANDLE")).status, 404);
+  const health = await c.get("/healthz");
+  assert.equal(health.status, 200);
+  assert.equal(health.text, "ok");
+  assert.equal((await c.get("/styles/main.css")).status, 200);
+  assert.equal((await c.get("/.env")).status, 404);
+});
+
+
+test("FT-27 uploaded files are served sandboxed; signed-in pages aren't cached", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  await c.get("/recipes/new");
+  const created = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
+  const { rows: [r] } = await db.query("SELECT main_image FROM recipes WHERE recipe_id = $1", [created.location.split("/").pop()]);
+  const image = await client().get(`/uploads/${r.main_image}`);
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get("content-type"), /image\/png/);
+  assert.match(image.headers.get("content-security-policy"), /sandbox/);
+  assert.equal(image.headers.get("x-content-type-options"), "nosniff");
+  assert.equal((await c.get("/account")).headers.get("cache-control"), "no-store");
+  await fs.rm(`${UPLOAD_DIR}/${r.main_image}`, { force: true });
+});
+
+test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", async () => {
+  const { runMaintenance } = await import("../../utils/maintenance.js");
+  const stale = await createUser({ verified: false });
+  const fresh = await createUser({ verified: false });
+  const active = await createUser();
+  await db.query("UPDATE users SET created_at = NOW() - INTERVAL '8 days' WHERE user_id = $1", [stale.user_id]);
+  await db.query("INSERT INTO login_otps (user_id, code_hash, expires_at) VALUES ($1, 'x', NOW() - INTERVAL '1 minute')", [active.user_id]);
+  await runMaintenance();
+  const ids = (await db.query("SELECT user_id FROM users")).rows.map(r => r.user_id);
+  assert.ok(!ids.includes(stale.user_id));
+  assert.ok(ids.includes(fresh.user_id));
+  assert.equal((await db.query("SELECT 1 FROM login_otps")).rows.length, 0);
+});

@@ -17,3 +17,26 @@ export function detectImageType(buffer) {
 // Stored files always have a server-generated name: a UUID plus a known
 // extension. Anything else (e.g. "../../index.js") is never used as a path.
 export const isStoredImageName = name => typeof name === "string" && FILENAME_RE.test(name);
+
+// Removes EXIF/XMP metadata (APP1 segments) from a JPEG. Phone photos often
+// contain the GPS location where they were taken, which would otherwise be
+// published with the recipe. Returns the original buffer if it isn't a
+// well-formed JPEG, so a bad file can never crash the upload.
+export function stripJpegMetadata(buffer) {
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return buffer;
+  const parts = [buffer.subarray(0, 2)];
+  let i = 2;
+  while (i + 4 <= buffer.length) {
+    if (buffer[i] !== 0xff) return buffer;
+    const marker = buffer[i + 1];
+    if (marker === 0xda) { // start of scan: the rest is image data
+      parts.push(buffer.subarray(i));
+      return Buffer.concat(parts);
+    }
+    const length = buffer.readUInt16BE(i + 2);
+    if (length < 2 || i + 2 + length > buffer.length) return buffer;
+    if (marker !== 0xe1) parts.push(buffer.subarray(i, i + 2 + length)); // drop APP1 only
+    i += 2 + length;
+  }
+  return buffer;
+}

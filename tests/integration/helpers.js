@@ -8,6 +8,7 @@ import { hashPassword } from "../../utils/passwords.js";
 import { encrypt } from "../../utils/crypto.js";
 import { generateSecret, hotp, currentStep } from "../../utils/totp.js";
 import app from "../../index.js";
+import { outbox } from "../../utils/mailer.js";
 
 export { db };
 export const UA = "IntegrationTest/1.0";
@@ -29,7 +30,7 @@ export async function resetDb() {
 }
 
 let counter = 0;
-export async function createUser({ role = "member", status = "active", password = "purple tomato river cloud", verified = true } = {}) {
+export async function createUser({ role = "member", status = "active", password = "purple tomato river cloud", verified = true, totp = true } = {}) {
   counter += 1;
   const email = `user${counter}.${Date.now()}@example.test`;
   const firstName = "Test";
@@ -39,10 +40,10 @@ export async function createUser({ role = "member", status = "active", password 
   const { rows } = await db.query(
     `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc, password_hash,
                         role, status, email_verified, totp_secret_enc, totp_enabled)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE) RETURNING *`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
     [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
       await hashPassword(password, config.pepper), role, status, verified,
-      encrypt(secret, config.encryptionKey, "users.totp_secret")],
+      totp ? encrypt(secret, config.encryptionKey, "users.totp_secret") : null, totp],
   );
   return { ...rows[0], email, password, secret, lastStep: -1 };
 }
@@ -135,4 +136,32 @@ export function sessionCookie(client) {
 
 export function textOnly(html) {
   return html.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
+}
+
+// Emails are sent in the background; in tests they are collected in the
+// mailer's outbox. Waits for the newest message to `to` matching `subject`.
+export async function waitForMail(to, subject, { after = 0, timeoutMs = 4000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = outbox.filter(m => m.to === to && subject.test(m.subject) && m.at >= after).pop();
+    if (found) return found;
+    await new Promise(r => setTimeout(r, 25));
+  }
+  throw new Error(`No email to ${to} matching ${subject}`);
+}
+
+export const linkIn = message => message.text.match(/https?:\/\/\S+/)[0];
+export const codeIn = message => message.text.match(/\b(\d{6})\b/)[1];
+
+// Path part of a link from an email (tests talk to a random port).
+export const pathOf = link => new URL(link).pathname;
+
+export async function signInWithEmailCode(c, email, password) {
+  const started = Date.now();
+  await c.get("/login");
+  const step1 = await c.post("/login", { _csrf: c.csrf(), email, password });
+  if (step1.status !== 303) return step1;
+  const message = await waitForMail(email, /sign-in code/, { after: started });
+  await c.get("/login");
+  return c.post("/login/verify", { _csrf: c.csrf(), code: codeIn(message) });
 }

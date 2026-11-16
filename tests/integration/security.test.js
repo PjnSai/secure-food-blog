@@ -3,10 +3,11 @@
 // docs/testing/security-test-plan.md.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import bcrypt from "bcrypt";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UPLOAD_DIR } from "../../middleware/upload.js";
+import { config } from "../../config.js";
+import { hashCode } from "../../utils/passwords.js";
 import {
   db, startServer, resetDb, createUser, createRecipe, Client, sessionCookie, textOnly,
 } from "./helpers.js";
@@ -123,7 +124,7 @@ test("ST-08 email one-time code is required after the password", async () => {
   const page = await c.get("/account");
   assert.equal(page.status, 302, "not signed in yet after the password alone");
 
-  await db.query("UPDATE login_otps SET code_hash = $1 WHERE user_id = $2", [await bcrypt.hash("123456", 10), user.user_id]);
+  await db.query("UPDATE login_otps SET code_hash = $1 WHERE user_id = $2", [hashCode("123456", config.pepper), user.user_id]);
   await c.get("/login");
   const wrong = await c.post("/login/verify", { _csrf: c.csrf(), code: "654321" });
   assert.equal(wrong.status, 401);
@@ -149,14 +150,14 @@ test("ST-09 authenticator codes cannot be replayed", async () => {
   assert.equal((await d.post("/login/verify", { _csrf: d.csrf(), code })).status, 401);
 });
 
-test("ST-10 passwords and personal data are not stored in plain text", async () => {
+test("ST-10 passwords, personal data and 2FA secrets are not stored in plain text", async () => {
   const user = await createUser();
   const { rows } = await db.query("SELECT * FROM users WHERE user_id = $1", [user.user_id]);
   const stored = JSON.stringify(rows[0]);
   assert.ok(!stored.includes(user.email));
   assert.ok(!stored.includes(user.password));
   assert.ok(!stored.includes(user.secret));
-  assert.match(rows[0].password_hash, /^\$2[aby]\$12\$/);
+  assert.match(rows[0].password_hash, /^scrypt\$32768\$8\$3\$/);
 });
 
 // ------------------------------------------------------------ session hijacking

@@ -2,13 +2,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { hashPassword, verifyPassword, passwordProblem, isPwned, BCRYPT_COST } from "../../utils/passwords.js";
+import {
+  hashPassword, verifyPassword, passwordProblem, isPwned, needsRehash, hashCode, checkCode, SCRYPT,
+} from "../../utils/passwords.js";
 
 const pepper = "unit-test-pepper-unit-test-pepper";
 
-test("hash is salted bcrypt and verifies only the right password", async () => {
+test("hash is salted scrypt and verifies only the right password", async () => {
   const hash = await hashPassword("correct horse battery staple", pepper);
-  assert.match(hash, new RegExp(`^\\$2[aby]\\$${BCRYPT_COST}\\$`));
+  assert.match(hash, new RegExp(`^scrypt\\$${SCRYPT.N}\\$${SCRYPT.r}\\$${SCRYPT.p}\\$`));
+  assert.ok(!hash.includes("correct horse"));
   assert.equal(await verifyPassword("correct horse battery staple", hash, pepper), true);
   assert.equal(await verifyPassword("correct horse battery stapl", hash, pepper), false);
   assert.notEqual(await hashPassword("correct horse battery staple", pepper), hash, "salt makes each hash unique");
@@ -19,7 +22,7 @@ test("the pepper is required: same password with another pepper fails", async ()
   assert.equal(await verifyPassword("correct horse battery staple", hash, "a-different-pepper-value-123456"), false);
 });
 
-test("passwords longer than 72 bytes still use every character (bcrypt limit fixed)", async () => {
+test("long passwords use every character", async () => {
   const base = "a".repeat(80);
   const hash = await hashPassword(`${base}X`, pepper);
   assert.equal(await verifyPassword(`${base}Y`, hash, pepper), false);
@@ -57,4 +60,23 @@ test("breach check ignores padding rows and unknown hashes", async () => {
 test("breach check fails closed when the service is down", async () => {
   await assert.rejects(isPwned("anything", { fetchImpl: fakeFetch("", false) }), /try again/);
   await assert.rejects(isPwned("anything", { fetchImpl: async () => { throw new Error("offline"); } }), /try again/);
+});
+
+test("hashes made with older settings are flagged for upgrade", async () => {
+  assert.equal(needsRehash(await hashPassword("purple tomato river cloud", pepper)), false);
+  assert.equal(needsRehash("scrypt$16384$8$1$c2FsdA==$aGFzaA=="), true);
+});
+
+test("malformed stored hashes never verify", async () => {
+  for (const bad of ["", "plain-text-password", "$2b$12$abc", "scrypt$1$1$1$$"]) {
+    assert.equal(await verifyPassword("anything", bad, pepper), false);
+  }
+});
+
+test("one-time codes are stored as keyed hashes", () => {
+  const stored = hashCode("123456", pepper);
+  assert.notEqual(stored, "123456");
+  assert.equal(checkCode("123456", stored, pepper), true);
+  assert.equal(checkCode("123457", stored, pepper), false);
+  assert.equal(checkCode("123456", stored, "another-pepper-value-123456789012"), false);
 });

@@ -1,0 +1,49 @@
+# Roadmap
+
+Where the project is and what comes next.
+
+## Done
+
+- [x] Core blog: registration, sign-in, search, add/edit/delete recipes
+- [x] Mitigations for account enumeration, session hijacking, SQL injection, XSS and CSRF
+- [x] Clickjacking and denial-of-service protection
+- [x] Encryption at rest, salted and peppered password hashing, two-factor sign-in
+- [x] Comments, following, blocking, reporting, account settings
+- [x] Admin role with moderation, audit log and two-admin approval
+- [x] Unit, functional and security tests; CI with dependency audit
+- [x] Production configuration: TLS checks, proxy support, health check, graceful shutdown
+
+## Next: deploy
+
+1. **Hosting.** Pick a Node host (e.g. Render, Railway, Fly.io) and a managed
+   PostgreSQL (e.g. Neon, Supabase, the host's own). Set the environment variables
+   from `.env.example` with `NODE_ENV=production`, `TRUST_PROXY=1`, `DB_SSL=require`.
+2. **Database setup.** Run `db/schema.sql` and `db/roles.sql` as the owner account;
+   give `blog_app` a strong password; use `blog_app` in `DATABASE_URL`.
+3. **Email.** Move from a Gmail app password to a transactional SMTP provider
+   (e.g. Resend, Postmark, Amazon SES) with SPF, DKIM and DMARC set up on your domain.
+4. **Photo storage.** Most hosts wipe local files on redeploy. Move uploads to
+   object storage (e.g. Cloudflare R2, S3) behind `middleware/upload.js`.
+5. **Edge protection.** Put the site behind a CDN/WAF (e.g. Cloudflare) for
+   large-scale DDoS protection and caching of static files.
+6. **First admin.** Run `npm run create-admin -- you@example.com` once on the server.
+
+## Later: hardening
+
+- Shared rate-limit store (PostgreSQL table or Redis) if running more than one server
+- Re-encode uploaded images (strip all metadata, normalise format)
+- Scheduled audit-log retention job run by the database owner (e.g. keep 1 year,
+  remove IP addresses after 90 days)
+- Automatic completion of account-deletion requests after a grace period
+- Key rotation procedure for `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` and `PEPPER`
+- Passkeys (WebAuthn) as a sign-in option
+- Recovery codes for authenticator-app users
+- Content Security Policy violation reporting endpoint
+- Moderator role (between member and admin) if the community grows
+
+## Later: features
+
+- Change email address (with confirmation to both old and new addresses)
+- Ratings and saved/favourite recipes
+- Ingredient-based search suggestions
+- Recipe drafts

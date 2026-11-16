@@ -1,222 +1,241 @@
 # Security design
 
-This document explains how each protection works, so that it can be checked and
+This document explains how each protection works, so it can be checked and
 demonstrated. It is public on purpose: the site's safety does not depend on its
 design being secret (Kerckhoffs's principle). The only secrets are the values in
 `.env`.
 
-## Principles followed
+See also: [OWASP Top 10 mapping](owasp-top-10.md) and the [test plans](testing/).
 
-- **Defence in depth.** Every major threat has at least two independent defences,
-  so one failing doesn't expose the system. Examples: CSRF (token + Origin check +
-  SameSite cookie); access control (route check + ownership condition inside the
-  SQL + database role limits).
-- **Fail closed.** Missing or weak secrets stop the app from starting. If the
-  breached-password service is down, the password is not accepted. If the rate
-  limiter's table fills up, requests are refused rather than unlimited.
+## Principles
+
+- **Defence in depth.** Each major threat has at least two independent defences.
+  CSRF: token + Origin check + SameSite cookie. Access control: route check +
+  ownership condition inside the SQL + database role limits.
+- **Fail closed.** Missing or weak secrets stop the app starting. If the
+  breached-password service is down, the password isn't accepted. If the rate
+  limiter's table fills up, requests are refused. Unexpected crashes exit so the
+  host restarts a clean process.
 - **Least privilege.** Members, admins and the database account each get only what
-  they need (see *Roles*). The app's database login cannot change tables or edit
-  the audit log.
+  they need. The app's database login can't change tables or edit the audit log.
 - **Separation of duties.** Once there are two admins, admin changes need two
   people. Creating the first admin needs server access, not website access.
-- **Usable security (KISS).** Strong rules where risk is high, low friction
-  elsewhere: length-based passwords instead of symbol rules, codes by email or app,
-  a clear "what this role can do" panel for admins.
-- **Data minimisation.** No phone numbers. Public profile handles are random.
-  Record ids are random UUIDs. Personal data is encrypted. Admins only see masked
-  emails.
+- **Usable security.** Strong rules where the risk is high, low friction elsewhere:
+  length-based passwords instead of symbol rules, sign-in codes by email or app,
+  clear messages, and a "what this role can do" panel for admins.
+- **Data minimisation.** No phone numbers; random public handles and record ids;
+  personal data encrypted; admins only see masked emails; photo GPS data removed;
+  unconfirmed sign-ups deleted after 7 days.
 
 ## The five core vulnerabilities
 
 ### 1. Account enumeration
 
-An attacker tries to learn which emails have accounts.
+An attacker tries to find out which emails have accounts.
 
 | Place | What the site does |
 |---|---|
-| Sign in | One message for unknown email, wrong password and paused account. If the email doesn't exist, the server still runs a bcrypt check against a dummy hash so the response takes the same time. |
-| Sign up | Always: "If this email can be used, we've sent a link". A new address gets a confirmation link; an existing one gets an "already registered" email. The password is hashed in both cases so timing matches. |
+| Sign in | One message for unknown email, wrong password and paused account. For an unknown email the server still runs a full password-hash check against a dummy hash, so the response takes the same time. |
+| Sign up | Always "If this email can be used, we've sent a link". A new address gets a confirmation link; an existing one gets an "already registered" email. The password is hashed in both cases so timing matches. |
 | Forgot password | Always the same reply. The lookup and email happen after the reply is sent. |
-| Lockout | After 5 wrong passwords sign-in pauses for 15 minutes (not permanently, so attackers can't lock people out for good). The page shows the normal failure message, and the owner is emailed. |
-| Rate limits | Per IP and per account, so mass guessing is slowed. |
+| Lockout | After 5 wrong passwords, sign-in pauses for 15 minutes (not permanently, so attackers can't lock people out for good). The page shows the normal failure message and the owner is emailed. |
+| Email flooding | Each address gets at most 3 account emails an hour, so the forms can't be used to spam someone or to probe by inbox. |
 
-Account details (unconfirmed email, suspension, ban) are only revealed **after**
-the correct password is given, when the person has already proved who they are.
+Details about an account (unconfirmed, suspended, banned) are only shown **after**
+the correct password, when the person has already proved who they are.
 
 ### 2. Session hijacking
 
 | Defence | How |
 |---|---|
-| Server-side sessions | Only a random id is in the cookie; data stays in PostgreSQL. Personal data is not copied into the session. |
-| New id at login | `req.session.regenerate()` stops session fixation. |
-| Cookie flags | `HttpOnly` (JavaScript can't read it, so XSS can't steal it), `SameSite=Strict`, `Secure` and the `__Host-` prefix in production. |
+| Server-side sessions | The cookie only holds a random, signed id. Data stays in PostgreSQL; personal data isn't copied into it. |
+| New id at sign-in | `req.session.regenerate()` stops session fixation. |
+| Cookie flags | `HttpOnly` (JavaScript can't read it, so XSS can't steal it), `SameSite=Strict`, and in production `Secure` plus the `__Host-` prefix. |
 | Timeouts | 15 minutes idle, 8 hours absolute. |
-| Browser binding | The session remembers the User-Agent; a cookie replayed from a different browser ends the session and is logged. (IP binding isn't used because mobile IPs change normally.) |
-| Revocation | Password change/reset signs out every other session. Users can "sign out everywhere else". Bans and suspensions take effect on the next request because the user is reloaded from the database every time. |
+| Browser binding | The session remembers the browser's User-Agent; a cookie replayed from another browser ends the session and is logged. IP binding isn't used because mobile IPs change normally. |
+| Revocation | Password change or reset signs out every other session; "sign out everywhere else" button; bans, suspensions and deletions take effect on the next request because the user is reloaded from the database each time. |
 | Logout | Destroys the server-side session, not just the cookie. |
+| No caching | Signed-in pages are sent with `Cache-Control: no-store`. |
 
 ### 3. SQL injection
 
-- Every query uses placeholders (`$1, $2`). User input is sent separately from the
-  SQL text, so it can never become SQL.
+- Every query uses placeholders (`$1, $2`). Input is sent to PostgreSQL separately
+  from the SQL text, so it can never become SQL.
 - Search terms also have `%` and `_` escaped so they match literally.
-- Ids in URLs must be UUIDs, checked before any query.
-- The two places where the code chooses a table name (admin hide/delete) pick it
+- Ids in URLs must be UUIDs, checked before any query runs.
+- The two places where the code picks a table name (admin hide/delete) choose
   from a fixed list in the code, never from input.
 - Defence in depth: the app's database login (`blog_app`) cannot create, alter or
-  drop tables, and has a 5-second statement timeout.
+  drop tables, and queries are cut off after 5 seconds.
 
 ### 4. Cross-site scripting (XSS)
 
 - **Output escaping:** every value in a template uses `<%= %>`, which turns
-  `<`, `>`, `&`, `"` and `'` into harmless text. `<%-` (unescaped) is only used to
-  include other templates.
+  `< > & " '` into harmless text. `<%-` is only used to include other templates.
 - **Store as typed:** text is saved exactly as entered and escaped once, on output.
   (The original version escaped on input too, which corrupted text like "Mac & Cheese".)
 - **Content Security Policy:** `script-src 'self'` with no `unsafe-inline`, so even
-  if markup got through, injected scripts and inline event handlers would not run.
-  All JavaScript is in `/public/js/`.
-- **Videos:** only the 11-character YouTube id is stored and the embed URL is built
-  by the template, so no user-supplied URL is put into the page. The iframe is
-  sandboxed and only `youtube-nocookie.com` may be framed.
+  if markup got through, injected scripts and inline event handlers wouldn't run.
+  All JavaScript is in `/public/js/`. No third-party scripts, fonts or CDNs.
+- **Videos:** only the 11-character YouTube id is stored; the template builds the
+  embed address. The iframe is sandboxed and only `youtube-nocookie.com` may be framed.
+- **Uploads** are served with a sandboxing CSP and `nosniff`, so a disguised file
+  can't run as a page.
 - **Emails** are plain text, so names can't inject HTML into inboxes.
 
 ### 5. Cross-site request forgery (CSRF)
 
 Written by hand in `middleware/csrf.js` (the old `csurf` package is deprecated):
 
-1. **Synchroniser token:** a random 256-bit token is stored in the session and
-   put in every form. Each POST must send it back; it is compared in constant time.
-   Another site can't read the page, so it can't get the token.
+1. **Synchroniser token:** a random 256-bit token stored in the session and put in
+   every form. Each POST must send it back; it's compared in constant time.
+   Another site can't read our pages, so it can't get the token.
 2. **Origin check:** the browser-controlled `Origin` and `Sec-Fetch-Site` headers
    must show the request came from this site.
-3. **SameSite=Strict cookie:** browsers don't send the session cookie on requests
-   started by another site.
+3. **SameSite=Strict cookie:** browsers don't send the session cookie with
+   requests started by another site.
 
-File uploads: the form is parsed into memory, the token is checked, and only then
-are files written to disk. Multipart requests are refused on every other route, so
-no route can skip the check by mistake.
+For file uploads the form is parsed into memory, the token checked, and only then
+are files written. Multipart requests are refused on every other route, so no
+route can skip the check by mistake.
 
-## Extra protections
+## Additional protections
 
 | Threat | Protection |
 |---|---|
 | Clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
-| Brute force, spam, DoS | Hand-written rate limiter (`utils/rateLimiter.js`) per IP, per account and per user; 100 KB form limit; 5 MB per image, max 6 images; pagination everywhere; database statement timeout; limiter table size capped |
-| Malicious file upload | Image type read from the file's first bytes, not the name; random server-chosen filenames; `nosniff` header; old images deleted only if their name matches the server's own pattern (no path traversal) |
-| Broken access control / IDOR | Ownership condition inside each UPDATE/DELETE; admin routes check the role; random UUIDs; blocked users get the same 404 as a missing page |
+| Denial of service | Hand-written rate limiter per IP, per user and per email address; 100 KB form limit; 5 MB per image, max 6 images; pagination; 5-second database timeout; capped limiter memory; slow-request timeouts; connection pool limit |
+| Brute force | Temporary lockout, per-IP limits on sign-in and code entry, 5 attempts per code, codes expire after 5 minutes |
+| Malicious upload | Type read from the file's first bytes, not the name; random server-chosen names; JPEG metadata removed; sandboxed when served; old files only deleted if the name matches the server's own pattern (no path traversal) |
+| Broken access control / IDOR | Ownership condition inside every UPDATE/DELETE; role checks on admin routes; random UUIDs; blocked users get the same 404 as a missing page |
 | Privilege misuse | Two-admin rule, password re-entry for admin changes, append-only audit log, the last admin can't be removed |
 | Open redirect | Redirect targets after actions must be same-site paths |
-| Weak passwords | 12–128 characters, can't contain your name/email, breached-password check |
-| Information leakage | Generic error pages; stack traces only in the server log; `X-Powered-By` removed; `Cache-Control: no-store` on account and admin pages |
-| Vulnerable dependencies | Few dependencies; deprecated `csurf`, `body-parser`, `axios`, `slugify`, `helmet` and all CDN scripts/fonts removed; `multer` upgraded to 2.x; `npm audit` script |
+| Parameter tampering | Every field is type-checked (arrays or objects where text is expected are rejected) |
+| Weak passwords | 12-128 characters, not your name or email, not in a known breach |
+| Information leakage | Generic error pages; details only in the server log; `X-Powered-By` removed; reset/confirm pages use `Referrer-Policy: no-referrer` so the secret link isn't leaked |
+| Vulnerable or tampered dependencies | 8 dependencies, no compiled add-ons; deprecated `csurf`, `bcrypt`, `body-parser`, `axios`, `slugify`, `helmet` and all CDN assets removed; `multer` 2.x; lockfile + `npm ci`; `npm audit` and Dependabot in CI |
+| Exceptional conditions | Central error handler; every async failure is caught; crash = log and restart; graceful shutdown closes the database |
+| Data in transit (production) | HSTS; secure cookies; TLS required to the database and to the mail server |
 
 ## Authentication
 
 ### Hashing, salting and pepper
 
-`hash = bcrypt( HMAC-SHA256(PEPPER, password), cost 12 )`
+`hash = scrypt( HMAC-SHA256(PEPPER, password), salt, N=2^15, r=8, p=3 )`
 
-- **bcrypt** generates a random 128-bit **salt** per password (stored in the hash),
-  so identical passwords have different hashes and precomputed tables are useless.
-  Cost 12 makes each guess slow (about a quarter of a second).
-- The **pepper** is a secret kept in `.env`, not the database. A stolen database
-  alone can't be attacked offline.
-- **Why HMAC first:** bcrypt ignores everything after 72 bytes. Simply appending
-  the pepper would drop it for long passwords. HMAC always produces 44 characters.
+Stored as `scrypt$N$r$p$salt$hash`, using Node's built-in `crypto.scrypt`.
+
+- **Salt:** a random 128-bit salt per password, so the same password gives a
+  different hash for every user and precomputed (rainbow) tables are useless.
+- **scrypt** is deliberately slow (about 0.25 s) and memory-hard (32 MiB per
+  guess), which makes guessing on GPUs or custom hardware expensive. The settings
+  follow the OWASP Password Storage Cheat Sheet.
+- **Pepper:** a secret in `.env`, not in the database. A stolen database alone
+  can't be attacked offline.
+- **Upgradable:** settings are stored with each hash. If they're raised later, old
+  hashes are upgraded automatically at the user's next sign-in.
+- Stored settings are range-checked before use, so a tampered hash can't make the
+  server do unlimited work.
 
 ### Encryption at rest
 
-Names, email addresses and authenticator secrets are encrypted with
-**AES-256-GCM** (`utils/crypto.js`, Node's built-in crypto):
+Names, emails and authenticator secrets are encrypted with **AES-256-GCM**
+(`utils/crypto.js`, Node's built-in crypto):
 
 - a new random 96-bit IV each time, so the same value encrypts differently;
 - a 128-bit authentication tag, so any change to the stored value is detected;
 - the column name is bound as "additional data", so a value copied into another
   column won't decrypt.
 
-To find an account by email without decrypting every row, the site stores an
-**HMAC-SHA256 "blind index"** of the lower-cased email, using a separate key
-(`EMAIL_INDEX_KEY`). It supports a unique index and one fast lookup, and is
-useless without the key.
+To find an account by email without decrypting every row, an **HMAC-SHA256
+"blind index"** of the lower-cased email is stored, using a separate key
+(`EMAIL_INDEX_KEY`). It allows a unique index and one fast lookup, and is useless
+without the key.
 
-### Second factor
+### Second factor (additional authentication method)
 
-After the password, every sign-in needs a 6-digit code:
+Every sign-in needs a 6-digit code after the password:
 
-- **Email code** (default): random, stored only as a bcrypt hash, expires in
-  5 minutes, 5 attempts, resend limited to once a minute.
+- **Email code** (default): random, stored as a keyed hash, expires in 5 minutes,
+  5 attempts, resend at most once a minute.
 - **Authenticator app** (optional): TOTP written from scratch to RFC 6238
-  (`utils/totp.js`) and tested against the RFC's official test vectors. Secrets
-  are 160-bit and encrypted at rest. ±30 seconds clock drift allowed. A code
-  can't be used twice. Setup only completes once the user enters a working code,
-  so a half-finished setup can't lock them out.
+  (`utils/totp.js`) and tested against the RFC's official test vectors. 160-bit
+  secrets, encrypted at rest. ±30 seconds clock drift allowed. A code can't be used
+  twice. Setup only finishes once the user enters a working code, so a half-done
+  setup can't lock them out. Turning it off needs the password and a current code.
 
 ## Roles
 
-See `utils/permissions.js` (also shown on every user's admin page).
+See `utils/permissions.js`, which is also shown on every user's admin page.
 
 | | Member | Admin |
 |---|:---:|:---:|
 | Own recipes, comments, follows, blocks, reports, account settings | ✓ | ✓ |
 | Remove comments on own recipes | ✓ | ✓ |
-| Review reports; hide/restore/delete any recipe or comment | | ✓ |
-| Suspend (1–30 days), ban, reinstate, delete **members** | | ✓ |
+| Review reports; hide, restore or delete any recipe or comment | | ✓ |
+| Suspend (1-30 days), ban, reinstate, delete **members** | | ✓ |
 | User list (emails masked), audit log | | ✓ |
 | Major actions (below) | | ✓ with rules |
 
-Nobody can see full email addresses or passwords. Admins cannot edit other
-people's content (only hide or delete it), and cannot edit the audit log.
+Nobody can see full email addresses or passwords. Admins can't edit other people's
+content (only hide or delete it) and can't edit the audit log.
 
 ### Major actions and the two-admin rule
 
 Major actions: **make someone an admin**, **remove an admin** (including stepping
 down) and **delete an admin's account**.
 
-- **One admin:** they can make another admin on their own (there's nobody else to
-  approve). They can't remove themselves or delete their own account, because the
-  site would have no admin.
+- **One admin:** can make another admin alone (there's nobody else to approve).
+  Can't remove themselves or delete their own account, because the site would
+  have no admin.
 - **Two or more admins:** one admin asks and a **different** admin approves within
-  72 hours. The requester can cancel; others can reject. With three admins, still
-  two people are needed. Removing an admin can never leave zero admins.
+  72 hours. The requester can cancel; others can reject. Removing an admin can
+  never leave zero admins.
 - Every request and approval needs the admin's password again, emails the other
   admins, and is logged and flagged.
-- The database also enforces "approver ≠ requester" with a CHECK constraint, so a
-  bug in the app couldn't bypass it.
+- The database itself enforces "approver ≠ requester" (CHECK constraint), so a bug
+  in the app couldn't bypass it.
 
 ### Break-glass recovery
 
 `npm run create-admin -- email` (server command line only) makes an existing,
 confirmed account an admin. It's how the first admin is created and how to recover
-if every admin is locked out. It needs the server and its `.env`, which is a
-separate kind of access from being a website admin. Each use is flagged in the
-audit log.
+if every admin is locked out. It needs the server and its `.env`, which is separate
+from being a website admin. Each use is flagged in the audit log.
 
-## Audit log
+## Logging and alerting
 
-Security events are written to `audit_log`: sign-in success and failure, lockouts,
-code failures, CSRF rejections, rate-limit hits, upload rejections, access denied,
-admin actions, reports. Serious ones are **flagged** for review on the admin
-dashboard. The app's database role only has `INSERT` and `SELECT` on this table, so
-entries cannot be changed or deleted through the app, even by an admin.
+Security events go to `audit_log`: sign-in success and failure, lockouts, code
+failures, CSRF rejections, rate-limit hits, upload rejections, access denied,
+admin actions and reports. Serious ones are **flagged** and counted on the admin
+dashboard. If 25 or more flagged events happen within 10 minutes, admins are
+emailed (at most once an hour). The app's database role only has `INSERT` and
+`SELECT` on this table, so entries can't be changed or deleted through the app,
+even by an admin.
 
-## Libraries and what they do
+## Libraries and how they provide security
 
-| Library | Security role and how it works |
+| Library | What it does here |
 |---|---|
-| express-session + connect-pg-simple | Gives each browser a random session id in a signed cookie (HMAC with `SESSION_SECRET`, so it can't be forged or altered) and keeps session data in the `session` table. |
-| bcrypt | Adaptive password hashing with built-in salt; the cost factor sets how slow each guess is. |
-| ejs | `<%= %>` HTML-escapes values (`&`, `<`, `>`, `"`, `'`). |
-| multer | Parses multipart forms. Used with in-memory storage and strict size/count limits; the app does the content check itself. |
-| pg | Sends parameterised queries, so input is never part of the SQL text. |
-| nodemailer | Sends plain-text emails over TLS. |
-| dotenv | Reads `.env` into environment variables. |
+| express | Web framework. `x-powered-by` is turned off; body size limits set. |
+| express-session | Gives each browser a random 24-byte session id in a cookie signed with HMAC-SHA256 (`SESSION_SECRET`), so it can't be guessed, forged or altered. Session data stays on the server. |
+| connect-pg-simple | Stores those sessions in PostgreSQL, so they survive restarts and can be revoked (deleted) individually. |
+| pg | PostgreSQL driver. Sends parameterised queries, keeping input separate from SQL. |
+| ejs | Templates. `<%= %>` HTML-escapes `& < > " '` in every value. |
+| multer | Reads multipart (file upload) forms. Used with in-memory storage and strict size/count limits; the app checks file contents itself. |
+| nodemailer | Sends plain-text email over TLS to the SMTP server. |
+| dotenv | Loads `.env` into environment variables. |
+
+Everything else (CSRF, rate limiting, security headers, password hashing, TOTP,
+encryption helpers, upload checks, validation) is written in this repository using
+Node's built-in `crypto` module.
 
 ## Known limits
 
-- Rate limit counters are in memory, so they reset when the server restarts and
-  aren't shared between several servers.
-- A very large distributed denial-of-service attack has to be stopped in front of
+- Rate-limit counters are kept in memory, so they reset on restart and aren't
+  shared between several servers.
+- A very large distributed denial-of-service attack has to be absorbed in front of
   the app (for example by a CDN), not inside it.
-- Uploaded images are checked by their first bytes but not re-encoded, so image
-  metadata (e.g. GPS location) is kept.
+- Images are checked and metadata-stripped, but not fully re-encoded.
+- Audit log retention needs a scheduled job run by the database owner (the app
+  can't delete from the log by design).

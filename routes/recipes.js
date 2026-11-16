@@ -337,7 +337,7 @@ const REPORT_TARGETS = {
 router.post("/report", requireAuth, limits.write, async (req, res) => {
   const { target_type: type, target_id: targetId } = req.body;
   const back = typeof req.body.back === "string" && /^\/(?!\/)[a-z0-9/_-]*$/i.test(req.body.back) ? req.body.back : "/";
-  if (!Object.hasOwn(REPORT_TARGETS, type) || !isUuid(targetId)) return notFound(res);
+  if (typeof type !== "string" || !Object.hasOwn(REPORT_TARGETS, type) || !isUuid(targetId)) return notFound(res);
 
   const { rows } = await db.query(REPORT_TARGETS[type], [targetId]);
   if (!rows.length || rows[0].owner === req.user.user_id) return notFound(res);

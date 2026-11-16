@@ -3,7 +3,7 @@
 **Goal:** check that the security features don't make the site hard to use, and
 find anything that would make people look for shortcuts.
 
-**Participants:** 3–5 people who haven't seen the site, ideally including one
+**Participants:** 3-5 people who haven't seen the site, ideally including one
 non-technical person.
 
 **Method:** the participant does each task while saying what they're thinking.
@@ -40,7 +40,7 @@ terminal, which the facilitator reads out as if from an inbox), or a real test i
 1. Was anything confusing or annoying? Which step?
 2. Did any security step feel unnecessary?
 3. How confident are you that your account is safe? Why?
-4. On a scale of 1–5, how easy was signing in?
+4. On a scale of 1-5, how easy was signing in?
 
 ## Changes made from think-aloud testing
 

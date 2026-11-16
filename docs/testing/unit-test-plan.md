@@ -15,9 +15,9 @@ Run with `npm run test:unit`. Fill in **Result** after each run.
 | UT-08 | TOTP | Codes at -1, 0, +1, -3 steps | First three accepted, last refused | `totp.test.js` | |
 | UT-09 | TOTP | Same code twice | Second refused (replay) | `totp.test.js` | |
 | UT-10 | TOTP | Malformed codes | Refused | `totp.test.js` | |
-| UT-11 | Passwords | Hash and verify | Right password true, wrong false, salt differs | `passwords.test.js` | |
+| UT-11 | Passwords | Hash and verify | scrypt format; right password true, wrong false; salt makes each hash different | `passwords.test.js` | |
 | UT-12 | Passwords | Wrong pepper | Fails | `passwords.test.js` | |
-| UT-13 | Passwords | Two 81-char passwords differing in the last character | Not interchangeable (72-byte bcrypt limit fixed) | `passwords.test.js` | |
+| UT-13 | Passwords | Two 81-char passwords differing in the last character | Not interchangeable (every character counts) | `passwords.test.js` | |
 | UT-14 | Password policy | Short, too long, repeated, contains email name, good phrase | Rejected ×4, accepted | `passwords.test.js` | |
 | UT-15 | Breach check | Known breached password | Only 5 hash characters sent; detected | `passwords.test.js` | |
 | UT-16 | Breach check | Service down | Error (fails closed) | `passwords.test.js` | |
@@ -32,3 +32,6 @@ Run with `npm run test:unit`. Fill in **Result** after each run.
 | UT-25 | Validation | Recipe limits, tag allow-list, non-string input | Refused | `validation.test.js` | |
 | UT-26 | Validation | Text with `&` and `<` | Stored unchanged (escaped only on output) | `validation.test.js` | |
 | UT-27 | Validation | Email header injection, names, UUIDs, handles, paging | Correct accept/refuse | `validation.test.js` | |
+| UT-28 | Passwords | Old-settings hash; malformed or foreign hashes | Flagged for upgrade; never verify (no crash) | `passwords.test.js` | |
+| UT-29 | One-time codes | Keyed hash of a code; wrong code; wrong key | Matches only the right code with the right key | `passwords.test.js` | |
+| UT-30 | Images | JPEG with GPS metadata; malformed JPEG | GPS removed, image data kept; malformed file left unchanged | `images.test.js` | |

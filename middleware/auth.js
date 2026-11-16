@@ -42,6 +42,9 @@ export async function loadUser(req, res, next) {
   if (!user || user.status === "banned" || suspended) return endSession(req, res, "signedout");
 
   req.session.lastSeen = now;
+  // Pages for a signed-in user contain their details: never cache them in
+  // the browser history or any shared proxy.
+  res.set("Cache-Control", "no-store");
   req.user = user;
   res.locals.user = {
     id: user.user_id,

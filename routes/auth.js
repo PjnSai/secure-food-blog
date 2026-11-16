@@ -2,24 +2,22 @@
 //
 // Account enumeration defences used throughout this file:
 //  * The same message is shown whether or not an email is registered.
-//  * The same work (a bcrypt check) is done either way, so response times
+//  * The same work (a password hash check) is done either way, so response times
 //    match. Emails are sent in the background for the same reason.
 //  * Lockouts are temporary and are reported with the normal failure
 //    message, so they don't confirm that an account exists.
 import express from "express";
 import crypto from "node:crypto";
-import bcrypt from "bcrypt";
 import { config } from "../config.js";
 import { db } from "../db/pool.js";
 import {
   findByEmail, findById, encryptProfile, decryptField, newHandle, revokeSessions,
 } from "../db/users.js";
 import {
-  hashPassword, verifyPassword, burnPasswordCheck, passwordProblem, isPwned,
+  hashPassword, verifyPassword, burnPasswordCheck, passwordProblem, isPwned, needsRehash, hashCode, checkCode,
 } from "../utils/passwords.js";
-import { hashToken, randomToken } from "../utils/crypto.js";
+import { hashToken, randomToken, emailIndex, decrypt } from "../utils/crypto.js";
 import { verifyTotp } from "../utils/totp.js";
-import { decrypt } from "../utils/crypto.js";
 import { validateEmail, validateName, ValidationError } from "../utils/validation.js";
 import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
@@ -40,14 +38,20 @@ const OTP_MAX_ATTEMPTS = 5;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
-// Per-account limiter (in addition to the per-IP one), keyed by a hash of
-// the email so the limiter itself never holds raw email addresses.
 // Prepare the dummy hash at start-up so the very first "unknown email"
 // login is not slower than the rest.
 burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 
-const perAccount = new RateLimiter({ windowMs: 15 * 60_000, max: 10 });
-const accountKey = email => crypto.createHash("sha256").update(String(email).trim().toLowerCase()).digest("hex");
+
+// Limits how many account emails (confirmation, "already registered",
+// password reset) one address can be sent, so the forms can't be used to
+// flood someone's inbox. Only limits emails, never sign-in, so it can't be
+// used to lock anyone out.
+const mailLimiter = new RateLimiter({ windowMs: 60 * 60_000, max: 3 });
+const canEmail = email => mailLimiter.hit(emailIndex(email, config.emailIndexKey)).allowed;
+
+// Pages whose URL contains a secret token: never send the URL to another site.
+const noReferrer = (req, res, next) => { res.set("Referrer-Policy", "no-referrer"); next(); };
 
 const NOTICES = {
   timeout: ["info", "You were signed out after 15 minutes of inactivity."],
@@ -88,7 +92,9 @@ router.post("/signup", limits.signup, async (req, res) => {
   const existing = await findByEmail(email);
   const verifyToken = randomToken();
 
-  if (existing) {
+  if (existing && !canEmail(email)) {
+    await audit(req, "signup.email_suppressed", { actorId: null, targetId: existing.user_id });
+  } else if (existing) {
     if (!existing.email_verified) {
       // Never finished signing up: send a fresh confirmation link.
       await db.query(
@@ -124,7 +130,7 @@ router.post("/signup", limits.signup, async (req, res) => {
   });
 });
 
-router.get("/verify-email/:token", async (req, res) => {
+router.get("/verify-email/:token", noReferrer, async (req, res) => {
   const token = req.params.token;
   const { rows } = TOKEN_RE.test(token)
     ? await db.query(
@@ -173,10 +179,6 @@ router.post("/login", limits.login, async (req, res) => {
     await burnPasswordCheck("x", config.pepper);
     return fail();
   }
-  if (!perAccount.hit(accountKey(email)).allowed) {
-    await burnPasswordCheck(password, config.pepper);
-    return fail();
-  }
 
   const user = await findByEmail(email);
   if (!user) {
@@ -213,6 +215,10 @@ router.post("/login", limits.login, async (req, res) => {
   // From here the person has proved they know the password, so it is safe
   // to tell them about the state of their own account.
   await db.query("UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1", [user.user_id]);
+  if (needsRehash(user.password_hash)) {
+    // Upgrade hashes made with older settings while we have the password.
+    await db.query("UPDATE users SET password_hash = $1 WHERE user_id = $2", [await hashPassword(password, config.pepper), user.user_id]);
+  }
 
   if (!user.email_verified) {
     const token = randomToken();
@@ -246,7 +252,7 @@ router.post("/login", limits.login, async (req, res) => {
 
 async function sendLoginCode(req, user) {
   const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
-  const codeHash = await bcrypt.hash(code, 10);
+  const codeHash = hashCode(code, config.pepper);
   await db.query(
     `INSERT INTO login_otps (user_id, code_hash, attempts, expires_at, created_at)
      VALUES ($1, $2, 0, $3, NOW())
@@ -295,7 +301,7 @@ router.post("/login/verify", limits.otp, async (req, res) => {
     );
     const row = rows[0];
     if (row && row.attempts <= OTP_MAX_ATTEMPTS && /^\d{6}$/.test(code)) {
-      ok = await bcrypt.compare(code, row.code_hash);
+      ok = checkCode(code, row.code_hash, config.pepper);
     }
     if (ok) await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
   }
@@ -363,7 +369,7 @@ router.post("/forgot-password", limits.passwordReset, async (req, res) => {
   // identical in content and timing for registered and unknown emails.
   sendInBackground(async () => {
     const user = await findByEmail(email);
-    if (!user || user.status === "banned") return;
+    if (!user || user.status === "banned" || !canEmail(email)) return;
     const token = randomToken();
     await db.query(
       "UPDATE users SET reset_token_hash = $1, reset_expires = NOW() + INTERVAL '1 hour' WHERE user_id = $2",
@@ -393,7 +399,7 @@ const invalidResetLink = res => res.status(400).render("message.ejs", {
   message: "This reset link has expired or was already used. You can ask for a new one on the sign-in page.",
 });
 
-router.get("/reset-password/:token", withCsrf, async (req, res) => {
+router.get("/reset-password/:token", noReferrer, withCsrf, async (req, res) => {
   const user = await userForResetToken(req.params.token);
   if (!user) return invalidResetLink(res);
   return res.render("reset-password.ejs", { token: req.params.token, error: null });

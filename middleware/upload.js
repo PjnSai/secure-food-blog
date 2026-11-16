@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { audit } from "../utils/audit.js";
-import { detectImageType, isStoredImageName, EXTENSIONS } from "../utils/images.js";
+import { detectImageType, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
 
 export { detectImageType, isStoredImageName };
 
@@ -66,7 +66,8 @@ export function checkUploadedImages(files = {}) {
 // flag "wx" refuses to overwrite an existing file.
 export async function saveImage(file) {
   const name = `${crypto.randomUUID()}.${EXTENSIONS[file.detectedType]}`;
-  await fs.writeFile(path.join(UPLOAD_DIR, name), file.buffer, { flag: "wx", mode: 0o644 });
+  const data = file.detectedType === "image/jpeg" ? stripJpegMetadata(file.buffer) : file.buffer;
+  await fs.writeFile(path.join(UPLOAD_DIR, name), data, { flag: "wx", mode: 0o644 });
   return name;
 }
 

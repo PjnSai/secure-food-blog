@@ -13,6 +13,7 @@ import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
 import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
 import { flash } from "./utils/flash.js";
+import { scheduleMaintenance } from "./utils/maintenance.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -24,7 +25,7 @@ const app = express();
 
 // Only trust X-Forwarded-* headers when actually behind a reverse proxy,
 // otherwise anyone could fake their IP address to dodge rate limits.
-app.set("trust proxy", config.trustProxy ? 1 : false);
+app.set("trust proxy", config.trustProxy || false);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
@@ -43,7 +44,25 @@ app.use(express.static(path.join(__dirname, "public"), {
   index: false,
   redirect: false,
   maxAge: config.isProduction ? "1d" : 0,
+  setHeaders(res, filePath) {
+    // User uploads: even if a file somehow contained HTML or script, the
+    // browser is told to treat it as an inert, sandboxed resource.
+    if (filePath.startsWith(UPLOAD_DIR)) {
+      res.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
+    }
+  },
 }));
+
+// Health check for hosting platforms. Checks the database is reachable,
+// reveals nothing else.
+app.get("/healthz", async (req, res) => {
+  try {
+    await db.query("SELECT 1");
+    res.set("Cache-Control", "no-store").type("text/plain").send("ok");
+  } catch {
+    res.status(503).type("text/plain").send("unavailable");
+  }
+});
 
 app.use(limits.global);
 
@@ -123,7 +142,27 @@ app.use((err, req, res, next) => {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
+  if (config.isProduction && !config.trustProxy) {
+    console.warn("Warning: TRUST_PROXY is 0. Behind a hosting platform's proxy, secure cookies and client IPs need TRUST_PROXY=1.");
+  }
+  const server = app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
+  scheduleMaintenance();
+  server.headersTimeout = 20_000;  // slow-request (Slowloris) protection
+  server.requestTimeout = 60_000;
+
+  // Shut down cleanly (finish requests, close database connections) when
+  // the host stops or restarts the app.
+  const shutdown = signal => {
+    console.log(`${signal} received, shutting down.`);
+    server.close(() => db.end().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  // An unexpected error leaves the app in an unknown state: log it and exit
+  // so the host restarts a clean process (fail safe).
+  process.on("unhandledRejection", err => { console.error("Unhandled rejection:", err); shutdown("unhandledRejection"); });
+  process.on("uncaughtException", err => { console.error("Uncaught exception:", err); shutdown("uncaughtException"); });
 }
 
 export default app;

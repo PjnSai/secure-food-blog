@@ -1,6 +1,9 @@
 // Security audit log. The application database account can only INSERT and
 // SELECT this table, so entries cannot be edited or removed through the app.
 import { db } from "../db/pool.js";
+import { decryptField } from "../db/users.js";
+import { mail, sendInBackground } from "./mailer.js";
+import { config } from "../config.js";
 
 // Events that are always highlighted for admins to review.
 const FLAGGED = new Set([
@@ -22,7 +25,32 @@ const FLAGGED = new Set([
   "report.created",
 ]);
 
+// Alerting: if many flagged events happen in a short time (for example a
+// password-guessing or CSRF attack in progress), email the admins. At most
+// one alert per hour so it can't be used to spam them.
+const ALERT_THRESHOLD = 25;
+const ALERT_WINDOW_MS = 10 * 60 * 1000;
+let recentFlags = [];
+let lastAlertAt = 0;
+
+function considerAlert(action) {
+  const now = Date.now();
+  recentFlags = recentFlags.filter(t => now - t < ALERT_WINDOW_MS);
+  recentFlags.push(now);
+  if (recentFlags.length < ALERT_THRESHOLD || now - lastAlertAt < 60 * 60 * 1000 || config.isTest) return;
+  lastAlertAt = now;
+  sendInBackground(async () => {
+    const { rows } = await db.query("SELECT email_enc FROM users WHERE role = 'admin' AND status = 'active'");
+    for (const admin of rows) {
+      await mail.adminNotice(decryptField(admin, "email"), "Unusual activity",
+        `${recentFlags.length} security events were flagged in the last 10 minutes (latest: ${action}).\n\nReview them: ${config.baseUrl}/admin/audit?flagged=1`);
+    }
+  });
+}
+
 export async function audit(req, action, { targetId = null, details = {}, actorId, flagged } = {}) {
+  const isFlagged = flagged ?? FLAGGED.has(action);
+  if (isFlagged) considerAlert(action);
   try {
     await db.query(
       `INSERT INTO audit_log (actor_id, action, target_id, details, ip_address, flagged)
@@ -33,7 +61,7 @@ export async function audit(req, action, { targetId = null, details = {}, actorI
         targetId,
         JSON.stringify(details),
         req?.ip ?? null,
-        flagged ?? FLAGGED.has(action),
+        isFlagged,
       ],
     );
   } catch (err) {

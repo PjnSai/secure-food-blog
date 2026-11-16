@@ -1,7 +1,8 @@
 -- Least-privilege database account for the web application.
 --
--- Run as the database owner AFTER schema.sql, e.g.
---   psql -U postgres -d foodblog -v app_password="'choose-a-strong-password'" -f db/roles.sql
+-- Run as the database owner AFTER schema.sql (pgAdmin Query Tool or psql),
+-- then give the role a password:
+--   ALTER ROLE blog_app PASSWORD 'choose-a-strong-password';
 --
 -- The app connects as blog_app. It can read and change data but cannot
 -- change the schema, create tables, or edit/delete the audit log. Even if
@@ -16,7 +17,7 @@ BEGIN
 END
 $$;
 
-ALTER ROLE blog_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :app_password;
+ALTER ROLE blog_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 ALTER ROLE blog_app SET statement_timeout = '5s';   -- slow-query DoS limit
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM blog_app;

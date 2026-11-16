@@ -20,7 +20,6 @@
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",
   "license": "ISC",
   "dependencies": {
-    "bcrypt": "^6.0.0",
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.5.0",
     "ejs": "^3.1.10",
