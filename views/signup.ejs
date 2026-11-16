@@ -1,117 +1,35 @@
-<%- include("partials/header.ejs") %>
-<main class="container">
-<div class="left"></div>
-<div class="auth-content">
-    <form class="auth-form" action="/signup" method="POST">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <h2>Sign Up</h2>
-
-        <% if(locals.error) { %>
-            <div class="msg error">
-                 <li><%=error%> </li>
-            </div>
-        <% } %>
-
-        <!-- First Name -->
-        <div class="auth-items">
-            <label for="fname">
-                First Name
-            </label>
-            <input type="text" name="fname" id="fname" placeholder="Enter First Name" required>
-        </div>
-            
-            
-        <!-- Last Name -->
-        <div class="auth-items">
-            <label for="lname">
-                Last Name
-            </label>
-            <input type="text" name="lname" id="lname" placeholder="Enter Last Name" required>
-        </div>
-        
-        <!-- Email Address -->
-        <div class="auth-items">
-            <label for="email">
-                Email Address
-            </label>
-            <input type="email" name="email" id="email" placeholder="Enter Email Address" required>
-        </div>
-
-        <!-- Password -->
-        <div class="auth-items">
-            <label for="password">
-                Password
-            </label>
-            <input type="password" name="password" id="password" placeholder="Password" required>
-            <div id="strength-message"></div>
-                <script>
-                    const passwordInput = document.getElementById("password");
-                    const message = document.getElementById("strength-message");
-
-                    passwordInput.addEventListener("input", () => {
-                        const val = passwordInput.value;
-                        const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
-                        let strength = 0;
-                        if (val.length >= 8) strength++;
-                        if (/[a-z]/.test(val)) strength++;
-                        if (/[A-Z]/.test(val)) strength++;
-                        if (/\d/.test(val)) strength++;
-                        if (/[\W_]/.test(val)) strength++;
-
-                        switch (strength) {
-                            case 0:
-                            case 1:
-                            case 2:
-                                message.textContent = "Weak"; 
-                                // message.style.color = "red"
-                                message.classList.add("msg")
-                                message.classList.remove("warning")
-                                message.classList.add("error");
-                                break;
-                            case 3:
-                            case 4:
-                                message.textContent = "Moderate";
-                                // message.style.color = "orange";
-                                message.classList.remove("success")
-                                message.classList.add("warning");
-
-                                break;
-                            case 5:
-                                message.textContent = "Strong";
-                                // message.style.color = "green";
-                                message.classList.add("success")
-                                break;
-                        }
-                    });
-
-                </script>
-        </div>
-        
-        
-        <!-- Password Confirmation -->
-        <div class="auth-items">
-            <label for="passwordConf">
-                Confirm Password
-            </label>
-            <input type="password" name="passwordConf" id="passwordConf" placeholder="Password" required>
-        </div>
-
-        <!-- Phone Number -->
-        <div class="auth-items">
-            <label for="phone">
-                Phone Number
-            </label>
-            <input type="tel" name="phone" id="phone" placeholder="Enter Phone Number">
-        </div>
-
-        <!-- Submit Button -->
-        <div class="auth-items">
-            <button type="submit" name="register-btn" class="btn btn-big">Sign Up</button>
-        </div>
-
-        <p><a class="register" href="/login">Already have an account? Login</a></p>
-    </form>
-</div>
-<div class="right"></div>
-</main>
-<%- include("partials/footer.ejs") %>
+<%- include("partials/header", { title: "Create an account" }) %>
+<section class="card narrow">
+  <h1>Create an account</h1>
+  <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
+  <form action="/signup" method="POST">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <div class="field-row">
+      <div class="field">
+        <label for="firstName">First name</label>
+        <input id="firstName" type="text" name="firstName" autocomplete="given-name" maxlength="50" required value="<%= values.firstName || "" %>">
+      </div>
+      <div class="field">
+        <label for="lastName">Last name</label>
+        <input id="lastName" type="text" name="lastName" autocomplete="family-name" maxlength="50" required value="<%= values.lastName || "" %>">
+      </div>
+    </div>
+    <div class="field">
+      <label for="email">Email address <span class="hint">We'll send a link to confirm it. It's never shown to anyone.</span></label>
+      <input id="email" type="email" name="email" autocomplete="email" maxlength="254" required value="<%= values.email || "" %>">
+    </div>
+    <div class="field">
+      <label for="password">Password <span class="hint">At least 12 characters. A few random words make a strong, memorable password.</span></label>
+      <input id="password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required data-strength="pw-meter">
+      <div class="strength" id="pw-meter" data-level="0"><span></span></div>
+      <span class="hint" id="pw-meter-label" aria-live="polite"></span>
+    </div>
+    <div class="field">
+      <label for="passwordConfirm">Confirm password</label>
+      <input id="passwordConfirm" type="password" name="passwordConfirm" autocomplete="new-password" minlength="12" maxlength="128" required>
+    </div>
+    <button class="btn btn-block" type="submit">Create account</button>
+  </form>
+  <p class="small">Already have an account? <a href="/login">Sign in</a></p>
+</section>
+<%- include("partials/footer") %>

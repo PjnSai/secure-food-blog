@@ -1,89 +1,70 @@
-// ./utils/crypto.js
-
-import bcrypt from "bcrypt";
+// Encryption of personal data at rest, and the email "blind index".
+// Uses only Node's built-in crypto module.
 import crypto from "node:crypto";
 
+const ALGORITHM = "aes-256-gcm";
+const IV_BYTES = 12;   // NIST SP 800-38D recommended IV length for GCM
+const TAG_BYTES = 16;  // full 128-bit authentication tag
 
-// -----------------------------------------------------------------------//
-// Copied of https://stackoverflow.com/a/53573115
-const ALGORITHM = {
-    BLOCK_CIPHER: "aes-256-gcm",
-    // 128 bit auth tag is recommended for GCM
-    AUTH_TAG_BYTE_LEN: 16,
-    // NIST recommends 96 bits or 12 bytes IV for GCM
-    IV_BYTE_LEN: 12,
-    KEY_BYTE_LEN: 32,
-    // To prevent rainbow table attacks
-    SALT_BYTE_LEN: 16
+// AES-256-GCM. Output = base64(iv | ciphertext | tag).
+// A fresh random IV is used every time, so the same email encrypts to a
+// different value each time. GCM's tag means any tampering with the stored
+// value makes decryption fail instead of returning altered data.
+// `context` (e.g. "users.email") is bound as additional authenticated data,
+// so a ciphertext copied from one column into another will not decrypt.
+export function encrypt(plaintext, key, context = "") {
+  const iv = crypto.randomBytes(IV_BYTES);
+  const cipher = crypto.createCipheriv(ALGORITHM, key, iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(Buffer.from(context, "utf8"));
+  const body = Buffer.concat([cipher.update(String(plaintext), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64");
 }
 
-
-const getIV = () => crypto.randomBytes(ALGORITHM.IV_BYTE_LEN);
-export function getRandomKey(){
-    return crypto.randomBytes(ALGORITHM.KEY_BYTE_LEN);
+export function decrypt(encoded, key, context = "") {
+  const data = Buffer.from(encoded, "base64");
+  if (data.length < IV_BYTES + TAG_BYTES) throw new Error("Ciphertext is too short.");
+  const iv = data.subarray(0, IV_BYTES);
+  const tag = data.subarray(data.length - TAG_BYTES);
+  const body = data.subarray(IV_BYTES, data.length - TAG_BYTES);
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: TAG_BYTES });
+  decipher.setAAD(Buffer.from(context, "utf8"));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 
-export function getSalt(){
-    return crypto.randomBytes(ALGORITHM.SALT_BYTE_LEN);
+export function normaliseEmail(email) {
+  return String(email ?? "").trim().toLowerCase();
 }
 
-export function getKeyPassword(password, salt) {
-    return crypto.scryptSync(password, salt, ALGORITHM.KEY_BYTE_LEN);
+// Keyed HMAC of the normalised email. Lets us find an account and enforce
+// unique emails with an index, without storing the email in plain text.
+// Without the separate EMAIL_INDEX_KEY an attacker with the database cannot
+// test guesses against it.
+export function emailIndex(email, key) {
+  return crypto.createHmac("sha256", key).update(normaliseEmail(email)).digest("hex");
 }
 
-export function encrypt(messagetext, key){
-    const iv = getIV();
-    const cipher = crypto.createCipheriv(
-        ALGORITHM.BLOCK_CIPHER, key, iv,
-        { 'authTagLength': ALGORITHM.AUTH_TAG_BYTE_LEN }
-    );
-    let encryptedMessage = cipher.update(messagetext);
-    encryptedMessage = Buffer.concat([encryptedMessage, cipher.final()]);
-    return Buffer.concat([iv, encryptedMessage, cipher.getAuthTag()]);
+// SHA-256 of a random token. Reset/verification links store only this hash,
+// so a database leak does not reveal working links.
+export function hashToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
 }
 
-export function decrypt(ciphertext, key) {
-    const authTag = ciphertext.slice(-16);
-    const iv = ciphertext.slice(0, 12);
-    const encryptedMessage = ciphertext.slice(12, -16);
-    const decipher = crypto.createDecipheriv(
-        ALGORITHM.BLOCK_CIPHER, key, iv,
-        {'authTagLength': ALGORITHM.AUTH_TAG_BYTE_LEN}
-    );
-    decipher.setAuthTag(authTag);
-    let messagetext = decipher.update(encryptedMessage);
-    messagetext = Buffer.concat([messagetext, decipher.final()]);
-    return messagetext;
-}
-// ------------------------------------------------------------------------------------------ //
-
-// Hash Password + Salt + Pepper
-export async function hashPassword(password) {
-    return bcrypt.hash(password + (process.env.PEPPER || ""), 10);
-    
+export function randomToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString("base64url");
 }
 
-// Compare Password input + pepper with hashed password
-export async function verifyPassword(input, hash) {
-    return bcrypt.compare(input + (process.env.PEPPER || ""), hash);
+// Constant-time string comparison (avoids timing side channels).
+export function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  if (left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
 }
 
-// Encrypt user information (returns base64 strings for storage)
-export function encryptInfo(firstname, lastname, email, phone, key) {
-    return {
-        firstname: encrypt(Buffer.from(firstname, "utf8"), key).toString("base64"),
-        lastname: encrypt(Buffer.from(lastname, "utf8"), key).toString("base64"),
-        email: encrypt(Buffer.from(email, "utf8"), key).toString("base64"),
-        phone: phone ? encrypt(Buffer.from(phone, "utf8"), key).toString("base64") : null
-    };
-}
-
-// Decrypt user information (expects base64 strings)
-export function decryptInfo(encryptedData, key) {
-    return {
-        firstname: decrypt(Buffer.from(encryptedData.firstname, "base64"), key).toString("utf8"),
-        lastname: decrypt(Buffer.from(encryptedData.lastname, "base64"), key).toString("utf8"),
-        email: decrypt(Buffer.from(encryptedData.email, "base64"), key).toString("utf8"),
-        phone: encryptedData.phone ? decrypt(Buffer.from(encryptedData.phone, "base64"), key).toString("utf8") : null
-    };
+// Show only enough of an email for an admin to recognise it.
+export function maskEmail(email) {
+  const [local = "", domain = ""] = String(email).split("@");
+  const visible = local.slice(0, 1);
+  return `${visible}${"*".repeat(Math.max(local.length - 1, 2))}@${domain}`;
 }

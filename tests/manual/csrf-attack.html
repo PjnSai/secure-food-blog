@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!--
+  Manual test MT-02: simulated CSRF attack.
+  1. Run the site and sign in.
+  2. Open one of your recipes and copy its id from the address bar.
+  3. Open this file directly in the same browser (file://), paste the id and click the button.
+  Expected: the site refuses the request (403 "Request blocked") and the recipe is not deleted.
+  Three defences stop it: the SameSite=Strict cookie isn't sent, the Origin is not the site,
+  and the form has no valid CSRF token.
+-->
+<html lang="en">
+<head><meta charset="UTF-8"><title>Win a free cookbook!</title></head>
+<body>
+  <h1>Congratulations! Claim your free cookbook</h1>
+  <form id="attack" method="POST" action="http://localhost:3000/recipes/PASTE-RECIPE-ID/delete">
+    <label>Recipe id to attack: <input id="rid" size="40"></label>
+    <button type="submit">Claim prize</button>
+  </form>
+  <script>
+    document.getElementById("attack").addEventListener("submit", e => {
+      e.target.action = "http://localhost:3000/recipes/" + document.getElementById("rid").value + "/delete";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+// Authentication, session integrity and role checks.
+import { findById, displayName } from "../db/users.js";
+import { audit } from "../utils/audit.js";
+
+export const IDLE_TIMEOUT_MS = 15 * 60 * 1000;       // 15 minutes inactive
+export const ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60 * 1000; // 8 hours maximum
+
+function endSession(req, res, reason) {
+  return new Promise(resolve => {
+    req.session.destroy(() => {
+      res.clearCookie(req.app.get("sessionCookieName"), req.app.get("sessionCookieClear"));
+      res.redirect(`/login?notice=${reason}`);
+      resolve();
+    });
+  });
+}
+
+// Runs on every request. Loads the signed-in user FROM THE DATABASE each
+// time, so a ban, suspension, deletion or removed admin role takes effect
+// on the very next request rather than when the session happens to expire.
+// Only the user id is kept in the session; personal data is not copied
+// into the session table.
+export async function loadUser(req, res, next) {
+  res.locals.user = null;
+  const userId = req.session?.userId;
+  if (!userId) return next();
+
+  const now = Date.now();
+  const idle = now - (req.session.lastSeen ?? now) > IDLE_TIMEOUT_MS;
+  const tooOld = now - (req.session.createdAt ?? now) > ABSOLUTE_TIMEOUT_MS;
+  if (idle || tooOld) return endSession(req, res, "timeout");
+
+  // Session binding: a stolen cookie replayed from a different browser is
+  // rejected. (IP is not used: it changes legitimately on mobile networks.)
+  if (req.session.userAgent !== (req.get("User-Agent") ?? "")) {
+    await audit(req, "session.integrity_failed", { actorId: userId, details: { reason: "user-agent" } });
+    return endSession(req, res, "integrity");
+  }
+
+  const user = await findById(userId);
+  const suspended = user?.status === "suspended" && (!user.suspended_until || user.suspended_until > new Date());
+  if (!user || user.status === "banned" || suspended) return endSession(req, res, "signedout");
+
+  req.session.lastSeen = now;
+  req.user = user;
+  res.locals.user = {
+    id: user.user_id,
+    handle: user.handle,
+    name: displayName(user),
+    isAdmin: user.role === "admin",
+  };
+  return next();
+}
+
+export function requireAuth(req, res, next) {
+  if (req.user) return next();
+  return res.redirect("/login");
+}
+
+// Role check. Every admin route uses this, and admin queries check the role
+// again inside their own SQL or transaction (defence in depth).
+export function requireAdmin(req, res, next) {
+  if (req.user?.role === "admin") return next();
+  audit(req, "access.denied", { details: { path: req.path }, flagged: Boolean(req.user) });
+  return res.status(req.user ? 403 : 401).render("error.ejs", {
+    title: "Not allowed",
+    message: "You don't have permission to view this page.",
+  });
+}
+
+// Called after a successful login. A brand-new session id is issued so any
+// id an attacker planted before login becomes useless (session fixation).
+export function startSession(req, user) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate(err => {
+      if (err) return reject(err);
+      req.session.userId = user.user_id;
+      req.session.userAgent = req.get("User-Agent") ?? "";
+      req.session.createdAt = Date.now();
+      req.session.lastSeen = Date.now();
+      req.session.save(saveErr => (saveErr ? reject(saveErr) : resolve()));
+    });
+  });
+}

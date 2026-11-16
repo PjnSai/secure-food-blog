@@ -1,0 +1,138 @@
+<%- include("../partials/header", { title: target.name }) %>
+<%
+  const pendingFor = action => requests.find(r => r.action === action);
+  const reasonField = id => `<div class="field"><label for="${id}">Reason <span class="hint">Recorded in the audit log.</span></label><input id="${id}" type="text" name="reason" minlength="5" maxlength="500" required></div>`;
+  const passwordField = id => `<div class="field"><label for="${id}">Your password <span class="hint">Needed for admin changes.</span></label><input id="${id}" type="password" name="currentPassword" autocomplete="current-password" required></div>`;
+%>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <div class="page-head">
+      <div>
+        <h1><%= target.name %></h1>
+        <p class="muted">@<%= target.handle %> · <span class="mono"><%= target.email %></span> · joined <%= formatDate(target.created_at) %></p>
+      </div>
+      <a class="btn btn-secondary" href="/u/<%= target.handle %>">Public profile</a>
+    </div>
+
+    <section class="card">
+      <h2>Status</h2>
+      <p>
+        Role: <span class="badge <%= target.role === "admin" ? "badge-blue" : "" %>"><%= permissions.label %></span>
+        · Account: <span class="badge <%= target.status === "active" ? "badge-green" : "badge-red" %>"><%= target.status %></span>
+        <% if (target.status === "suspended" && target.suspended_until) { %>until <%= formatDateTime(target.suspended_until) %><% } %>
+        · Email <%= target.email_verified ? "confirmed" : "not confirmed" %>
+        · Sign-in code by <%= target.totp_enabled ? "authenticator app" : "email" %>
+      </p>
+      <p>Last sign-in: <%= target.last_login_at ? formatDateTime(target.last_login_at) : "never" %>
+        · <%= counts.recipes %> recipes · <%= counts.comments %> comments
+        · <%= counts.reports_against %> reports about them · <%= counts.reports_made %> reports made</p>
+      <% if (target.deletion_requested_at) { %>
+        <div class="alert alert-warning">This person asked for their account to be deleted on <%= formatDate(target.deletion_requested_at) %>.</div>
+      <% } %>
+    </section>
+
+    <section class="card">
+      <h2>What this <%= permissions.label.toLowerCase() %> can and can't do</h2>
+      <div class="perm-grid">
+        <div><h3>Can</h3><ul><% permissions.can.forEach(p => { %><li><%= p %></li><% }) %></ul></div>
+        <div><h3>Can't</h3><ul><% permissions.cannot.forEach(p => { %><li><%= p %></li><% }) %></ul></div>
+      </div>
+    </section>
+
+    <% if (target.role === "member" && !isSelf) { %>
+      <section class="card">
+        <h2>Moderation</h2>
+        <div class="two-col">
+          <% if (target.status === "active") { %>
+            <form action="/admin/users/<%= target.user_id %>/suspend" method="POST">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <h3>Suspend</h3>
+              <div class="field"><label for="days">Days (1-30)</label><input id="days" type="number" name="days" min="1" max="30" value="7" required></div>
+              <%- reasonField("suspend-reason") %>
+              <button class="btn btn-secondary" type="submit">Suspend and sign out</button>
+            </form>
+            <form action="/admin/users/<%= target.user_id %>/ban" method="POST" data-confirm="Ban @<%= target.handle %>?">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <h3>Ban</h3>
+              <p class="small muted">Closes the account until an admin reinstates it. Their recipes are hidden.</p>
+              <%- reasonField("ban-reason") %>
+              <button class="btn btn-danger" type="submit">Ban</button>
+            </form>
+          <% } else { %>
+            <form action="/admin/users/<%= target.user_id %>/reinstate" method="POST">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <h3>Reinstate</h3>
+              <p class="small muted">Lift the <%= target.status === "banned" ? "ban" : "suspension" %> now.</p>
+              <button class="btn" type="submit">Reinstate account</button>
+            </form>
+          <% } %>
+        </div>
+      </section>
+    <% } %>
+
+    <section class="card">
+      <h2>Admin role</h2>
+      <% if (target.role === "member") { %>
+        <% if (pendingFor("grant_admin")) { %>
+          <p>A request to make them an admin is waiting for approval. <a href="/admin/requests">View requests</a></p>
+        <% } else if (target.status !== "active" || !target.email_verified) { %>
+          <p class="muted">Only active members with a confirmed email can become admins.</p>
+        <% } else { %>
+          <p class="small muted"><%= adminCount === 1 ? "You're the only admin, so this takes effect straight away." : "Another admin will need to approve this." %></p>
+          <form action="/admin/users/<%= target.user_id %>/grant-admin" method="POST" data-confirm="Make @<%= target.handle %> an admin?">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <%- reasonField("grant-reason") %>
+            <%- passwordField("grant-pw") %>
+            <button class="btn" type="submit"><%= adminCount === 1 ? "Make admin" : "Request admin role" %></button>
+          </form>
+        <% } %>
+      <% } else { %>
+        <% if (pendingFor("revoke_admin")) { %>
+          <p>A request to remove their admin role is waiting for approval. <a href="/admin/requests">View requests</a></p>
+        <% } else if (adminCount < 2) { %>
+          <p class="muted"><%= isSelf ? "You're" : "They're" %> the only admin. Make someone else an admin before <%= isSelf ? "stepping down" : "removing this role" %>.</p>
+        <% } else { %>
+          <p class="small muted">Another admin<%= isSelf ? "" : " (or this admin)" %> will need to approve this.</p>
+          <form action="/admin/users/<%= target.user_id %>/revoke-admin" method="POST" data-confirm="<%= isSelf ? "Ask to step down as admin?" : `Ask to remove @${target.handle}'s admin role?` %>">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <%- reasonField("revoke-reason") %>
+            <%- passwordField("revoke-pw") %>
+            <button class="btn btn-secondary" type="submit"><%= isSelf ? "Request to step down" : "Request removal of admin role" %></button>
+          </form>
+        <% } %>
+      <% } %>
+    </section>
+
+    <section class="card danger-zone">
+      <h2>Delete account</h2>
+      <% if (target.role === "admin" && adminCount < 2) { %>
+        <p class="muted">The only admin's account can't be deleted. Make another admin first.</p>
+      <% } else if (target.role === "admin" && pendingFor("delete_admin")) { %>
+        <p>A request to delete this admin account is waiting for approval.</p>
+      <% } else { %>
+        <p class="small muted">Deletes the account, all recipes, photos and comments. <%= target.role === "admin" ? "As this is an admin, another admin must approve." : "This can't be undone." %></p>
+        <form action="/admin/users/<%= target.user_id %>/delete" method="POST" data-confirm="Delete @<%= target.handle %> and everything they've posted?">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <%- reasonField("delete-reason") %>
+          <div class="field"><label for="confirmHandle">Type <span class="mono"><%= target.handle %></span> to confirm</label><input id="confirmHandle" type="text" name="confirmHandle" autocomplete="off" required></div>
+          <% if (target.role === "admin") { %><%- passwordField("delete-pw") %><% } %>
+          <button class="btn btn-danger" type="submit"><%= target.role === "admin" ? "Request deletion" : "Delete account" %></button>
+        </form>
+      <% } %>
+    </section>
+
+    <section class="card">
+      <h2>Recent history</h2>
+      <% if (history.length) { %>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Action</th><th>By</th></tr></thead>
+          <tbody><% history.forEach(h => { %>
+            <tr><td><%= formatDateTime(h.created_at) %></td><td class="mono"><%= h.action %></td><td><%= h.actor_handle ? "@" + h.actor_handle : "system/visitor" %></td></tr>
+          <% }) %></tbody>
+        </table></div>
+      <% } else { %><p class="muted">No recorded actions.</p><% } %>
+    </section>
+  </div>
+</div>
+<%- include("../partials/footer") %>

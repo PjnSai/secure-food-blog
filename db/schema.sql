@@ -1,0 +1,161 @@
+-- Secure Food Blog schema (PostgreSQL 13+)
+--
+-- Design notes
+-- * Primary keys are random UUIDs, so record counts and neighbouring ids
+--   cannot be guessed from a URL. Access control never relies on this:
+--   every route still checks ownership or role.
+-- * Personal data (names, email) is encrypted with AES-256-GCM in the app.
+--   email_hash is a keyed HMAC of the normalised email ("blind index") so an
+--   account can be found with one indexed query without decrypting rows.
+-- * audit_log is append-only for the application account (see roles.sql).
+-- * Run this file as the database owner, then run roles.sql.
+
+BEGIN;
+
+CREATE TABLE users (
+    user_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    handle             VARCHAR(32) NOT NULL UNIQUE,         -- public, random
+    email_hash         CHAR(64)    NOT NULL UNIQUE,         -- HMAC-SHA256 hex
+    email_enc          TEXT        NOT NULL,
+    first_name_enc     TEXT        NOT NULL,
+    last_name_enc      TEXT        NOT NULL,
+    password_hash      TEXT        NOT NULL,
+    role               VARCHAR(10) NOT NULL DEFAULT 'member'
+                       CHECK (role IN ('member', 'admin')),
+    status             VARCHAR(10) NOT NULL DEFAULT 'active'
+                       CHECK (status IN ('active', 'suspended', 'banned')),
+    suspended_until    TIMESTAMPTZ,
+    email_verified     BOOLEAN     NOT NULL DEFAULT FALSE,
+    verify_token_hash  CHAR(64),
+    verify_expires     TIMESTAMPTZ,
+    reset_token_hash   CHAR(64),
+    reset_expires      TIMESTAMPTZ,
+    failed_attempts    INTEGER     NOT NULL DEFAULT 0,
+    locked_until       TIMESTAMPTZ,
+    totp_secret_enc    TEXT,
+    totp_enabled       BOOLEAN     NOT NULL DEFAULT FALSE,
+    totp_last_step     BIGINT,                              -- blocks code replay
+    deletion_requested_at TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at      TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX users_verify_token_idx ON users (verify_token_hash) WHERE verify_token_hash IS NOT NULL;
+CREATE UNIQUE INDEX users_reset_token_idx  ON users (reset_token_hash)  WHERE reset_token_hash  IS NOT NULL;
+
+CREATE TABLE recipes (
+    recipe_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id        UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    title          VARCHAR(200)  NOT NULL,
+    description    VARCHAR(2000) NOT NULL,
+    ingredients    TEXT[] NOT NULL,
+    steps          TEXT[] NOT NULL,
+    prep_time      INTEGER NOT NULL CHECK (prep_time BETWEEN 0 AND 10000),
+    cook_time      INTEGER NOT NULL CHECK (cook_time BETWEEN 0 AND 10000),
+    servings       INTEGER NOT NULL CHECK (servings BETWEEN 1 AND 100),
+    tags           TEXT[] NOT NULL DEFAULT '{}',
+    main_image     VARCHAR(64) NOT NULL,
+    extra_images   TEXT[] NOT NULL DEFAULT '{}',
+    video_id       CHAR(11),                                 -- YouTube id only
+    allow_comments BOOLEAN NOT NULL DEFAULT TRUE,
+    is_hidden      BOOLEAN NOT NULL DEFAULT FALSE,           -- set by admins
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX recipes_user_idx    ON recipes (user_id);
+CREATE INDEX recipes_created_idx ON recipes (created_at DESC);
+
+CREATE TABLE comments (
+    comment_id  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    recipe_id   UUID NOT NULL REFERENCES recipes(recipe_id) ON DELETE CASCADE,
+    user_id     UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    body        VARCHAR(1000) NOT NULL,
+    is_hidden   BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX comments_recipe_idx ON comments (recipe_id, created_at);
+
+CREATE TABLE follows (
+    follower_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    followee_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (follower_id, followee_id),
+    CHECK (follower_id <> followee_id)
+);
+
+CREATE TABLE blocks (
+    blocker_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    blocked_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (blocker_id, blocked_id),
+    CHECK (blocker_id <> blocked_id)
+);
+
+CREATE TABLE reports (
+    report_id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reporter_id  UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    target_type  VARCHAR(10) NOT NULL CHECK (target_type IN ('recipe', 'comment', 'user')),
+    target_id    UUID NOT NULL,
+    reason       VARCHAR(500) NOT NULL,
+    status       VARCHAR(10) NOT NULL DEFAULT 'open'
+                 CHECK (status IN ('open', 'actioned', 'dismissed')),
+    resolved_by  UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    resolved_at  TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX reports_status_idx ON reports (status, created_at);
+-- One open report per person per item stops report spamming.
+CREATE UNIQUE INDEX reports_one_open_idx ON reports (reporter_id, target_type, target_id) WHERE status = 'open';
+
+-- One pending email OTP per user. Only a bcrypt hash of the code is stored.
+CREATE TABLE login_otps (
+    user_id    UUID PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    code_hash  TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Major admin actions need a second admin once two or more admins exist.
+CREATE TABLE admin_requests (
+    request_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    action         VARCHAR(20) NOT NULL
+                   CHECK (action IN ('grant_admin', 'revoke_admin', 'delete_admin')),
+    target_user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    requested_by   UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    reason         VARCHAR(500) NOT NULL,
+    status         VARCHAR(10) NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled', 'expired')),
+    decided_by     UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    decided_at     TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at     TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '72 hours',
+    -- Separation of duties enforced by the database as well as the app.
+    CHECK (decided_by IS NULL OR status = 'cancelled' OR decided_by <> requested_by)
+);
+CREATE UNIQUE INDEX admin_requests_one_pending_idx
+    ON admin_requests (target_user_id, action) WHERE status = 'pending';
+
+-- Append-only audit trail. actor/target are stored as plain UUIDs (no
+-- foreign key) so history survives account deletion.
+CREATE TABLE audit_log (
+    log_id     BIGSERIAL PRIMARY KEY,
+    actor_id   UUID,
+    action     VARCHAR(40) NOT NULL,
+    target_id  UUID,
+    details    JSONB NOT NULL DEFAULT '{}',
+    ip_address VARCHAR(45),
+    flagged    BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX audit_log_created_idx ON audit_log (created_at DESC);
+CREATE INDEX audit_log_flagged_idx ON audit_log (flagged, created_at DESC) WHERE flagged;
+
+-- Session store used by connect-pg-simple.
+CREATE TABLE "session" (
+    sid    VARCHAR NOT NULL PRIMARY KEY,
+    sess   JSON NOT NULL,
+    expire TIMESTAMP(6) NOT NULL
+);
+CREATE INDEX session_expire_idx ON "session" (expire);
+
+COMMIT;

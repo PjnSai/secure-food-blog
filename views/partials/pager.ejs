@@ -1,0 +1,6 @@
+<% if (page > 1 || hasNext) { %>
+<nav class="pager" aria-label="Pages">
+  <span><% if (page > 1) { %><a class="btn btn-secondary btn-small" href="?<%= new URLSearchParams({ ...params, page: page - 1 }) %>">← Newer</a><% } %></span>
+  <span><% if (hasNext) { %><a class="btn btn-secondary btn-small" href="?<%= new URLSearchParams({ ...params, page: page + 1 }) %>">Older →</a><% } %></span>
+</nav>
+<% } %>

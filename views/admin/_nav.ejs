@@ -1,0 +1,7 @@
+<nav class="admin-nav" aria-label="Admin">
+  <a href="/admin" <%- section === "dashboard" ? 'aria-current="page"' : "" %>>Overview</a>
+  <a href="/admin/users" <%- section === "users" ? 'aria-current="page"' : "" %>>Users</a>
+  <a href="/admin/reports" <%- section === "reports" ? 'aria-current="page"' : "" %>>Reports</a>
+  <a href="/admin/requests" <%- section === "requests" ? 'aria-current="page"' : "" %>>Admin changes</a>
+  <a href="/admin/audit" <%- section === "audit" ? 'aria-current="page"' : "" %>>Audit log</a>
+</nav>

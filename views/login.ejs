@@ -1,71 +1,49 @@
-<%- include("partials/header.ejs") %>
-<main class="container">
-<div class="left"></div>
-<div class="auth-content">
-    <form class="auth-form" action="/login" method="POST">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        
-        <h2>Login</h2>
+<%- include("partials/header", { title: "Sign in" }) %>
+<section class="card narrow">
+  <% if (notice) { %><div class="alert alert-<%= notice[0] %>" role="status"><%= notice[1] %></div><% } %>
+  <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
 
-        <% if (typeof timeout !== "undefined") { %>
-           <p class="msg error">Session expired due to inactivity.</p>
-        <% } %>
-
-        <% if(locals.error) { %>
-            <div class="msg error">
-                 <li><%=error%> </li>
-            </div>
-        <% } %>
-
-         <% if(locals.message) { %>
-            <div class="msg success">
-                 <li><%=message%> </li>
-            </div>
-        <% } %>
-        
-        <!-- Email -->
-        <div class="auth-items">
-            <label for="email">Email</label>
-            <input type="email" name="email" id="email" placeholder="email" required 
-                value="<%= email ? email : '' %>" 
-                <%= step === 'otp' ? 'readonly' : '' %> 
-            >
-        </div>
-
-
-
-
-        <!-- Password -->
-         <% if (!step || step === "credentials") { %>
-        <div class="auth-items">
-            <label for="password">
-                Password
-            </label>
-            <input type="password" name="password" id="password" placeholder="Password" required>
-            <a href="/forgot-password">Forgot Password</a>
-        </div>
-        <% } %>
-
-        <!-- OTP -->
-         <% if (step === "otp") { %>
-            <input type="hidden" name="step" value="otp">
-            <div class="auth-items">
-                <label for="otp">One-Time Password (OTP)</label>
-                <input type="text" name="otp" id="otp" placeholder="Enter OTP" required>
-                <button type="submit" class="btn small" name="resend" value="true" formnovalidate>Resend OTP</button>
-            </div>
-            <% } else { %>
-                <input type="hidden" name="step" value="credentials">
-            <% } %> 
-
-        <!-- Submit Button -->
-        <div class="auth-items">
-            <button type="submit" name="register-btn" class="btn btn-big">Log In</button>
-        </div>
-
-        <p><a class="register" href="/signup">Don't Have an account? Login</a></p>
+  <% if (step === "code") { %>
+    <h1>Enter your code</h1>
+    <% if (method === "totp") { %>
+      <p class="muted">Open your authenticator app and enter the 6-digit code for Secure Food Blog.</p>
+    <% } else { %>
+      <p class="muted">We've emailed you a 6-digit code. It expires in 5 minutes.</p>
+    <% } %>
+    <form action="/login/verify" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="field">
+        <label for="code">Sign-in code</label>
+        <input class="code-input" id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+               pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+      </div>
+      <button class="btn btn-block" type="submit">Verify and sign in</button>
     </form>
-</div>
-<div class="right"></div>
-</main>
-<%- include("partials/footer.ejs") %>
+    <div class="actions small" >
+      <% if (method === "email") { %>
+        <form action="/login/resend" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <button class="link-button" type="submit">Send a new code</button>
+        </form>
+        <span class="muted">·</span>
+      <% } %>
+      <a href="/login?restart=1">Start again</a>
+    </div>
+  <% } else { %>
+    <h1>Sign in</h1>
+    <form action="/login" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="field">
+        <label for="email">Email address</label>
+        <input id="email" type="email" name="email" autocomplete="username" maxlength="254" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" maxlength="128" required>
+      </div>
+      <button class="btn btn-block" type="submit">Continue</button>
+    </form>
+    <p class="small actions"><a href="/forgot-password">Forgot your password?</a> <span class="muted">·</span> <a href="/signup">Create an account</a></p>
+  <% } %>
+</section>
+<%- include("partials/footer") %>

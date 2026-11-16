@@ -1,0 +1,117 @@
+<%
+  const editing = Boolean(recipe);
+  const list = v => (Array.isArray(v) ? v : v ? [v] : []);
+  const ingredients = list(values.ingredients).length ? list(values.ingredients) : [""];
+  const steps = list(values.steps).length ? list(values.steps) : [""];
+  const chosenTags = list(values.tags);
+  const action = editing ? `/recipes/${recipe.recipe_id}/edit` : "/recipes";
+%>
+<%- include("partials/header", { title: editing ? "Edit recipe" : "New recipe" }) %>
+<div class="medium">
+  <h1><%= editing ? "Edit recipe" : "Share a recipe" %></h1>
+  <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
+
+  <form class="card" action="<%= action %>" method="POST" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+    <div class="field">
+      <label for="title">Title</label>
+      <input id="title" type="text" name="title" minlength="3" maxlength="200" required value="<%= values.title || "" %>">
+    </div>
+    <div class="field">
+      <label for="description">Short description</label>
+      <textarea id="description" name="description" minlength="10" maxlength="2000" required><%= values.description || "" %></textarea>
+    </div>
+
+    <fieldset>
+      <legend>Ingredients</legend>
+      <div class="dynamic-list" id="ingredient-list">
+        <% ingredients.forEach((item, i) => { %>
+          <div class="list-row">
+            <label class="visually-hidden" for="ing-<%= i %>">Ingredient</label>
+            <input id="ing-<%= i %>" type="text" name="ingredients" maxlength="300" placeholder="e.g. 200 g plain flour" value="<%= item %>">
+            <button class="btn btn-secondary btn-small" type="button" data-remove-row aria-label="Remove ingredient">✕</button>
+          </div>
+        <% }) %>
+      </div>
+      <button class="btn btn-secondary btn-small" type="button" data-add-row="ingredient-list">+ Add ingredient</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Method</legend>
+      <div class="dynamic-list" id="step-list">
+        <% steps.forEach((step, i) => { %>
+          <div class="list-row">
+            <label class="visually-hidden" for="step-<%= i %>">Step</label>
+            <textarea id="step-<%= i %>" name="steps" maxlength="1500" placeholder="Describe this step"><%= step %></textarea>
+            <button class="btn btn-secondary btn-small" type="button" data-remove-row aria-label="Remove step">✕</button>
+          </div>
+        <% }) %>
+      </div>
+      <button class="btn btn-secondary btn-small" type="button" data-add-row="step-list">+ Add step</button>
+    </fieldset>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="prep_time">Prep time (min)</label>
+        <input id="prep_time" type="number" name="prep_time" min="0" max="10000" required value="<%= values.prep_time || "" %>">
+      </div>
+      <div class="field">
+        <label for="cook_time">Cook time (min)</label>
+        <input id="cook_time" type="number" name="cook_time" min="0" max="10000" required value="<%= values.cook_time || "" %>">
+      </div>
+      <div class="field">
+        <label for="servings">Serves</label>
+        <input id="servings" type="number" name="servings" min="1" max="100" required value="<%= values.servings || "" %>">
+      </div>
+    </div>
+
+    <fieldset>
+      <legend>Tags</legend>
+      <div class="tag-choices">
+        <% for (const [value, label] of Object.entries(tags)) { %>
+          <label class="check"><input type="checkbox" name="tags" value="<%= value %>" <%= chosenTags.includes(value) ? "checked" : "" %>> <%= label %></label>
+        <% } %>
+      </div>
+    </fieldset>
+
+    <div class="field">
+      <label for="main_image"><%= editing ? "Replace main photo (optional)" : "Main photo" %>
+        <span class="hint">JPG, PNG, GIF or WebP, up to 5 MB.</span></label>
+      <input id="main_image" type="file" name="main_image" accept="image/jpeg,image/png,image/gif,image/webp" data-max-files="1" <%= editing ? "" : "required" %>>
+    </div>
+
+    <% if (editing && recipe.extra_images.length) { %>
+      <fieldset>
+        <legend>Current extra photos</legend>
+        <div class="existing">
+          <% recipe.extra_images.forEach(img => { %>
+            <label><img src="/uploads/<%= img %>" alt=""><input type="checkbox" name="delete_images" value="<%= img %>"> Remove</label>
+          <% }) %>
+        </div>
+      </fieldset>
+    <% } %>
+
+    <div class="field">
+      <label for="extra_images">Extra photos (optional)
+        <span class="hint">Up to <%= maxExtra %> photos in total.</span></label>
+      <input id="extra_images" type="file" name="extra_images" accept="image/jpeg,image/png,image/gif,image/webp" multiple data-max-files="<%= maxExtra %>">
+    </div>
+
+    <div class="field">
+      <label for="video">YouTube video link (optional)</label>
+      <input id="video" type="url" name="video" maxlength="300" placeholder="https://www.youtube.com/watch?v=..." value="<%= values.video || "" %>">
+    </div>
+
+    <div class="field">
+      <label class="check"><input type="checkbox" name="allow_comments" <%= values.allow_comments === "on" ? "checked" : "" %>> Allow comments</label>
+    </div>
+
+    <div class="actions">
+      <button class="btn" type="submit"><%= editing ? "Save changes" : "Publish recipe" %></button>
+      <a class="btn btn-secondary" href="<%= editing ? `/recipes/${recipe.recipe_id}` : "/" %>">Cancel</a>
+    </div>
+  </form>
+</div>
+<script src="/js/recipe-form.js" defer></script>
+<%- include("partials/footer") %>

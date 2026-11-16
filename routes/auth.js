@@ -1,608 +1,435 @@
+// Sign-up, email verification, two-step sign-in, sign-out, password reset.
+//
+// Account enumeration defences used throughout this file:
+//  * The same message is shown whether or not an email is registered.
+//  * The same work (a bcrypt check) is done either way, so response times
+//    match. Emails are sent in the background for the same reason.
+//  * Lockouts are temporary and are reported with the normal failure
+//    message, so they don't confirm that an account exists.
 import express from "express";
-import "dotenv/config";
-import { db } from "../db/connect.js";
-import {cleanup, validateSignupInput, delay, isValidPassword, passwordRequirementsMessage } from "../utils/validation.js";
-import bcrypt from "bcrypt";
 import crypto from "node:crypto";
-import slugify from "slugify";
-import { isPwned } from "../utils/checkPwnedPassword.js";
-import { encryptInfo, encrypt, decryptInfo, hashPassword, verifyPassword } from "../utils/crypto.js";
-import { logOtpAction } from "../utils/logOtpAction.js";
-import { sendPasswordResetEmail, sendOtpEmail } from "../utils/mailerService.js";
-
+import bcrypt from "bcrypt";
+import { config } from "../config.js";
+import { db } from "../db/pool.js";
+import {
+  findByEmail, findById, encryptProfile, decryptField, newHandle, revokeSessions,
+} from "../db/users.js";
+import {
+  hashPassword, verifyPassword, burnPasswordCheck, passwordProblem, isPwned,
+} from "../utils/passwords.js";
+import { hashToken, randomToken } from "../utils/crypto.js";
+import { verifyTotp } from "../utils/totp.js";
+import { decrypt } from "../utils/crypto.js";
+import { validateEmail, validateName, ValidationError } from "../utils/validation.js";
+import { mail, sendInBackground } from "../utils/mailer.js";
+import { audit } from "../utils/audit.js";
+import { setFlash } from "../utils/flash.js";
+import { startSession } from "../middleware/auth.js";
+import { withCsrf } from "../middleware/csrf.js";
+import { limits, RateLimiter } from "../middleware/rateLimit.js";
+import { noStore } from "../middleware/securityHeaders.js";
 
 const router = express.Router();
+router.use(noStore);
 
+const LOGIN_FAILED = "Incorrect email or password, or sign-in is paused for this account. Try again, or reset your password.";
+const MAX_FAILED = 5;
+const LOCK_MINUTES = 15;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const PENDING_TTL_MS = 10 * 60 * 1000;
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
-const OBSERVATION_WINDOW_MS = 120 * 60 * 1000;  // 120 minutes
-const LOCKOUT_THRESHOLD = 3;
-const MAX_ATTEMPTS = 6;  // Beyond this = permanent lock
-const MAX_OTP_ATTEMPTS = 5;
-const MAX_OTP_RESENDS = 5;
-const OTP_RESEND_WINDOW_MS = 15 * 60 * 1000;
+// Per-account limiter (in addition to the per-IP one), keyed by a hash of
+// the email so the limiter itself never holds raw email addresses.
+// Prepare the dummy hash at start-up so the very first "unknown email"
+// login is not slower than the rest.
+burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 
+const perAccount = new RateLimiter({ windowMs: 15 * 60_000, max: 10 });
+const accountKey = email => crypto.createHash("sha256").update(String(email).trim().toLowerCase()).digest("hex");
 
+const NOTICES = {
+  timeout: ["info", "You were signed out after 15 minutes of inactivity."],
+  integrity: ["warning", "For your security you were signed out. Please sign in again."],
+  signedout: ["info", "You have been signed out."],
+  verified: ["success", "Email confirmed. You can now sign in."],
+  reset: ["success", "Password changed. Please sign in with your new password."],
+};
 
-// Checks if there is an encryption key
-if (!process.env.ENCRYPTION_KEY) {
-  throw new Error("Missing ENCRYPTION_KEY in environment variables.");
-}
-const encryptionKey = Buffer.from(process.env.ENCRYPTION_KEY, "hex");
-if (encryptionKey.length !== 32) {
-  throw new Error("ENCRYPTION_KEY must contain exactly 32 bytes encoded as hexadecimal.");
-}
+// ---------------------------------------------------------------- sign up
 
-// Render login page
-router.get("/login", (req, res) => {
-    const timeout = req.query.timeout;
-    res.render("login.ejs", {error: null, timeout, step: "credentials", email: null});
+router.get("/signup", withCsrf, (req, res) => {
+  if (req.user) return res.redirect("/");
+  res.render("signup.ejs", { error: null, values: {} });
 });
-  
-// Handle login submission
-router.post("/login", async (req, res) => {
-  let { email, password, otp, step, resend } = req.body;
 
+router.post("/signup", limits.signup, async (req, res) => {
+  const values = { firstName: req.body.firstName, lastName: req.body.lastName, email: req.body.email };
+  let firstName, lastName, email;
   try {
-    await db.query("DELETE FROM otps WHERE otp_expires < NOW()"); // Clean up expired OTPs
-
-    if (step === "otp") {
-      const pendingUser = req.session.pendingUser;
-
-      if(!pendingUser){
-        return res.render("login.ejs", {
-          error: "Invalid OTP or session expired.",
-          step: "credentials",
-          email
-        });
-      }
-
-      const result = await db.query("SELECT * FROM users WHERE user_id = $1", [pendingUser.id]);
-
-      if (result.rows.length === 0){
-        return res.render("login.ejs", {
-          error: "Invalid OTP or session expired.",
-          step: "credentials",
-          email
-        });
-      }
-
-      const user = {...result.rows[0], decrypted: pendingUser.decrypted};
-
-      if (resend === "true") {
-        const now = Date.now();
-        const windowStarted = req.session.otpResendWindowStarted || now;
-        if (now - windowStarted > OTP_RESEND_WINDOW_MS) {
-          req.session.otpResendWindowStarted = now;
-          req.session.otpResends = 0;
-        }
-
-        if ((req.session.otpResends || 0) >= MAX_OTP_RESENDS) {
-          return res.render("login.ejs", {
-            email,
-            step: "otp",
-            error: "Too many OTP requests. Please restart the login process later."
-          });
-        }
-
-        const recentOtp = await db.query(
-          "SELECT created_at FROM otps WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
-          [user.user_id]
-        );
-
-        if (recentOtp.rows.length > 0) {
-          const lastSent = new Date(recentOtp.rows[0].created_at);
-          const secondsSinceLast = (Date.now() - lastSent.getTime()) / 1000;
-          if (secondsSinceLast < 60) {
-            return res.render("login.ejs", {
-              email,
-              step: "otp",
-              error: `Please wait ${Math.ceil(60 - secondsSinceLast)} seconds before resending.`
-            });
-          }
-        }
-
-        const otpCode = crypto.randomInt(100000, 1000000).toString();
-        const expiry = new Date(Date.now() + 5 * 60 * 1000);
-        const hashedOtp = await bcrypt.hash(otpCode, 10);
-
-        await db.query("DELETE FROM otps WHERE user_id = $1", [user.user_id]);
-        await db.query(
-          "INSERT INTO otps (user_id, otp_code, otp_expires) VALUES ($1, $2, $3)",
-          [user.user_id, hashedOtp, expiry]
-        );
-
-        req.session.otpAttempts = 0;
-        req.session.otpResends = (req.session.otpResends || 0) + 1;
-        await logOtpAction(db, user.user_id, "resend", req);
-        await sendOtpEmail(user.decrypted.email, user.decrypted.firstname, otpCode);
-
-        return res.render("login.ejs", {
-          email,
-          step: "otp",
-          message: "New OTP sent. Please check your email."
-        });
-      }
-
-      // Verify OTP
-      const otpResult = await db.query(
-        "SELECT * FROM otps WHERE user_id = $1 AND otp_expires > NOW() ORDER BY created_at DESC LIMIT 1",
-        [user.user_id]
-      );
-
-      if (otpResult.rows.length === 0){
-        await logOtpAction(db, user.user_id, "failed", req);
-        await delay(500);
-        return res.render("login.ejs", {
-            error: "Invalid OTP or session expired.",
-            step: "otp",
-            email
-        });
-      }
-
-      if (!/^\d{6}$/.test(String(otp || ""))) {
-        req.session.otpAttempts = (req.session.otpAttempts || 0) + 1;
-        await logOtpAction(db, user.user_id, "failed", req);
-        await delay(500);
-        if (req.session.otpAttempts >= MAX_OTP_ATTEMPTS) {
-          await db.query("DELETE FROM otps WHERE user_id = $1", [user.user_id]);
-          delete req.session.pendingUser;
-          delete req.session.otpAttempts;
-          return res.render("login.ejs", { error: "Too many invalid OTP attempts. Please log in again.", step: "credentials", email: null });
-        }
-        return res.render("login.ejs", { error: "Invalid OTP or session expired.", step: "otp", email });
-      }
-
-      const isOtpValid = await bcrypt.compare(otp, otpResult.rows[0].otp_code);
-      if (!isOtpValid) {
-        req.session.otpAttempts = (req.session.otpAttempts || 0) + 1;
-        await logOtpAction(db, user.user_id, "failed", req);
-        await delay(500);
-        if (req.session.otpAttempts >= MAX_OTP_ATTEMPTS) {
-          await db.query("DELETE FROM otps WHERE user_id = $1", [user.user_id]);
-          delete req.session.pendingUser;
-          delete req.session.otpAttempts;
-          return res.render("login.ejs", { error: "Too many invalid OTP attempts. Please log in again.", step: "credentials", email: null });
-        }
-        return res.render("login.ejs", {
-          error: "Invalid OTP or session expired.",
-          step: "otp",
-          email
-        });
-      }
-
-      await logOtpAction(db, user.user_id, "success", req);
-
-      // Clean up OTP
-      await db.query("DELETE FROM otps WHERE user_id = $1", [user.user_id]);
-
-      // Create session
-      return req.session.regenerate(err => {
-        if (err) throw err;
-        req.session.user = {
-          id: user.user_id,
-          email: user.decrypted.email,
-          slug: user.slug,
-          firstname: user.decrypted.firstname,
-          lastname: user.decrypted.lastname
-        };
-        req.session.ua = req.get("User-Agent");
-        req.session.ip = req.ip; 
-        delete req.session.pendingUser;
-        delete req.session.otpAttempts;
-        delete req.session.otpResends;
-        delete req.session.otpResendWindowStarted;
-        res.redirect(`/profile/${user.slug}`);
-      });
+    firstName = validateName(req.body.firstName, "first name");
+    lastName = validateName(req.body.lastName, "last name");
+    email = validateEmail(req.body.email);
+    const { password, passwordConfirm } = req.body;
+    const problem = passwordProblem(password, { email, firstName, lastName });
+    if (problem) throw new ValidationError(problem);
+    if (password !== passwordConfirm) throw new ValidationError("The two passwords don't match.");
+    if (await isPwned(password, { enabled: config.pwnedCheck })) {
+      throw new ValidationError("This password has appeared in a data breach, so it isn't safe to use. Please choose another.");
     }
+  } catch (err) {
+    if (!err.expose) throw err;
+    return res.status(400).render("signup.ejs", { error: err.message, values });
+  }
 
+  // Hash before looking anything up, so both paths below do the same work.
+  const passwordHash = await hashPassword(req.body.password, config.pepper);
+  const existing = await findByEmail(email);
+  const verifyToken = randomToken();
 
-    // Step 1: Check email and password
-    if (!email || !password) {
-      await delay(500);
-      throw new Error("Email and password are required.");
-    }
-
-    const allUsers = await db.query("SELECT * FROM users"); // Decrypt each record to match email
-
-    let matchedUser = null;
-    for (const row of allUsers.rows) {
-        try {
-            const decrypted = decryptInfo({
-                firstname: row.first_name,
-                lastname: row.last_name,
-                email: row.email,
-                phone: row.phone
-            }, encryptionKey);
-
-            if (decrypted.email == email.trim()) {
-                matchedUser = { ...row, decrypted };
-  
-                break;
-            }
-        } catch (err) {
-            console.error("Decryption failed for user row:", err.message);
-        }
-    }
-
-    if (!matchedUser) {
-        await delay(500);
-        throw new Error("Login failed; Invalid email or password.");
-    }
-
-    const user = matchedUser;
-
-    // Account lockout checks
-    if (user.is_locked) {
-      const now = new Date();
-      const lastFailed = new Date(user.last_failed || 0);
-      const elapsed = now - lastFailed;
-
-      if (user.failed_attempts >= MAX_ATTEMPTS) {
-        throw new Error("Login attempt has been permanently locked. Please reset your password.");
-      }
-
-      if (elapsed <= OBSERVATION_WINDOW_MS && user.failed_attempts >= LOCKOUT_THRESHOLD) {
-        const delayTime = Math.pow(2, user.failed_attempts - LOCKOUT_THRESHOLD) * 1000;
-        if (elapsed < delayTime) {
-          const remaining = Math.ceil((delayTime - elapsed) / 1000);
-          throw new Error(`Too many attempts. Try again in ${remaining} seconds.`);
-        }
-      } else {
-        await db.query("UPDATE users SET failed_attempts = 0 WHERE user_id = $1", [user.user_id]);
-      }
-    }
-
-    const validPassword = await verifyPassword(password, user.password);
-    if (!validPassword) {
-      const updatedAttempts = user.failed_attempts + 1;
-      const shouldLock = updatedAttempts >= MAX_ATTEMPTS;
-
+  if (existing) {
+    if (!existing.email_verified) {
+      // Never finished signing up: send a fresh confirmation link.
       await db.query(
-        "UPDATE users SET failed_attempts = $1, is_locked = $2, last_failed = NOW() WHERE user_id = $3",
-        [updatedAttempts, shouldLock, user.user_id]
+        "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
+        [hashToken(verifyToken), existing.user_id],
       );
-
-      throw new Error(
-        shouldLock
-          ? "Account permanently locked. Please user 'Forgot Password' to reset access." 
-          : "Login failed; Invalid email or password."
+      sendInBackground(() => mail.verifyEmail(email, decryptField(existing, "firstName"), `${config.baseUrl}/verify-email/${verifyToken}`));
+    } else {
+      sendInBackground(() => mail.alreadyRegistered(email, `${config.baseUrl}/forgot-password`));
+    }
+    await audit(req, "signup.duplicate_email", { actorId: null, targetId: existing.user_id });
+  } else {
+    const profile = encryptProfile({ email, firstName, lastName });
+    try {
+      const { rows } = await db.query(
+        `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc,
+                            password_hash, verify_token_hash, verify_expires)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + INTERVAL '24 hours')
+         RETURNING user_id`,
+        [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
+          passwordHash, hashToken(verifyToken)],
       );
+      sendInBackground(() => mail.verifyEmail(email, firstName, `${config.baseUrl}/verify-email/${verifyToken}`));
+      await audit(req, "signup.created", { actorId: rows[0].user_id, targetId: rows[0].user_id });
+    } catch (err) {
+      if (err.code !== "23505") throw err; // two sign-ups raced; same response
     }
+  }
 
-    await db.query(
-      "UPDATE users SET failed_attempts = 0, is_locked = false, last_failed = NULL WHERE user_id = $1",
-      [user.user_id]
-    );
+  return res.render("message.ejs", {
+    title: "Check your email",
+    message: `If ${email} can be used for a new account, we've sent a link to confirm it. The link expires in 24 hours. Check your spam folder if it doesn't arrive.`,
+  });
+});
 
-    // Store pending user info for OTP step
-    req.session.pendingUser = {
-      id: user.user_id,
-      slug: user.slug,
-      decrypted: user.decrypted
-    }
-
-    // Replace any previous OTP and reset OTP attempt counters.
-    await db.query("DELETE FROM otps WHERE user_id = $1", [user.user_id]);
-    req.session.otpAttempts = 0;
-    req.session.otpResends = 0;
-    req.session.otpResendWindowStarted = Date.now();
-
-    // Generate and Send OTP
-    const otpCode = crypto.randomInt(100000, 1000000).toString();
-    const expiry = new Date(Date.now() + 5 * 60 * 1000);  // 5 min Expiry
-
-    const hashedOtp = await bcrypt.hash(otpCode, 10);
-
-    await db.query(
-      "INSERT INTO otps (user_id, otp_code, otp_expires) VALUES ($1, $2, $3)",
-      [user.user_id, hashedOtp, expiry]
-    );
-
-    await logOtpAction(db, user.user_id, "generated", req);
-
-    await sendOtpEmail(user.decrypted.email, user.decrypted.firstname, otpCode);
-
-    return res.render("login.ejs", {
-      step: "otp",
-      email,
-      error: null
-    });
-  } catch (error) {
-    console.error("Login error: ", error);
-    res.render("login.ejs", {
-      error: error.message,
-      step: step === "otp" ? "otp" : "credentials",
-      email
+router.get("/verify-email/:token", async (req, res) => {
+  const token = req.params.token;
+  const { rows } = TOKEN_RE.test(token)
+    ? await db.query(
+        `UPDATE users SET email_verified = TRUE, verify_token_hash = NULL, verify_expires = NULL
+         WHERE verify_token_hash = $1 AND verify_expires > NOW() RETURNING user_id`,
+        [hashToken(token)],
+      )
+    : { rows: [] };
+  if (!rows.length) {
+    return res.status(400).render("message.ejs", {
+      title: "Link not valid",
+      message: "This confirmation link has expired or was already used. Sign up again with the same email to get a new link.",
     });
   }
+  await audit(req, "signup.verified", { actorId: rows[0].user_id, targetId: rows[0].user_id });
+  return res.redirect("/login?notice=verified");
 });
 
-// Render sign up page
-router.get("/signup", (req, res) => {
-    res.render("signup.ejs", { passwordConf: null , error: null});
+// ---------------------------------------------------------------- sign in
+
+function renderLogin(req, res, { error = null, status = 200, step = "password" } = {}) {
+  const pending = req.session.pending;
+  const notice = NOTICES[req.query.notice] ?? null;
+  return res.status(status).render("login.ejs", {
+    error,
+    notice,
+    step: pending && step !== "password" ? "code" : "password",
+    method: pending?.method ?? null,
+  });
+}
+
+router.get("/login", withCsrf, (req, res) => {
+  if (req.user) return res.redirect("/");
+  if (req.query.restart) delete req.session.pending;
+  return renderLogin(req, res, { step: req.session.pending ? "code" : "password" });
 });
 
+router.post("/login", limits.login, async (req, res) => {
+  const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
+  const password = typeof req.body.password === "string" ? req.body.password : "";
+  delete req.session.pending;
 
-// Handle signup submission
-router.post("/signup", async (req, res) => {
-    try {
-        let {fname, lname, email, password, passwordConf, phone} = req.body
+  const fail = () => renderLogin(req, res, { error: LOGIN_FAILED, status: 401 });
 
-        //Clean and normalise inputs
-        fname = cleanup(fname);
-        lname = cleanup(lname)
-        email = email.trim()
-        passwordConf = passwordConf
-        phone = phone && phone.trim() !== "" ? phone.trim() : null;
+  if (!email || !password || password.length > 128 || email.length > 254) {
+    await burnPasswordCheck("x", config.pepper);
+    return fail();
+  }
+  if (!perAccount.hit(accountKey(email)).allowed) {
+    await burnPasswordCheck(password, config.pepper);
+    return fail();
+  }
 
-        // Validate Input
-        validateSignupInput(fname, lname, email, password, passwordConf, phone)
+  const user = await findByEmail(email);
+  if (!user) {
+    await burnPasswordCheck(password, config.pepper);
+    return fail();
+  }
 
-        
-        if (await isPwned(password)) {
-           throw new Error("This password has been found in known data breaches. Please choose a different one.");
-        }
+  if (user.locked_until && user.locked_until > new Date()) {
+    await burnPasswordCheck(password, config.pepper);
+    await audit(req, "login.while_locked", { actorId: null, targetId: user.user_id });
+    return fail();
+  }
 
-
-        // Check for an existing user. Email addresses are encrypted in the current schema,
-        // so lookup requires decrypting the stored records.
-        const allUsers = await db.query("SELECT * FROM users");
-        let emailExists = false;
-        for (const row of allUsers.rows) {
-          try {
-            const decrypted = decryptInfo({
-              firstname: row.first_name,
-              lastname: row.last_name,
-              email: row.email,
-              phone: row.phone
-            }, encryptionKey);
-            if (decrypted.email.trim().toLowerCase() === email.trim().toLowerCase()) {
-              emailExists = true;
-              break;
-            }
-          } catch (err) {
-            console.error("Decryption failed for user row during signup:", err.message);
-          }
-        }
-        if (emailExists) {
-          throw new Error("An account with that email address already exists.");
-        }
-
-        // Hash password
-        const hashedPassword = await hashPassword(password);
-
-        // Generate Slug
-        const baseSlug = slugify(`${fname}-${lname}`, { lower: true });
-        const uniqueSlug = `${baseSlug}-${Date.now()}`;
-
-        // Get encryption key
-        const encrypted = encryptInfo(fname, lname, email, phone, encryptionKey);
-
-
-        // Insert user into database
-        const registerUser = await db.query(
-            "INSERT INTO users(first_name, last_name, password, email, phone, slug) VALUES($1, $2, $3, $4, $5, $6) RETURNING *",
-            [encrypted.firstname, encrypted.lastname, hashedPassword, encrypted.email, encrypted.phone, uniqueSlug]
-        );
-
-
-        const user = registerUser.rows[0]
-
-        const decrypted = decryptInfo({
-          firstname: user.first_name,
-          lastname: user.last_name,
-          email: user.email,
-          phone: user.phone
-        }, encryptionKey);
-
-       // Create a session
-        return req.session.regenerate(err => {   // Stop session fixation
-            if (err) throw err;
-
-            req.session.user = {
-                id: user.user_id,
-                email: decrypted.email,
-                slug: user.slug,
-                firstname: decrypted.firstname,
-                lastname: decrypted.lastname
-            };
-
-            // Block stolen sessions used elsewhere
-            req.session.ua = req.get("User-Agent");
-            req.session.ip = req.ip;
-
-            res.redirect(`/profile/${user.slug}`)
-        });
-        
-
-    } catch (error) {
-        console.error("Error creating user: ", error);
-        res.render("signup.ejs", {
-            error: error.message,
-        });
+  const passwordOk = await verifyPassword(password, user.password_hash, config.pepper);
+  if (!passwordOk) {
+    const { rows } = await db.query(
+      `UPDATE users SET
+         failed_attempts = failed_attempts + 1,
+         locked_until = CASE WHEN failed_attempts + 1 >= $2
+                             THEN NOW() + make_interval(mins => $3) ELSE locked_until END
+       WHERE user_id = $1 RETURNING failed_attempts`,
+      [user.user_id, MAX_FAILED, LOCK_MINUTES],
+    );
+    if (rows[0].failed_attempts >= MAX_FAILED) {
+      await db.query("UPDATE users SET failed_attempts = 0 WHERE user_id = $1", [user.user_id]);
+      await audit(req, "login.locked", { actorId: null, targetId: user.user_id });
+      sendInBackground(() => mail.accountLocked(decryptField(user, "email"), decryptField(user, "firstName"), LOCK_MINUTES));
+    } else {
+      await audit(req, "login.failed", { actorId: null, targetId: user.user_id });
     }
+    return fail();
+  }
 
-});
+  // From here the person has proved they know the password, so it is safe
+  // to tell them about the state of their own account.
+  await db.query("UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1", [user.user_id]);
 
+  if (!user.email_verified) {
+    const token = randomToken();
+    await db.query(
+      "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
+      [hashToken(token), user.user_id],
+    );
+    sendInBackground(() => mail.verifyEmail(decryptField(user, "email"), decryptField(user, "firstName"), `${config.baseUrl}/verify-email/${token}`));
+    return renderLogin(req, res, { error: "Please confirm your email address first. We've sent you a new link.", status: 403 });
+  }
 
-// Proper Session Invalidation
-router.post("/logout", (req, res) => {   
-    req.session.destroy(err => {
-        if (err) {
-            console.error("Logout error: ", err);
-            return res.redirect("/profile");
-        }
-        res.clearCookie("foodblog.sid");
-        res.redirect("/login");
+  const suspended = user.status === "suspended" && (!user.suspended_until || user.suspended_until > new Date());
+  if (user.status === "banned" || suspended) {
+    await audit(req, "login.blocked_status", { actorId: user.user_id, targetId: user.user_id, details: { status: user.status } });
+    const until = suspended && user.suspended_until ? ` until ${user.suspended_until.toUTCString()}` : "";
+    return renderLogin(req, res, {
+      error: user.status === "banned"
+        ? "This account has been closed by an administrator."
+        : `This account is suspended${until}.`,
+      status: 403,
     });
+  }
+
+  // Second factor.
+  const method = user.totp_enabled ? "totp" : "email";
+  req.session.pending = { userId: user.user_id, method, startedAt: Date.now(), attempts: 0 };
+  if (method === "email") await sendLoginCode(req, user);
+  await audit(req, "login.password_ok", { actorId: user.user_id, details: { method } });
+  return res.redirect(303, "/login");
 });
 
-router.get("/forgot-password", (req, res) => {
-    res.render("forgot-password.ejs", {error: null, message: null});
-});
+async function sendLoginCode(req, user) {
+  const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const codeHash = await bcrypt.hash(code, 10);
+  await db.query(
+    `INSERT INTO login_otps (user_id, code_hash, attempts, expires_at, created_at)
+     VALUES ($1, $2, 0, $3, NOW())
+     ON CONFLICT (user_id) DO UPDATE
+       SET code_hash = EXCLUDED.code_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = NOW()`,
+    [user.user_id, codeHash, new Date(Date.now() + OTP_TTL_MS)],
+  );
+  sendInBackground(() => mail.loginCode(decryptField(user, "email"), decryptField(user, "firstName"), code));
+}
 
-router.post("/forgot-password", async (req, res) => {
-    const {email} = req.body;
-    try {
+function pendingLogin(req) {
+  const pending = req.session.pending;
+  if (!pending || Date.now() - pending.startedAt > PENDING_TTL_MS) {
+    delete req.session.pending;
+    return null;
+  }
+  return pending;
+}
 
-        // Search for user
-        const allUsers = await db.query("SELECT * FROM users");
-        let matchedUser = null;
+router.post("/login/verify", limits.otp, async (req, res) => {
+  const pending = pendingLogin(req);
+  if (!pending) return res.redirect("/login?restart=1");
+  const code = String(req.body.code ?? "").replace(/\s+/g, "");
+  const user = await findById(pending.userId);
+  if (!user || user.status !== "active") {
+    delete req.session.pending;
+    return res.redirect("/login?restart=1");
+  }
 
-        for (const row of allUsers.rows) {
-          try {
-            const decrypted = decryptInfo({
-              firstname: row.first_name,
-              lastname: row.last_name,
-              email: row.email,
-              phone: row.phone
-            }, Buffer.from(process.env.ENCRYPTION_KEY, "hex"));
-
-            if (decrypted.email === email.trim()) {
-              matchedUser = { ...row, decrypted };
-              break;
-            }
-          } catch (err) {
-            console.error("Decrytion error for a user:", err.message);
-          }
-        }
-
-        if (!matchedUser){
-          await delay(500)
-          return res.render("forgot-password.ejs", {
-            error: null,
-            message: "If that email address is in our database, we will send you an email to reset your password."
-          });
-        }
-
-        const user = matchedUser;
-
-        // Create token for reset link and Time window
-        const token = crypto.randomBytes(32).toString("hex");
-        const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-        const expiry = new Date(Date.now() + (1000 * 60 * 60));
-
-        await db.query(
-            "UPDATE users SET reset_token = $1, reset_token_expiry = $2 WHERE user_id = $3",
-            [tokenHash, expiry, user.user_id]
-        );
-
-        const baseUrl = process.env.APP_BASE_URL;
-        if (!baseUrl) throw new Error("APP_BASE_URL is not configured.");
-        const resetLink = `${baseUrl.replace(/\/$/, "")}/reset-password/${token}`;
-        await sendPasswordResetEmail(user.decrypted.email, user.decrypted.firstname, resetLink);
-        
-        await delay(500)
-        res.render("forgot-password.ejs", { 
-          error: null,
-          message: "If that email address is in our database, we will send you an email to reset your password."
-        });
-
-    } catch (err) {
-        console.error("Forgot password error: ", err);
-        res.render("forgot-password.ejs", {
-          error: "Something went wrong",
-          message: null
-        });
-    }
-});
-
-
-router.get("/reset-password/:token", async (req, res) => {
-    const { token } = req.params;
-    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-
-    const result = await db.query(
-        "SELECT * FROM users WHERE reset_token = $1 AND reset_token_expiry > NOW()",
-        [tokenHash]
-    );
-
-    if (result.rows.length === 0) {
-        return res.send("Invalid or expired token");
-    }
-
-    const user = result.rows[0];
-    let firstname = null;
-
-    try {
-      const decrypted = decryptInfo({
-        firstname: user.first_name,
-        lastname: user.last_name,
-        email: user.email,
-        phone: user.phone
-      }, Buffer.from(process.env.ENCRYPTION_KEY, 'hex'));
-      firstname = decrypted.firstname;
-    } catch (err) {
-      console.error("Decryption error:", err.message);
-    }
-
-  res.render("reset-password.ejs", { token, error: null, firstname });   
-});
-
-
-router.post("/reset-password/:token", async (req, res) => {
-    const { token } = req.params;
-    const { password, confirmPassword } = req.body;
-    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-
-    // Password Validation
-    if (password !== confirmPassword){
-        return res.render("reset-password.ejs", {token, error: "Passwords do not match."});
-    }
-    const userResult = await db.query(
-        "SELECT * FROM users WHERE reset_token = $1 AND reset_token_expiry > NOW()", 
-        [tokenHash]
-    );
-    if (userResult.rows.length === 0) {
-        return res.render( "reset-password.ejs", {token, error: "Invalid or expired token"});
-    }
-
-    if (!isValidPassword(password)){
-        return res.render("reset-password.ejs", {
-            token,
-            error: passwordRequirementsMessage()
-        });
-    }
-
-    if (await isPwned(password)) {
-        return res.render("reset-password.ejs", {
-            token,
-            error: "This password has been found in known data breaches. Please choose a different one."
-        });
-    }
-
-    const hashedPassword = await hashPassword(password);
-
-
-    // Reset Password and unlock account
-    const client = await db.connect();
-    try {
-      await client.query("BEGIN");
-      const updateResult = await client.query(
-        "UPDATE users SET password = $1, reset_token = NULL, reset_token_expiry = NULL, failed_attempts=0, is_locked = false, last_failed = NULL WHERE reset_token = $2 AND reset_token_expiry > NOW() RETURNING user_id",
-        [hashedPassword, tokenHash]
+  let ok = false;
+  if (pending.method === "totp") {
+    const secret = decrypt(user.totp_secret_enc, config.encryptionKey, "users.totp_secret");
+    const step = verifyTotp(secret, code, { lastUsedStep: user.totp_last_step === null ? null : Number(user.totp_last_step) });
+    if (step !== null) {
+      // Conditional update: two requests racing with the same code cannot both succeed.
+      const { rowCount } = await db.query(
+        "UPDATE users SET totp_last_step = $1 WHERE user_id = $2 AND (totp_last_step IS NULL OR totp_last_step < $1)",
+        [step, user.user_id],
       );
-      if (updateResult.rows.length !== 1) {
-        await client.query("ROLLBACK");
-        return res.render("reset-password.ejs", { token, error: "Invalid or expired token." });
-      }
-
-      // Invalidate existing authenticated sessions for the account.
-      await client.query(
-        `DELETE FROM "session" WHERE (sess->'user'->>'id') = $1`,
-        [String(updateResult.rows[0].user_id)]
-      );
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK");
-      throw err;
-    } finally {
-      client.release();
+      ok = rowCount === 1;
     }
+  } else {
+    const { rows } = await db.query(
+      "UPDATE login_otps SET attempts = attempts + 1 WHERE user_id = $1 AND expires_at > NOW() RETURNING code_hash, attempts",
+      [user.user_id],
+    );
+    const row = rows[0];
+    if (row && row.attempts <= OTP_MAX_ATTEMPTS && /^\d{6}$/.test(code)) {
+      ok = await bcrypt.compare(code, row.code_hash);
+    }
+    if (ok) await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
+  }
 
-    res.redirect("/login?reset=success");
-})
+  if (!ok) {
+    pending.attempts += 1;
+    await audit(req, "otp.failed", { actorId: user.user_id, details: { method: pending.method } });
+    if (pending.attempts >= OTP_MAX_ATTEMPTS) {
+      delete req.session.pending;
+      await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
+      await audit(req, "otp.too_many", { actorId: user.user_id });
+      return renderLogin(req, res, { error: "Too many incorrect codes. Please sign in again.", status: 401 });
+    }
+    return renderLogin(req, res, { error: "That code is incorrect or has expired.", status: 401, step: "code" });
+  }
 
+  delete req.session.pending;
+  await db.query("UPDATE users SET last_login_at = NOW() WHERE user_id = $1", [user.user_id]);
+  await startSession(req, user);
+  await audit(req, "login.success", { actorId: user.user_id, details: { method: pending.method } });
+  return res.redirect(303, "/");
+});
 
+router.post("/login/resend", limits.otp, async (req, res) => {
+  const pending = pendingLogin(req);
+  if (!pending || pending.method !== "email") return res.redirect("/login?restart=1");
+  const { rows } = await db.query(
+    "SELECT EXTRACT(EPOCH FROM NOW() - created_at) AS age FROM login_otps WHERE user_id = $1",
+    [pending.userId],
+  );
+  if (rows[0] && Number(rows[0].age) < 60) {
+    return renderLogin(req, res, { error: `Please wait ${Math.ceil(60 - Number(rows[0].age))} seconds before asking for another code.`, status: 429, step: "code" });
+  }
+  const user = await findById(pending.userId);
+  if (user) await sendLoginCode(req, user);
+  setFlash(req, "info", "We've sent a new code.");
+  return res.redirect(303, "/login");
+});
+
+router.post("/logout", (req, res, next) => {
+  const userId = req.session.userId;
+  req.session.destroy(err => {
+    if (err) return next(err);
+    res.clearCookie(req.app.get("sessionCookieName"), req.app.get("sessionCookieClear"));
+    if (userId) audit(req, "logout", { actorId: userId });
+    return res.redirect(303, "/login?notice=signedout");
+  });
+});
+
+// ---------------------------------------------------------- password reset
+
+router.get("/forgot-password", withCsrf, (req, res) => {
+  res.render("forgot-password.ejs", { error: null });
+});
+
+router.post("/forgot-password", limits.passwordReset, async (req, res) => {
+  let email;
+  try {
+    email = validateEmail(req.body.email);
+  } catch {
+    return res.status(400).render("forgot-password.ejs", { error: "Enter a valid email address." });
+  }
+
+  // All the lookup and sending happens after the response, so the reply is
+  // identical in content and timing for registered and unknown emails.
+  sendInBackground(async () => {
+    const user = await findByEmail(email);
+    if (!user || user.status === "banned") return;
+    const token = randomToken();
+    await db.query(
+      "UPDATE users SET reset_token_hash = $1, reset_expires = NOW() + INTERVAL '1 hour' WHERE user_id = $2",
+      [hashToken(token), user.user_id],
+    );
+    await audit(req, "password.reset_requested", { actorId: null, targetId: user.user_id });
+    await mail.passwordReset(email, decryptField(user, "firstName"), `${config.baseUrl}/reset-password/${token}`);
+  });
+
+  return res.render("message.ejs", {
+    title: "Check your email",
+    message: "If an account uses that email address, we've sent it a link to reset the password. The link expires in 1 hour.",
+  });
+});
+
+async function userForResetToken(token) {
+  if (!TOKEN_RE.test(token)) return null;
+  const { rows } = await db.query(
+    "SELECT * FROM users WHERE reset_token_hash = $1 AND reset_expires > NOW()",
+    [hashToken(token)],
+  );
+  return rows[0] ?? null;
+}
+
+const invalidResetLink = res => res.status(400).render("message.ejs", {
+  title: "Link not valid",
+  message: "This reset link has expired or was already used. You can ask for a new one on the sign-in page.",
+});
+
+router.get("/reset-password/:token", withCsrf, async (req, res) => {
+  const user = await userForResetToken(req.params.token);
+  if (!user) return invalidResetLink(res);
+  return res.render("reset-password.ejs", { token: req.params.token, error: null });
+});
+
+router.post("/reset-password/:token", limits.passwordReset, async (req, res) => {
+  const { token } = req.params;
+  const user = await userForResetToken(token);
+  if (!user) return invalidResetLink(res);
+
+  const { password, passwordConfirm } = req.body;
+  const email = decryptField(user, "email");
+  let problem = passwordProblem(password, {
+    email, firstName: decryptField(user, "firstName"), lastName: decryptField(user, "lastName"),
+  });
+  if (!problem && password !== passwordConfirm) problem = "The two passwords don't match.";
+  if (!problem && (await isPwned(password, { enabled: config.pwnedCheck }))) {
+    problem = "This password has appeared in a data breach, so it isn't safe to use. Please choose another.";
+  }
+  if (problem) return res.status(400).render("reset-password.ejs", { token, error: problem });
+
+  const passwordHash = await hashPassword(password, config.pepper);
+  // The token check is repeated in the UPDATE so a link can only be used once
+  // even if two requests arrive together.
+  const { rows } = await db.query(
+    `UPDATE users SET password_hash = $1, reset_token_hash = NULL, reset_expires = NULL,
+            failed_attempts = 0, locked_until = NULL, email_verified = TRUE
+     WHERE reset_token_hash = $2 AND reset_expires > NOW() RETURNING user_id`,
+    [passwordHash, hashToken(token)],
+  );
+  if (!rows.length) return invalidResetLink(res);
+
+  await revokeSessions(user.user_id); // sign out everywhere (stolen sessions die too)
+  await audit(req, "password.reset_completed", { actorId: user.user_id });
+  sendInBackground(() => mail.passwordChanged(email, decryptField(user, "firstName")));
+  return res.redirect(303, "/login?notice=reset");
+});
 
 export default router;

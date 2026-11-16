@@ -1,0 +1,98 @@
+<%- include("partials/header", { title: "Account" }) %>
+<div class="medium stack">
+  <h1>Account settings</h1>
+
+  <section class="card">
+    <h2>Your details</h2>
+    <p>Email: <span class="mono"><%= email %></span> <span class="hint">Shown partly hidden for privacy.</span></p>
+    <p>Role: <span class="badge <%= role === "admin" ? "badge-blue" : "" %>"><%= role === "admin" ? "Admin" : "Member" %></span>
+      · Public profile: <a href="/u/<%= user.handle %>">@<%= user.handle %></a></p>
+  </section>
+
+  <section class="card">
+    <h2>Sign-in protection</h2>
+    <% if (setup) { %>
+      <p><strong>Set up your authenticator app</strong></p>
+      <ol>
+        <li>Open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password…).</li>
+        <li>Choose <em>add account</em> → <em>enter a setup key</em>, and type this key:</li>
+      </ol>
+      <p class="secret"><%= setup.secret %></p>
+      <p class="hint">Account name: Secure Food Blog. Type: time-based. Some apps also accept this link: <span class="mono small"><%= setup.uri %></span></p>
+      <form action="/account/2fa/confirm" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="field">
+          <label for="totp-code">Enter the 6-digit code the app now shows</label>
+          <input class="code-input" id="totp-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">Turn on</button>
+          <a class="btn btn-secondary" href="/account">Cancel</a>
+        </div>
+      </form>
+    <% } else if (totpEnabled) { %>
+      <p><span class="badge badge-green">On</span> You sign in with your password and a code from your authenticator app.</p>
+      <details>
+        <summary>Turn off the authenticator app</summary>
+        <form action="/account/2fa/disable" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <div class="field-row">
+            <div class="field"><label for="dis-pw">Password</label><input id="dis-pw" type="password" name="currentPassword" autocomplete="current-password" required></div>
+            <div class="field"><label for="dis-code">Current app code</label><input id="dis-code" type="text" name="code" inputmode="numeric" maxlength="6" required></div>
+          </div>
+          <button class="btn btn-secondary" type="submit">Turn off (use email codes instead)</button>
+        </form>
+      </details>
+    <% } else { %>
+      <p>You get a 6-digit code by email each time you sign in. For stronger protection that also works without email, use an authenticator app.</p>
+      <form action="/account/2fa/start" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn" type="submit">Set up an authenticator app</button>
+      </form>
+    <% } %>
+  </section>
+
+  <section class="card">
+    <h2>Change password</h2>
+    <form action="/account/password" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="field"><label for="cur-pw">Current password</label><input id="cur-pw" type="password" name="currentPassword" autocomplete="current-password" maxlength="128" required></div>
+      <div class="field">
+        <label for="new-pw">New password <span class="hint">At least 12 characters.</span></label>
+        <input id="new-pw" type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="128" required data-strength="pw-meter">
+        <div class="strength" id="pw-meter" data-level="0"><span></span></div>
+        <span class="hint" id="pw-meter-label" aria-live="polite"></span>
+      </div>
+      <div class="field"><label for="new-pw2">Confirm new password</label><input id="new-pw2" type="password" name="newPasswordConfirm" autocomplete="new-password" minlength="12" maxlength="128" required></div>
+      <button class="btn" type="submit">Change password</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Devices</h2>
+    <% if (sessionCount !== null) { %><p>You're signed in on <strong><%= sessionCount %></strong> device<%= sessionCount === 1 ? "" : "s" %> (including this one).</p><% } %>
+    <form action="/account/sessions/revoke" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button class="btn btn-secondary" type="submit">Sign out everywhere else</button>
+    </form>
+  </section>
+
+  <section class="card danger-zone">
+    <h2>Delete account</h2>
+    <% if (deletionRequestedAt) { %>
+      <p>You asked for your account to be deleted on <%= formatDate(deletionRequestedAt) %>. An admin will delete it, along with all your recipes and comments.</p>
+      <form action="/account/delete-cancel" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn btn-secondary" type="submit">Cancel the request</button>
+      </form>
+    <% } else { %>
+      <p>An admin will permanently delete your account, recipes and comments. You can cancel until they do.</p>
+      <form action="/account/delete-request" method="POST" data-confirm="Ask for your account to be deleted?">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="field"><label for="del-pw">Confirm with your password</label><input id="del-pw" type="password" name="currentPassword" autocomplete="current-password" required></div>
+        <button class="btn btn-danger" type="submit">Request deletion</button>
+      </form>
+    <% } %>
+  </section>
+</div>
+<%- include("partials/footer") %>

@@ -1,0 +1,42 @@
+<%- include("../partials/header", { title: "Admin changes" }) %>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <h1>Admin changes</h1>
+    <p class="muted">Major admin actions need one admin to ask and a different admin to approve. Requests expire after 72 hours. Ask from a user's admin page.</p>
+    <% if (!requests.length) { %><div class="empty card">No requests yet.</div><% } %>
+    <% requests.forEach(r => { %>
+      <section class="card">
+        <p>
+          <span class="badge <%= r.status === "pending" ? "badge-red" : r.status === "approved" ? "badge-green" : "" %>"><%= r.status %></span>
+          <strong><%= majorActions[r.action] %></strong>: <a href="/admin/users/<%= r.target_user_id %>">@<%= r.target_handle %></a>
+        </p>
+        <p class="small">Asked by <%= r.requester_handle ? "@" + r.requester_handle : "a deleted account" %> on <%= formatDateTime(r.created_at) %>.
+          Reason: <em><%= r.reason %></em></p>
+        <% if (r.status !== "pending") { %>
+          <p class="small muted"><%= r.decider_handle ? `Decided by @${r.decider_handle}` : "" %> <%= r.decided_at ? "on " + formatDateTime(r.decided_at) : "" %></p>
+        <% } else if (r.requested_by === user.id) { %>
+          <p class="small muted">Waiting for another admin. Expires <%= formatDateTime(r.expires_at) %>.</p>
+          <form action="/admin/requests/<%= r.request_id %>/reject" method="POST">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button class="btn btn-secondary btn-small" type="submit">Cancel my request</button>
+          </form>
+        <% } else { %>
+          <div class="actions">
+            <form class="actions" action="/admin/requests/<%= r.request_id %>/approve" method="POST" data-confirm="Approve: <%= majorActions[r.action] %> (@<%= r.target_handle %>)?">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <label class="visually-hidden" for="pw-<%= r.request_id %>">Your password</label>
+              <input id="pw-<%= r.request_id %>" type="password" name="currentPassword" placeholder="Your password" autocomplete="current-password" required>
+              <button class="btn btn-small" type="submit">Approve</button>
+            </form>
+            <form action="/admin/requests/<%= r.request_id %>/reject" method="POST">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <button class="btn btn-secondary btn-small" type="submit">Reject</button>
+            </form>
+          </div>
+        <% } %>
+      </section>
+    <% }) %>
+  </div>
+</div>
+<%- include("../partials/footer") %>

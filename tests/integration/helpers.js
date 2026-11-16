@@ -1,0 +1,138 @@
+// Helpers for the HTTP-level integration tests.
+// These need a separate, empty PostgreSQL test database set up with
+// db/schema.sql and db/roles.sql, and a .env.test file (see README).
+import { db } from "../../db/pool.js";
+import { config } from "../../config.js";
+import { encryptProfile, newHandle } from "../../db/users.js";
+import { hashPassword } from "../../utils/passwords.js";
+import { encrypt } from "../../utils/crypto.js";
+import { generateSecret, hotp, currentStep } from "../../utils/totp.js";
+import app from "../../index.js";
+
+export { db };
+export const UA = "IntegrationTest/1.0";
+
+export async function startServer() {
+  const server = app.listen(0);
+  await new Promise(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { base, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+// Clears all data except the append-only audit log (the app role cannot
+// delete from it, which is itself one of the things under test).
+export async function resetDb() {
+  await db.query(`DELETE FROM "session"`);
+  for (const table of ["admin_requests", "reports", "login_otps", "comments", "follows", "blocks", "recipes", "users"]) {
+    await db.query(`DELETE FROM ${table}`);
+  }
+}
+
+let counter = 0;
+export async function createUser({ role = "member", status = "active", password = "purple tomato river cloud", verified = true } = {}) {
+  counter += 1;
+  const email = `user${counter}.${Date.now()}@example.test`;
+  const firstName = "Test";
+  const lastName = `User${counter}`;
+  const profile = encryptProfile({ email, firstName, lastName });
+  const secret = generateSecret();
+  const { rows } = await db.query(
+    `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc, password_hash,
+                        role, status, email_verified, totp_secret_enc, totp_enabled)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE) RETURNING *`,
+    [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
+      await hashPassword(password, config.pepper), role, status, verified,
+      encrypt(secret, config.encryptionKey, "users.totp_secret")],
+  );
+  return { ...rows[0], email, password, secret, lastStep: -1 };
+}
+
+// Next valid authenticator code for this user (never reuses a step).
+export function nextCode(user) {
+  const step = Math.max(currentStep(), user.lastStep + 1);
+  user.lastStep = step;
+  return hotp(user.secret, step);
+}
+
+export async function createRecipe(userId, overrides = {}) {
+  const { rows } = await db.query(
+    `INSERT INTO recipes (user_id, title, description, ingredients, steps, prep_time, cook_time, servings, main_image)
+     VALUES ($1, $2, $3, $4, $5, 5, 10, 2, '00000000-0000-4000-8000-000000000000.jpg') RETURNING *`,
+    [userId, overrides.title ?? "Test recipe", overrides.description ?? "A recipe used in tests.",
+      overrides.ingredients ?? ["1 egg"], overrides.steps ?? ["Cook it."]],
+  );
+  return rows[0];
+}
+
+// Minimal browser: keeps cookies, sends a fixed User-Agent and the same
+// Origin header a real browser sends for same-site form posts.
+export class Client {
+  constructor(base, { userAgent = UA } = {}) {
+    this.base = base;
+    this.userAgent = userAgent;
+    this.cookies = new Map();
+    this.lastHtml = "";
+  }
+
+  cookieHeader() {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
+  store(res) {
+    for (const line of res.headers.getSetCookie()) {
+      const [pair] = line.split(";");
+      const [name, ...rest] = pair.split("=");
+      const value = rest.join("=");
+      if (!value || /expires=Thu, 01 Jan 1970/i.test(line)) this.cookies.delete(name.trim());
+      else this.cookies.set(name.trim(), value);
+    }
+  }
+
+  async request(method, path, { form, formData, headers = {} } = {}) {
+    const init = {
+      method,
+      redirect: "manual",
+      headers: { "User-Agent": this.userAgent, Cookie: this.cookieHeader(), ...headers },
+    };
+    if (method !== "GET") init.headers.Origin ??= this.base;
+    if (form) {
+      init.body = new URLSearchParams(form).toString();
+      init.headers["Content-Type"] = "application/x-www-form-urlencoded";
+    }
+    if (formData) init.body = formData;
+    const res = await fetch(this.base + path, init);
+    this.store(res);
+    const text = await res.text();
+    if (method === "GET") this.lastHtml = text;
+    return { status: res.status, text, headers: res.headers, location: res.headers.get("location") };
+  }
+
+  get(path, options) { return this.request("GET", path, options); }
+  post(path, form, options = {}) { return this.request("POST", path, { ...options, form }); }
+
+  // CSRF token from the most recently loaded page.
+  csrf() {
+    const match = this.lastHtml.match(/name="_csrf" value="([^"]+)"/);
+    if (!match) throw new Error("No CSRF token on the last page");
+    return match[1];
+  }
+
+  async login(user) {
+    await this.get("/login");
+    const first = await this.post("/login", { _csrf: this.csrf(), email: user.email, password: user.password });
+    if (first.status !== 303) throw new Error(`Password step failed: ${first.status}`);
+    await this.get("/login");
+    const second = await this.post("/login/verify", { _csrf: this.csrf(), code: nextCode(user) });
+    if (second.status !== 303) throw new Error(`Code step failed: ${second.status}`);
+    await this.get("/");
+    return second;
+  }
+}
+
+export function sessionCookie(client) {
+  return client.cookies.get("foodblog.sid");
+}
+
+export function textOnly(html) {
+  return html.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
+}

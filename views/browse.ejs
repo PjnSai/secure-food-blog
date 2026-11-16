@@ -1,38 +1,28 @@
-<%- include("partials/header.ejs") %>
-
-<main class="page-container">
-  <div class="page-header">
-    <h1>Browse Recipes</h1>
-    <p>Search the collection and find your next meal.</p>
+<%- include("partials/header", { title: q ? `Search: ${q}` : "Browse recipes" }) %>
+<div class="page-head">
+  <div>
+    <h1>Browse recipes</h1>
+    <p class="muted">Search titles, descriptions and ingredients.</p>
   </div>
-
-  <form action="/browse" method="GET" class="search-panel">
-    <label class="visually-hidden" for="recipe-search">Search recipes</label>
-    <input id="recipe-search" type="search" name="q" placeholder="Search recipes..." value="<%= searchTerm || '' %>">
-    <button class="btn" type="submit">Search</button>
-  </form>
-
-  <% if (recipes && recipes.length) { %>
-    <div class="recipe-grid">
-      <% recipes.forEach(recipe => { %>
-        <article class="recipe-card">
-          <a href="/recipe/<%= recipe.recipe_id %>">
-            <% if (recipe.main_image) { %>
-              <img src="/uploads/<%= recipe.main_image %>" alt="<%= recipe.title %>" loading="lazy">
-            <% } %>
-            <div class="recipe-card-body">
-              <h2><%= recipe.title %></h2>
-            </div>
-          </a>
-        </article>
-      <% }) %>
-    </div>
-  <% } else { %>
-    <div class="hero-section">
-      <h2>No recipes found</h2>
-      <p>Try a different search term.</p>
-    </div>
+</div>
+<form class="search" action="/browse" method="GET" role="search">
+  <label class="visually-hidden" for="q">Search recipes</label>
+  <input id="q" type="search" name="q" maxlength="100" value="<%= q %>" placeholder="e.g. paella, chickpeas, brownies">
+  <% if (tag) { %><input type="hidden" name="tag" value="<%= tag %>"><% } %>
+  <button class="btn" type="submit">Search</button>
+</form>
+<nav class="chips" aria-label="Filter by tag">
+  <a class="chip" href="/browse<%= q ? `?q=${encodeURIComponent(q)}` : "" %>" aria-current="<%= tag ? "false" : "true" %>">All</a>
+  <% for (const [value, label] of Object.entries(tags)) { %>
+    <a class="chip" href="/browse?<%= new URLSearchParams(q ? { q, tag: value } : { tag: value }) %>" aria-current="<%= tag === value ? "true" : "false" %>"><%= label %></a>
   <% } %>
-</main>
-
-<%- include("partials/footer.ejs") %>
+</nav>
+<% if (recipes.length) { %>
+  <div class="recipe-grid">
+    <% recipes.forEach(recipe => { %><%- include("partials/recipe-card", { recipe }) %><% }) %>
+  </div>
+  <%- include("partials/pager", { page, hasNext, params: Object.fromEntries(Object.entries({ q, tag }).filter(([, v]) => v)) }) %>
+<% } else { %>
+  <div class="empty card"><h3>No recipes found</h3><p>Try a different word or remove the tag filter.</p></div>
+<% } %>
+<%- include("partials/footer") %>

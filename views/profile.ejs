@@ -1,0 +1,58 @@
+<%- include("partials/header", { title: profile.name }) %>
+<section class="card profile-head">
+  <div>
+    <h1><%= profile.name %></h1>
+    <p class="muted">@<%= profile.handle %> · joined <%= formatDate(profile.joined) %>
+      <% if (profile.status !== "active") { %><span class="badge badge-red"><%= profile.status %></span><% } %></p>
+    <p class="stat-row"><span><strong><%= profile.followers %></strong> followers</span><span><strong><%= profile.following %></strong> following</span></p>
+  </div>
+  <div class="actions">
+    <% if (isSelf) { %>
+      <a class="btn" href="/recipes/new">Add a recipe</a>
+      <a class="btn btn-secondary" href="/account">Account settings</a>
+    <% } else if (user) { %>
+      <% if (!rel.blockedByMe) { %>
+        <form action="/u/<%= profile.handle %>/<%= rel.following ? "unfollow" : "follow" %>" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <button class="btn <%= rel.following ? "btn-secondary" : "" %>" type="submit"><%= rel.following ? "Following ✓" : "Follow" %></button>
+        </form>
+      <% } %>
+      <form action="/u/<%= profile.handle %>/<%= rel.blockedByMe ? "unblock" : "block" %>" method="POST"
+            <% if (!rel.blockedByMe) { %>data-confirm="Block @<%= profile.handle %>? They won't be able to see your profile or recipes, or comment on them."<% } %>>
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn btn-secondary" type="submit"><%= rel.blockedByMe ? "Unblock" : "Block" %></button>
+      </form>
+      <% if (user.isAdmin) { %><a class="btn btn-secondary" href="/admin/users/<%= profile.id %>">Admin view</a><% } %>
+    <% } else { %>
+      <a class="btn" href="/login">Sign in to follow</a>
+    <% } %>
+  </div>
+</section>
+
+<h2 class="recipe-head"><%= isSelf ? "Your recipes" : "Recipes" %></h2>
+<% if (rel.blockedByMe) { %>
+  <div class="empty card"><p>You've blocked this cook, so their recipes are hidden.</p></div>
+<% } else if (recipes.length) { %>
+  <div class="recipe-grid">
+    <% recipes.forEach(recipe => { %><%- include("partials/recipe-card", { recipe: { ...recipe, handle: null } }) %><% }) %>
+  </div>
+  <%- include("partials/pager", { page, hasNext, params: {} }) %>
+<% } else { %>
+  <div class="empty card"><p><%= isSelf ? "You haven't shared any recipes yet." : "No recipes yet." %></p></div>
+<% } %>
+
+<% if (user && !isSelf) { %>
+  <details class="report card">
+    <summary>Report this account</summary>
+    <form action="/report" method="POST">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="target_type" value="user">
+      <input type="hidden" name="target_id" value="<%= profile.id %>">
+      <input type="hidden" name="back" value="/u/<%= profile.handle %>">
+      <label for="report-user">What's the problem with this account?</label>
+      <input id="report-user" type="text" name="reason" minlength="5" maxlength="500" required>
+      <p><button class="btn btn-secondary btn-small" type="submit">Send report</button></p>
+    </form>
+  </details>
+<% } %>
+<%- include("partials/footer") %>

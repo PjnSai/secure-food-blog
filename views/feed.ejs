@@ -1,0 +1,13 @@
+<%- include("partials/header", { title: "Following" }) %>
+<div class="page-head">
+  <div><h1>From cooks you follow</h1><p class="muted">The newest recipes from people you follow.</p></div>
+</div>
+<% if (recipes.length) { %>
+  <div class="recipe-grid">
+    <% recipes.forEach(recipe => { %><%- include("partials/recipe-card", { recipe }) %><% }) %>
+  </div>
+  <%- include("partials/pager", { page, hasNext, params: {} }) %>
+<% } else { %>
+  <div class="empty card"><h3>Nothing here yet</h3><p>Follow cooks from their profile page and their new recipes will appear here.</p><a class="btn" href="/browse">Find recipes</a></div>
+<% } %>
+<%- include("partials/footer") %>

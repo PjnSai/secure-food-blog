@@ -1,0 +1,11 @@
+<article class="recipe-card">
+  <a class="cover" href="/recipes/<%= recipe.recipe_id %>" tabindex="-1" aria-hidden="true">
+    <img src="/uploads/<%= recipe.main_image %>" alt="" loading="lazy">
+  </a>
+  <div class="body">
+    <h3><a href="/recipes/<%= recipe.recipe_id %>"><%= recipe.title %></a></h3>
+    <% if (recipe.is_hidden) { %><span class="badge badge-red">Hidden by an admin</span><% } %>
+    <p class="muted small"><%= recipe.description.length > 110 ? recipe.description.slice(0, 110) + "…" : recipe.description %></p>
+    <p class="meta"><%= recipe.prep_time + recipe.cook_time %> min<% if (recipe.handle) { %> · by <a href="/u/<%= recipe.handle %>">@<%= recipe.handle %></a><% } %></p>
+  </div>
+</article>

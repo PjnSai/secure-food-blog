@@ -1,0 +1,65 @@
+<%- include("../partials/header", { title: "Reports" }) %>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <h1>Reports</h1>
+    <nav class="chips">
+      <% ["open", "actioned", "dismissed"].forEach(s => { %>
+        <a class="chip" href="/admin/reports?status=<%= s %>" aria-current="<%= status === s %>"><%= s[0].toUpperCase() + s.slice(1) %></a>
+      <% }) %>
+    </nav>
+    <% if (!reports.length) { %><div class="empty card">No <%= status %> reports.</div><% } %>
+    <% reports.forEach(r => { %>
+      <section class="card">
+        <p><span class="badge"><%= r.target_type %></span>
+          reported by <%= r.reporter_handle ? "@" + r.reporter_handle : "a deleted account" %> · <%= formatDateTime(r.created_at) %></p>
+        <p><strong>Reason:</strong> <%= r.reason %></p>
+
+        <% if (r.target_type === "recipe") { %>
+          <% if (r.recipe_title) { %>
+            <p>Recipe: <a href="/recipes/<%= r.target_id %>"><%= r.recipe_title %></a> <% if (r.recipe_hidden) { %><span class="badge badge-red">hidden</span><% } %></p>
+          <% } else { %><p class="muted">The recipe no longer exists.</p><% } %>
+        <% } else if (r.target_type === "comment") { %>
+          <% if (r.comment_body) { %>
+            <p>Comment: “<%= r.comment_body %>” <a href="/recipes/<%= r.comment_recipe_id %>#comments">view</a> <% if (r.comment_hidden) { %><span class="badge badge-red">hidden</span><% } %></p>
+          <% } else { %><p class="muted">The comment no longer exists.</p><% } %>
+        <% } else { %>
+          <% if (r.user_handle) { %>
+            <p>Account: <a href="/admin/users/<%= r.target_id %>">@<%= r.user_handle %></a> <span class="badge"><%= r.user_status %></span></p>
+          <% } else { %><p class="muted">The account no longer exists.</p><% } %>
+        <% } %>
+
+        <% if (r.status === "open") { %>
+          <div class="actions">
+            <% const exists = r.target_type === "recipe" ? r.recipe_title : r.target_type === "comment" ? r.comment_body : r.user_handle; %>
+            <% if (exists && r.target_type !== "user") { %>
+              <form action="/admin/<%= r.target_type %>s/<%= r.target_id %>/hide" method="POST">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/admin/reports">
+                <button class="btn btn-small" type="submit">Hide it</button>
+              </form>
+              <form action="/admin/<%= r.target_type %>s/<%= r.target_id %>/delete" method="POST" data-confirm="Delete this <%= r.target_type %> permanently?">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/admin/reports">
+                <button class="btn btn-danger btn-small" type="submit">Delete it</button>
+              </form>
+            <% } %>
+            <% if (exists && r.target_type === "user") { %>
+              <a class="btn btn-small" href="/admin/users/<%= r.target_id %>">Review account</a>
+            <% } %>
+            <form action="/admin/reports/<%= r.report_id %>/close" method="POST">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="outcome" value="actioned">
+              <button class="btn btn-secondary btn-small" type="submit">Mark dealt with</button>
+            </form>
+            <form action="/admin/reports/<%= r.report_id %>/close" method="POST">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="outcome" value="dismissed">
+              <button class="btn btn-secondary btn-small" type="submit">Dismiss</button>
+            </form>
+            <% if (r.owner_id) { %><a href="/admin/users/<%= r.owner_id %>" class="small">Author's account</a><% } %>
+          </div>
+        <% } %>
+      </section>
+    <% }) %>
+  </div>
+</div>
+<%- include("../partials/footer") %>

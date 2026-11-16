@@ -1,129 +1,129 @@
 import express from "express";
-import path, { dirname } from "path";
-import { fileURLToPath } from "url";
-import { connectDB, db } from "./db/connect.js";
-import "dotenv/config";
 import session from "express-session";
 import pgSession from "connect-pg-simple";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { config } from "./config.js";
+import { db } from "./db/pool.js";
+import { securityHeaders } from "./middleware/securityHeaders.js";
+import { limits } from "./middleware/rateLimit.js";
+import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
+import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
+import { UPLOAD_DIR } from "./middleware/upload.js";
+import { flash } from "./utils/flash.js";
 import authRoutes from "./routes/auth.js";
-import pageRoutes from "./routes/pages.js";
-import fs from "fs";
-import helmet from "helmet";
-import { validateSession } from "./middleware/sessionIntegrity.js";
-import { csrfProtection } from "./middleware/csrf.js";
+import recipeRoutes from "./routes/recipes.js";
+import userRoutes from "./routes/users.js";
+import accountRoutes from "./routes/account.js";
+import adminRoutes from "./routes/admin.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
-const PgSession = pgSession(session);
 
-function requireEnvironment() {
-  const required = [
-    "DB_USER", "DB_HOST", "DB_NAME", "DB_PASSWORD", "DB_PORT",
-    "SESSION_SECRET", "PEPPER", "ENCRYPTION_KEY"
-  ];
-
-  for (const name of required) {
-    if (!process.env[name]) {
-      throw new Error(`Missing ${name} in environment variables.`);
-    }
-  }
-
-  if (Buffer.from(process.env.ENCRYPTION_KEY, "hex").length !== 32) {
-    throw new Error("ENCRYPTION_KEY must contain exactly 32 bytes encoded as hexadecimal.");
-  }
-
-  if (process.env.SESSION_SECRET.length < 32) {
-    throw new Error("SESSION_SECRET must be at least 32 characters long.");
-  }
-
-  if (process.env.PEPPER.length < 16) {
-    throw new Error("PEPPER must be at least 16 characters long.");
-  }
-}
-
-requireEnvironment();
-
+// Only trust X-Forwarded-* headers when actually behind a reverse proxy,
+// otherwise anyone could fake their IP address to dodge rate limits.
+app.set("trust proxy", config.trustProxy ? 1 : false);
 app.set("view engine", "ejs");
-app.use(express.urlencoded({ extended: true, limit: "100kb" }));
-app.use(express.static("public", {
+app.set("views", path.join(__dirname, "views"));
+app.disable("x-powered-by");
+// Defaults so templates also render on early errors (before the session loads).
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "" });
+app.locals.formatDate = value =>
+  value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+app.locals.formatDateTime = value =>
+  value ? new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+app.use(securityHeaders);
+app.use(express.static(path.join(__dirname, "public"), {
   dotfiles: "ignore",
-  index: false
-}));
-app.use(helmet({
-  contentSecurityPolicy: false,
-  frameguard: { action: "deny" },
-  referrerPolicy: { policy: "strict-origin-when-cross-origin" }
+  index: false,
+  redirect: false,
+  maxAge: config.isProduction ? "1d" : 0,
 }));
 
-const uploadDir = path.join(__dirname, "public", "uploads");
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+app.use(limits.global);
 
-connectDB();
+// Small body limits: forms here are short text. Uploads use multer limits.
+app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 300 }));
 
+// __Host- cookie prefix (production, HTTPS): the browser only accepts the
+// cookie if it is Secure, has no Domain and Path=/, so a subdomain cannot
+// overwrite it.
+const cookieName = config.isProduction ? "__Host-foodblog" : "foodblog.sid";
+app.set("sessionCookieName", cookieName);
+// Same attributes as the cookie itself; browsers ignore a clear that differs.
+app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProduction, sameSite: "strict" });
+
+const PgStore = pgSession(session);
 app.use(session({
-  store: new PgSession({
-    pool: db,
-    tableName: "session",
-    createTableIfMissing: true
-  }),
-  secret: process.env.SESSION_SECRET,
-  name: "foodblog.sid",
-  saveUninitialized: false,
+  store: new PgStore({ pool: db, tableName: "session", createTableIfMissing: false, pruneSessionInterval: 15 * 60 }),
+  name: cookieName,
+  secret: config.sessionSecret,
   resave: false,
+  saveUninitialized: false,   // no session (or cookie) until there is something to store
   cookie: {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    maxAge: 1000 * 60 * 60
-  }
+    httpOnly: true,           // JavaScript cannot read the cookie (XSS cannot steal it)
+    secure: config.isProduction, // HTTPS only in production
+    sameSite: "strict",       // not sent on requests started by other sites (CSRF)
+    maxAge: ABSOLUTE_TIMEOUT_MS,
+    path: "/",
+  },
 }));
 
-app.use(validateSession);
+app.use(loadUser);
+app.use(flash);
+app.use(exposeCsrfToken);
 
-// Multipart recipe requests must be parsed by Multer before csurf can read
-// the token from req.body. All other requests use the shared csurf middleware.
+// CSRF layer 2: reject cross-site state-changing requests early, before any
+// body parsing or file handling.
+app.use(verifyOrigin);
+
+// Multipart (file upload) forms are only accepted on the recipe routes,
+// which check the CSRF token themselves after parsing the form. Anything
+// else that is multipart is refused, so no route can skip the check by
+// accident. Every other POST is checked here.
+const MULTIPART_ROUTES = [/^\/recipes$/, /^\/recipes\/[0-9a-f-]{36}\/edit$/];
 app.use((req, res, next) => {
-  const multipartPost =
-    req.method === "POST" &&
-    (req.path === "/submit-recipe" || /^\/recipe\/[^/]+\/edit$/.test(req.path));
-
-  if (multipartPost) return next();
-  return csrfProtection(req, res, next);
-});
-
-app.use((req, res, next) => {
-  res.locals.session = req.session;
-  try {
-    res.locals.csrfToken = req.csrfToken();
-  } catch {
-    res.locals.csrfToken = "";
+  if (req.is("multipart/form-data")) {
+    if (req.method === "POST" && MULTIPART_ROUTES.some(re => re.test(req.path))) return next();
+    return res.status(415).render("error.ejs", { title: "Not supported", message: "This form type is not accepted here." });
   }
-  next();
+  return verifyCsrfToken(req, res, next);
 });
 
-app.use("/", pageRoutes);
-app.use("/", authRoutes);
+app.use(authRoutes);
+app.use(recipeRoutes);
+app.use(userRoutes);
+app.use("/account", accountRoutes);
+app.use("/admin", adminRoutes);
 
+app.get("/about", (req, res) => res.render("about.ejs"));
+
+app.use((req, res) => {
+  res.status(404).render("error.ejs", { title: "Page not found", message: "We couldn't find that page." });
+});
+
+// Errors: details go to the server log, users only see a generic message
+// unless the error was created specifically to be shown (err.expose).
 app.use((err, req, res, next) => {
-  if (err.code === "EBADCSRFTOKEN") {
-    return res.status(403).send("CSRF token invalid or expired.");
-  }
-
+  if (res.headersSent) return next(err);
   if (err.type === "entity.too.large") {
-    return res.status(413).send("Request is too large.");
+    return res.status(413).render("error.ejs", { title: "Too large", message: "That form was too large." });
   }
-
-  console.error("Unhandled application error:", err);
-  return res.status(500).send("An unexpected server error occurred.");
+  console.error(`Error on ${req.method} ${req.path}:`, err);
+  return res.status(err.expose ? 400 : 500).render("error.ejs", {
+    title: "Something went wrong",
+    message: err.expose ? err.message : "Sorry, something went wrong on our side. Please try again.",
+  });
 });
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  app.listen(PORT, () => {
-    console.log(`Listening on port ${PORT}`);
-  });
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
 }
 
 export default app;

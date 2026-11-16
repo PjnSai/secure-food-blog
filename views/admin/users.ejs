@@ -1,0 +1,42 @@
+<%- include("../partials/header", { title: "Users" }) %>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <h1>Users</h1>
+    <form class="search" method="GET" action="/admin/users">
+      <label class="visually-hidden" for="uq">Search by handle or exact email</label>
+      <input id="uq" type="search" name="q" value="<%= q %>" placeholder="Handle, or someone's exact email address">
+      <% if (filter) { %><input type="hidden" name="filter" value="<%= filter %>"><% } %>
+      <button class="btn" type="submit">Find</button>
+    </form>
+    <p class="hint">Email search matches the exact address using its encrypted lookup key; emails are never listed in full.</p>
+    <nav class="chips">
+      <a class="chip" href="/admin/users" aria-current="<%= filter ? "false" : "true" %>">All</a>
+      <a class="chip" href="/admin/users?filter=admins" aria-current="<%= filter === "admins" %>">Admins</a>
+      <a class="chip" href="/admin/users?filter=restricted" aria-current="<%= filter === "restricted" %>">Suspended / banned</a>
+      <a class="chip" href="/admin/users?filter=deletion" aria-current="<%= filter === "deletion" %>">Deletion requested</a>
+    </nav>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Account</th><th>Email</th><th>Role</th><th>Status</th><th>Recipes</th><th>Joined</th><th>Last sign-in</th></tr></thead>
+        <tbody>
+          <% users.forEach(u => { %>
+            <tr>
+              <td><a href="/admin/users/<%= u.user_id %>"><strong><%= u.name %></strong></a><br><span class="muted small">@<%= u.handle %></span></td>
+              <td class="mono"><%= u.email %><% if (!u.email_verified) { %><br><span class="badge">unconfirmed</span><% } %></td>
+              <td><span class="badge <%= u.role === "admin" ? "badge-blue" : "" %>"><%= u.role %></span></td>
+              <td><span class="badge <%= u.status === "active" ? "badge-green" : "badge-red" %>"><%= u.status %></span>
+                <% if (u.deletion_requested_at) { %><br><span class="badge badge-red">deletion requested</span><% } %></td>
+              <td><%= u.recipe_count %></td>
+              <td><%= formatDate(u.created_at) %></td>
+              <td><%= u.last_login_at ? formatDate(u.last_login_at) : "never" %></td>
+            </tr>
+          <% }) %>
+          <% if (!users.length) { %><tr><td colspan="7" class="muted">No accounts match.</td></tr><% } %>
+        </tbody>
+      </table>
+    </div>
+    <%- include("../partials/pager", { page, hasNext, params: Object.fromEntries(Object.entries({ q, filter }).filter(([, v]) => v)) }) %>
+  </div>
+</div>
+<%- include("../partials/footer") %>

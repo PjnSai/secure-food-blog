@@ -1,83 +1,150 @@
-<%- include("partials/header.ejs") %>
-
-<main class="page-container">
-  <% if (!recipe) { %>
-    <div class="hero-section">
-      <h2>Recipe not found</h2>
-      <p>The recipe you requested could not be found.</p>
-      <a class="btn" href="/browse">Back to Recipes</a>
-    </div>
-  <% } else { %>
-    <article class="recipe-layout">
-      <div class="recipe-hero">
-        <% if (recipe.main_image) { %>
-          <img src="/uploads/<%= recipe.main_image %>" alt="<%= recipe.title %>" loading="eager">
-        <% } %>
-
-        <div class="recipe-body">
-          <h1><%= recipe.title %></h1>
-          <p class="recipe-description"><%= recipe.description %></p>
-
-          <div class="recipe-meta">
-            <div><strong>Prep</strong><br><%= recipe.prep_time %> mins</div>
-            <div><strong>Cook</strong><br><%= recipe.cook_time %> mins</div>
-            <div><strong>Servings</strong><br><%= recipe.servings %></div>
-          </div>
-
-          <% if (recipe.extra_images && recipe.extra_images.length) { %>
-            <section class="recipe-section">
-              <h2>More Photos</h2>
-              <div class="extra-images">
-                <% recipe.extra_images.forEach(img => { %>
-                  <img src="/uploads/<%= img %>" alt="Additional photo of <%= recipe.title %>" loading="lazy">
-                <% }) %>
-              </div>
-            </section>
-          <% } %>
-
-          <section class="recipe-section">
-            <h2>Ingredients</h2>
-            <ul>
-              <% recipe.ingredients.forEach(i => { %><li><%= i %></li><% }) %>
-            </ul>
-          </section>
-
-          <section class="recipe-section">
-            <h2>Method</h2>
-            <ol>
-              <% recipe.steps.forEach(s => { %><li><%= s %></li><% }) %>
-            </ol>
-          </section>
-
-          <% if (recipe.tags && recipe.tags.length) { %>
-            <section class="recipe-section">
-              <h2>Tags</h2>
-              <p><%= recipe.tags.join(", ") %></p>
-            </section>
-          <% } %>
-
-          <% if (recipe.video_url) { %>
-            <section class="recipe-section">
-              <h2>Video</h2>
-              <div class="ratio ratio-16x9">
-                <iframe src="<%= recipe.video_url.replace('watch?v=', 'embed/') %>" title="Recipe video" loading="lazy" allowfullscreen></iframe>
-              </div>
-            </section>
-          <% } %>
-
-          <% if (session.user && session.user.id === recipe.user_id) { %>
-            <div class="recipe-actions">
-              <a href="/recipe/<%= recipe.recipe_id %>/edit" class="btn">Edit Recipe</a>
-              <form action="/recipe/<%= recipe.recipe_id %>/delete" method="POST">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <button type="submit" class="btn btn-danger">Delete Recipe</button>
-              </form>
-            </div>
-          <% } %>
-        </div>
-      </div>
-    </article>
+<%- include("partials/header", { title: recipe.title }) %>
+<article class="medium">
+  <% if (recipe.is_hidden) { %>
+    <div class="alert alert-warning">This recipe has been hidden by an admin. Only you<%= user && user.isAdmin ? " (and other admins)" : "" %> can see it.</div>
   <% } %>
-</main>
+  <div class="recipe-hero"><img src="/uploads/<%= recipe.main_image %>" alt="<%= recipe.title %>"></div>
 
-<%- include("partials/footer.ejs") %>
+  <header class="recipe-head">
+    <h1><%= recipe.title %></h1>
+    <p class="muted">By <a href="/u/<%= author.handle %>"><%= author.name %></a> · <%= formatDate(recipe.created_at) %><% if (recipe.updated_at - recipe.created_at > 60000) { %> · updated <%= formatDate(recipe.updated_at) %><% } %></p>
+    <p><%= recipe.description %></p>
+    <% if (recipe.tags.length) { %>
+      <p class="actions"><% recipe.tags.forEach(t => { %><a class="chip" href="/browse?tag=<%= t %>"><%= tags[t] || t %></a><% }) %></p>
+    <% } %>
+  </header>
+
+  <div class="facts">
+    <div><strong><%= recipe.prep_time %> min</strong>Prep</div>
+    <div><strong><%= recipe.cook_time %> min</strong>Cook</div>
+    <div><strong><%= recipe.servings %></strong>Serves</div>
+  </div>
+
+  <div class="recipe-columns">
+    <section class="card">
+      <h2>Ingredients</h2>
+      <ul><% recipe.ingredients.forEach(item => { %><li><%= item %></li><% }) %></ul>
+    </section>
+    <section class="card">
+      <h2>Method</h2>
+      <ol><% recipe.steps.forEach(step => { %><li><%= step %></li><% }) %></ol>
+    </section>
+  </div>
+
+  <% if (recipe.extra_images.length) { %>
+    <section class="card">
+      <h2>More photos</h2>
+      <div class="gallery"><% recipe.extra_images.forEach(img => { %><img src="/uploads/<%= img %>" alt="Another photo of <%= recipe.title %>" loading="lazy"><% }) %></div>
+    </section>
+  <% } %>
+
+  <% if (recipe.video_id) { %>
+    <section class="card">
+      <h2>Video</h2>
+      <div class="video">
+        <iframe src="https://www.youtube-nocookie.com/embed/<%= recipe.video_id %>" title="Recipe video" loading="lazy"
+          sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="strict-origin-when-cross-origin"
+          allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      </div>
+    </section>
+  <% } %>
+
+  <% if (isOwner) { %>
+    <section class="card actions">
+      <a class="btn" href="/recipes/<%= recipe.recipe_id %>/edit">Edit recipe</a>
+      <form action="/recipes/<%= recipe.recipe_id %>/delete" method="POST" data-confirm="Delete this recipe permanently?">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn btn-danger" type="submit">Delete recipe</button>
+      </form>
+    </section>
+  <% } %>
+
+  <% if (user && user.isAdmin) { %>
+    <section class="card actions">
+      <strong>Admin:</strong>
+      <form action="/admin/recipes/<%= recipe.recipe_id %>/<%= recipe.is_hidden ? "unhide" : "hide" %>" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="back" value="/recipes/<%= recipe.recipe_id %>">
+        <button class="btn btn-secondary btn-small" type="submit"><%= recipe.is_hidden ? "Restore" : "Hide" %></button>
+      </form>
+      <form action="/admin/recipes/<%= recipe.recipe_id %>/delete" method="POST" data-confirm="Delete this recipe permanently?">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn btn-danger btn-small" type="submit">Delete</button>
+      </form>
+    </section>
+  <% } %>
+
+  <section class="card" id="comments">
+    <h2>Comments (<%= comments.length %>)</h2>
+    <% comments.forEach(c => { %>
+      <div class="comment">
+        <strong><a href="/u/<%= c.handle %>">@<%= c.handle %></a></strong>
+        <span class="muted small"> · <%= formatDateTime(c.created_at) %></span>
+        <p><%= c.body %></p>
+        <% if (user) { %>
+          <div class="actions small">
+            <% if (user.id === c.user_id || isOwner) { %>
+              <form action="/comments/<%= c.comment_id %>/delete" method="POST" data-confirm="Remove this comment?">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button class="link-button" type="submit">Remove</button>
+              </form>
+            <% } %>
+            <% if (user.id !== c.user_id) { %>
+              <details class="report">
+                <summary>Report</summary>
+                <form action="/report" method="POST">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <input type="hidden" name="target_type" value="comment">
+                  <input type="hidden" name="target_id" value="<%= c.comment_id %>">
+                  <input type="hidden" name="back" value="/recipes/<%= recipe.recipe_id %>">
+                  <label for="r-<%= c.comment_id %>">What's wrong with this comment?</label>
+                  <input id="r-<%= c.comment_id %>" type="text" name="reason" minlength="5" maxlength="500" required>
+                  <p><button class="btn btn-secondary btn-small" type="submit">Send report</button></p>
+                </form>
+              </details>
+            <% } %>
+            <% if (user.isAdmin) { %>
+              <form action="/admin/comments/<%= c.comment_id %>/hide" method="POST">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input type="hidden" name="back" value="/recipes/<%= recipe.recipe_id %>">
+                <button class="link-button" type="submit">Hide (admin)</button>
+              </form>
+            <% } %>
+          </div>
+        <% } %>
+      </div>
+    <% }) %>
+    <% if (!comments.length) { %><p class="muted">No comments yet.</p><% } %>
+
+    <% if (!recipe.allow_comments) { %>
+      <p class="muted">The author has turned comments off.</p>
+    <% } else if (user) { %>
+      <form action="/recipes/<%= recipe.recipe_id %>/comments" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="field">
+          <label for="comment-body">Add a comment</label>
+          <textarea id="comment-body" name="body" maxlength="1000" required></textarea>
+        </div>
+        <button class="btn" type="submit">Post comment</button>
+      </form>
+    <% } else { %>
+      <p><a href="/login">Sign in</a> to comment.</p>
+    <% } %>
+  </section>
+
+  <% if (user && !isOwner) { %>
+    <details class="report card">
+      <summary>Report this recipe</summary>
+      <form action="/report" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="target_type" value="recipe">
+        <input type="hidden" name="target_id" value="<%= recipe.recipe_id %>">
+        <input type="hidden" name="back" value="/recipes/<%= recipe.recipe_id %>">
+        <label for="report-recipe">What's wrong with this recipe?</label>
+        <input id="report-recipe" type="text" name="reason" minlength="5" maxlength="500" required>
+        <p><button class="btn btn-secondary btn-small" type="submit">Send report</button></p>
+      </form>
+    </details>
+  <% } %>
+</article>
+<%- include("partials/footer") %>

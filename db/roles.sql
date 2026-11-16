@@ -1,0 +1,33 @@
+-- Least-privilege database account for the web application.
+--
+-- Run as the database owner AFTER schema.sql, e.g.
+--   psql -U postgres -d foodblog -v app_password="'choose-a-strong-password'" -f db/roles.sql
+--
+-- The app connects as blog_app. It can read and change data but cannot
+-- change the schema, create tables, or edit/delete the audit log. Even if
+-- an attacker found a way to run SQL through the app, they could not erase
+-- the record of what they did.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'blog_app') THEN
+        CREATE ROLE blog_app LOGIN;
+    END IF;
+END
+$$;
+
+ALTER ROLE blog_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :app_password;
+ALTER ROLE blog_app SET statement_timeout = '5s';   -- slow-query DoS limit
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM blog_app;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO blog_app;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    users, recipes, comments, follows, blocks, reports,
+    login_otps, admin_requests, "session"
+TO blog_app;
+
+-- Audit log: append and read only. No UPDATE, no DELETE, no TRUNCATE.
+GRANT SELECT, INSERT ON audit_log TO blog_app;
+GRANT USAGE ON SEQUENCE audit_log_log_id_seq TO blog_app;

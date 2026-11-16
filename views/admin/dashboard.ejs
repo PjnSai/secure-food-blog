@@ -1,0 +1,23 @@
+<%- include("../partials/header", { title: "Admin" }) %>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <h1>Admin overview</h1>
+    <div class="stats">
+      <a class="stat <%= stats.open_reports ? "alerting" : "" %>" href="/admin/reports"><strong><%= stats.open_reports %></strong>Open reports</a>
+      <a class="stat <%= stats.pending_requests ? "alerting" : "" %>" href="/admin/requests"><strong><%= stats.pending_requests %></strong>Admin changes waiting</a>
+      <a class="stat <%= stats.flagged_24h ? "alerting" : "" %>" href="/admin/audit?flagged=1"><strong><%= stats.flagged_24h %></strong>Flagged events (24h)</a>
+      <a class="stat <%= stats.deletion_requests ? "alerting" : "" %>" href="/admin/users?filter=deletion"><strong><%= stats.deletion_requests %></strong>Deletion requests</a>
+      <a class="stat" href="/admin/users"><strong><%= stats.users %></strong>Accounts</a>
+      <a class="stat" href="/admin/users?filter=admins"><strong><%= stats.admins %></strong>Admins</a>
+      <a class="stat" href="/admin/users?filter=restricted"><strong><%= stats.restricted %></strong>Suspended or banned</a>
+      <div class="stat"><strong><%= stats.recipes %></strong>Recipes</div>
+    </div>
+    <section class="card">
+      <h2>How admin changes work</h2>
+      <p>There <%= stats.admins === 1 ? "is 1 admin" : `are ${stats.admins} admins` %>.
+        <% if (stats.admins === 1) { %>As the only admin you can make another admin on your own. Once there are two, major changes need a second admin's approval.<% } else { %>Making an admin, removing an admin (including stepping down) and deleting an admin's account need one admin to ask and a different admin to approve within 72 hours.<% } %></p>
+    </section>
+  </div>
+</div>
+<%- include("../partials/footer") %>

@@ -1,28 +1,25 @@
-<%- include("partials/header.ejs") %>
-
-<main class="page-container">
-  <div class="page-header">
-    <h1>About Food Blog</h1>
-    <p>
-      A collaborative recipe platform developed as part of the secure software
-      project.
-    </p>
-  </div>
-
-  <section class="about-card">
-    <h2>Development</h2>
+<%- include("partials/header", { title: "About" }) %>
+<div class="medium stack">
+  <h1>About Secure Food Blog</h1>
+  <section class="card">
+    <p>A recipe-sharing community originally built by a group of three for the Developing Secure Software module (CMP-6045B) at the University of East Anglia, and later extended.</p>
+    <h2>Original development team</h2>
     <ul>
       <li>Shakur Mustafa Omer</li>
       <li>Pujan Shahi</li>
       <li>Stephen Oke Mathew</li>
     </ul>
+    <p class="muted small">Think-aloud testing: Ethan La.</p>
   </section>
-
-  <section class="about-card">
-    <h2>Acknowledgement</h2>
-    <h3>Testing</h3>
-    <p>Ethan La contributed to think-aloud testing.</p>
+  <section class="card">
+    <h2>How we keep your account safe</h2>
+    <ul>
+      <li>Every sign-in needs your password <em>and</em> a one-time code (by email or from an authenticator app).</li>
+      <li>Passwords are never stored. We keep a slow, salted, peppered hash, and reject passwords known from data breaches.</li>
+      <li>Your name and email are encrypted in our database. Nobody, including admins, sees your full email.</li>
+      <li>Sign-in pauses after repeated wrong passwords, and you're signed out after 15 minutes of inactivity.</li>
+      <li>Admins are limited too: their actions are logged in a record they cannot edit, and important admin changes need two admins.</li>
+    </ul>
   </section>
-</main>
-
-<%- include("partials/footer.ejs") %>
+</div>
+<%- include("partials/footer") %>
