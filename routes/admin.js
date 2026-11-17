@@ -88,7 +88,7 @@ router.get("/", async (req, res) => {
       (SELECT COUNT(*) FROM reports WHERE status = 'open')::int AS open_reports,
       (SELECT COUNT(*) FROM admin_requests WHERE status = 'pending')::int AS pending_requests,
       (SELECT COUNT(*) FROM audit_log WHERE flagged AND created_at > NOW() - INTERVAL '24 hours')::int AS flagged_24h`);
-  res.render("admin/dashboard.ejs", { stats: rows[0], section: "dashboard" });
+  res.render("admin/dashboard.ejs", { stats: rows[0], section: "dashboard", usesApp: req.user.totp_enabled });
 });
 
 // ---------------------------------------------------------------- users

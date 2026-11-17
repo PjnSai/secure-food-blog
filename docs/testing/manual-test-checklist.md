@@ -55,6 +55,8 @@ Tick each box and note anything odd.
 - [ ] Suspend a member for 1 day (they're signed out and told why at sign-in); reinstate; ban; delete a member (needs their handle typed).
 - [ ] As the only admin, make another user admin: takes effect immediately.
 - [ ] Now ask to step down: it waits for approval. As the other admin, approve (needs password). You're signed out of admin.
+- [ ] With two admins: reset one admin's password by email. The other admin gets an "admin's password was reset" email.
+- [ ] `npm run reset-link -- you@example.com` prints a link that works once.
 - [ ] Audit log shows all of the above; "Flagged only" shows lockouts, admin changes etc.
 
 ## Security attacks (should all fail)

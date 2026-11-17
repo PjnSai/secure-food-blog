@@ -23,6 +23,7 @@ import { validateEmail, validateName, ValidationError } from "../utils/validatio
 import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
+import { alertOtherAdmins } from "../utils/adminAlerts.js";
 import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
@@ -457,7 +458,12 @@ router.post("/reset-password/:token", limits.passwordReset, async (req, res) => 
   if (!rows.length) return invalidResetLink(res);
 
   await revokeSessions(user.user_id); // sign out everywhere (stolen sessions die too)
-  await audit(req, "password.reset_completed", { actorId: user.user_id });
+  const isAdmin = user.role === "admin";
+  await audit(req, isAdmin ? "admin.password_reset" : "password.reset_completed", { actorId: user.user_id, targetId: user.user_id });
+  if (isAdmin) {
+    await alertOtherAdmins(user.user_id, "An admin's password was reset",
+      `The password for admin @${user.handle} was just reset using an email link, and all of their sessions were ended.`);
+  }
   sendInBackground(() => mail.passwordChanged(email, decryptField(user, "firstName")));
   return res.redirect(303, "/login?notice=reset");
 });

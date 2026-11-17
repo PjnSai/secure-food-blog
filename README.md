@@ -120,7 +120,9 @@ npm run create-admin -- you@example.com
 
 This command is the only way to create the first admin (and to recover if every
 admin is locked out). If an admin loses their phone and recovery codes,
-`npm run reset-2fa -- them@example.com` switches them back to email codes. Both
+`npm run reset-2fa -- them@example.com` switches them back to email codes, and
+`npm run reset-link -- them@example.com` prints a one-time password reset link
+for someone who can't get into their email. All three
 need access to the server and its `.env`, which keeps
 "runs the server" separate from "is an admin on the website". Each use is flagged
 in the audit log.

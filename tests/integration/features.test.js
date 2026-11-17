@@ -681,3 +681,42 @@ test("FT-33 inactivity limit: 30 minutes for members, 15 for admins", async () =
   assert.equal(adminRes.status, 302);
   assert.match(adminRes.location, /notice=timeout/);
 });
+
+test("FT-34 an admin's password reset alerts the other admins and is flagged", async () => {
+  const a = await createUser({ role: "admin", totp: false });
+  const b = await createUser({ role: "admin" });
+  const c = client();
+  await c.get("/forgot-password");
+  await c.post("/forgot-password", { _csrf: c.csrf(), email: a.email });
+  const resetPath = pathOf(linkIn(await waitForMail(a.email, /Reset your password/)));
+  await c.get(resetPath);
+  await c.post(resetPath, { _csrf: c.csrf(), password: "maple harbour lantern", passwordConfirm: "maple harbour lantern" });
+  const alert = await waitForMail(b.email, /admin's password was reset/);
+  assert.match(alert.text, new RegExp(a.handle));
+  const { rows } = await db.query("SELECT flagged FROM audit_log WHERE action = 'admin.password_reset' AND target_id = $1", [a.user_id]);
+  assert.equal(rows[0]?.flagged, true);
+});
+
+test("FT-35 admins without an authenticator app see a reminder (not forced)", async () => {
+  const admin = await createUser({ role: "admin", totp: false });
+  const c = client();
+  await signInWithEmailCode(c, admin.email, admin.password);
+  const page = await c.get("/admin");
+  assert.equal(page.status, 200, "admin area still usable without the app");
+  assert.match(page.text, /Set up an authenticator app/);
+});
+
+test("FT-36 break-glass reset link script: prints a one-time link and flags it", async () => {
+  const { execFile } = await import("node:child_process");
+  const admin = await createUser({ role: "admin" });
+  const output = await new Promise((resolve, reject) => {
+    execFile(process.execPath, ["scripts/reset-link.js", admin.email], { env: process.env }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+  });
+  const link = output.match(/https?:\/\/\S+\/reset-password\/\S+/)[0];
+  const c = client();
+  assert.equal((await c.get(pathOf(link))).status, 200);
+  await c.post(pathOf(link), { _csrf: c.csrf(), password: "quiet copper meadow", passwordConfirm: "quiet copper meadow" });
+  assert.equal((await client().get(pathOf(link))).status, 400, "works once");
+  const { rows } = await db.query("SELECT flagged FROM audit_log WHERE action = 'password.reset_link_cli' AND target_id = $1", [admin.user_id]);
+  assert.equal(rows[0]?.flagged, true);
+});

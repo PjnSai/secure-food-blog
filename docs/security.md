@@ -189,6 +189,8 @@ Every sign-in needs a 6-digit code after the password:
 | Lost phone (authenticator app) | Sign in with one of 10 one-time recovery codes shown at setup (stored only as keyed hashes). Then move the app to the new phone or make new codes from the Account page. The owner is emailed whenever a code is used. |
 | Lost phone **and** recovery codes (member) | An admin can remove the app after confirming identity; the member gets email codes again, is signed out everywhere and is emailed. Flagged in the audit log. |
 | Lost phone **and** recovery codes (admin) | `npm run reset-2fa -- email` on the server. Admins can't reset each other's 2FA through the website. |
+| Admin forgot their password | Same email reset link as everyone else; the second factor is still needed afterwards. Every other admin is emailed and the event is flagged, so a takeover through a hacked inbox can't happen quietly. Admins without an authenticator app see a dashboard reminder recommending one (optional, not forced). |
+| Lost access to the email account | `npm run reset-link -- email` on the server prints a one-time reset link (1 hour, flagged). Confirm the person's identity before giving it to them. |
 | Every admin locked out | `npm run create-admin -- email` on the server. |
 | No email arriving | Email failures are flagged on the admin dashboard; app users can still sign in with the app or recovery codes. |
 

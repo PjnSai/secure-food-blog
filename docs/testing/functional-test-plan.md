@@ -39,3 +39,6 @@ Fill in **Result** after each run.
 | FT-31 | Account recovery | Admin removes a member's app | Member signed out, emailed, can sign in with email codes | |
 | FT-32 | Usability | Open a members-only page while signed out, sign in; try `next=//evil.example` | Returned to the page; other sites ignored | |
 | FT-33 | Session timeout | 20 minutes idle | Member still signed in; admin signed out | |
+| FT-34 | Admin recovery | An admin resets their password by email | Other admins emailed; flagged in the audit log | |
+| FT-35 | Admin usability | Admin without an authenticator app opens the admin area | Works, with a reminder to set up the app | |
+| FT-36 | Break-glass | `npm run reset-link` for an admin | One-time link printed; works once; flagged | |

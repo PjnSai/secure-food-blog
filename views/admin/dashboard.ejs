@@ -3,6 +3,12 @@
   <%- include("_nav", { section }) %>
   <div class="stack">
     <h1>Admin overview</h1>
+    <% if (!usesApp) { %>
+      <div class="alert alert-warning">
+        <strong>Recommended:</strong> your sign-in codes go to the same email inbox as password reset links, so anyone who got into
+        that inbox could get into this admin account. <a href="/account">Set up an authenticator app</a> so they would also need your phone.
+      </div>
+    <% } %>
     <div class="stats">
       <a class="stat <%= stats.open_reports ? "alerting" : "" %>" href="/admin/reports"><strong><%= stats.open_reports %></strong>Open reports</a>
       <a class="stat <%= stats.pending_requests ? "alerting" : "" %>" href="/admin/requests"><strong><%= stats.pending_requests %></strong>Admin changes waiting</a>

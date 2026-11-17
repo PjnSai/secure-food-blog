@@ -14,6 +14,7 @@ import { mail, sendInBackground } from "../utils/mailer.js";
 import { generateRecoveryCodes, hashRecoveryCode, normaliseRecoveryCode } from "../utils/recoveryCodes.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
+import { alertOtherAdmins } from "../utils/adminAlerts.js";
 
 const router = express.Router();
 router.use(requireAuth, noStore);
@@ -75,7 +76,12 @@ router.post("/password", limits.passwordReset, async (req, res) => {
     await hashPassword(newPassword, config.pepper), req.user.user_id,
   ]);
   await revokeSessions(req.user.user_id, req.sessionID); // other devices signed out
-  await audit(req, "password.changed");
+  const isAdmin = req.user.role === "admin";
+  await audit(req, isAdmin ? "admin.password_changed" : "password.changed", { targetId: req.user.user_id });
+  if (isAdmin) {
+    await alertOtherAdmins(req.user.user_id, "An admin changed their password",
+      `Admin @${req.user.handle} changed their password from the Account page.`);
+  }
   sendInBackground(() => mail.passwordChanged(email, decryptField(req.user, "firstName")));
   return back(req, res, "success", "Password changed. You've been signed out on every other device.");
 });
