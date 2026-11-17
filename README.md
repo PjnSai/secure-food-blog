@@ -137,11 +137,22 @@ npm test             # unit + functional + security tests
 ```
 
 The functional and security tests send real requests to the app and need a
-**separate, empty** database (they delete its data on every run):
+**separate, empty** database. They delete all of its data on every run, so
+they refuse to run unless the database name ends in `_test`.
 
-1. Create a database `foodblog_test` and run `db/schema.sql` and `db/roles.sql` on it
-   (the role password is shared by both databases).
-2. Copy `.env` to `.env.test` and change `DB_NAME=foodblog_test`.
+1. In pgAdmin create a database `foodblog_test`, then in a Query Tool on it run
+   `db/schema.sql` and `db/roles.sql` (the `blog_app` password is shared with
+   your main database, so there's no need to set it again).
+2. Copy your `.env` to `.env.test` (keep it wherever you keep `.env`) and change
+   `DB_NAME=foodblog_test`.
+3. Tell the tests where it is and run them. PowerShell:
+
+   ```powershell
+   $env:TEST_ENV_FILE = "$env:USERPROFILE\foodblog-secrets\.env.test"
+   npm test
+   ```
+
+   Or put `.env.test` in the project folder (it's git-ignored) and just run `npm test`.
 
 | Suite | File | What it covers |
 |---|---|---|

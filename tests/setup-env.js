@@ -5,9 +5,13 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-if (fs.existsSync(".env.test")) {
+// Test settings come from TEST_ENV_FILE (a path, e.g. a secrets folder
+// outside the project) or from .env.test in the project folder.
+const envFile = process.env.TEST_ENV_FILE || (fs.existsSync(".env.test") ? ".env.test" : null);
+if (envFile) {
+  if (!fs.existsSync(envFile)) throw new Error(`TEST_ENV_FILE points to a file that doesn't exist: ${envFile}`);
   const { config } = await import("dotenv");
-  config({ path: ".env.test" });
+  config({ path: envFile, quiet: true });
 }
 
 process.env.NODE_ENV = "test";

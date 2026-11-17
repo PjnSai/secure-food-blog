@@ -13,7 +13,30 @@ import { outbox } from "../../utils/mailer.js";
 export { db };
 export const UA = "IntegrationTest/1.0";
 
+// Safety guard: these tests DELETE ALL DATA in the database they use, so
+// they refuse to run unless the database name ends in "_test".
+function testDatabaseName() {
+  if (process.env.DATABASE_URL) return new URL(process.env.DATABASE_URL).pathname.slice(1);
+  return process.env.DB_NAME ?? "";
+}
+
+async function checkTestDatabase() {
+  const name = testDatabaseName();
+  if (!name.endsWith("_test")) {
+    throw new Error(`Refusing to run: the integration tests delete all data, and the database "${name}" doesn't end in "_test". Point them at a separate test database (see README > Tests).`);
+  }
+  try {
+    await db.query("SELECT 1 FROM trusted_devices LIMIT 1");
+  } catch (err) {
+    throw new Error(
+      `Can't use the test database "${name}" (${err.message}). Create it and run db/schema.sql and db/roles.sql on it ` +
+      "(README > Tests), and give the tests its settings with TEST_ENV_FILE or a .env.test file.",
+    );
+  }
+}
+
 export async function startServer() {
+  await checkTestDatabase();
   const server = app.listen(0);
   await new Promise(resolve => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
