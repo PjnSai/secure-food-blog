@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword, passwordProblem, isPwned } from "../utils
 import { encrypt, decrypt, maskEmail } from "../utils/crypto.js";
 import { generateSecret, verifyTotp, otpauthUri, formatSecret, currentStep } from "../utils/totp.js";
 import { mail, sendInBackground } from "../utils/mailer.js";
+import { generateRecoveryCodes, hashRecoveryCode, normaliseRecoveryCode } from "../utils/recoveryCodes.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 
@@ -28,20 +29,29 @@ async function checkPassword(req) {
   return verifyPassword(password, req.user.password_hash, config.pepper);
 }
 
-router.get("/", async (req, res) => {
+async function renderAccount(req, res, { setup = null, recoveryCodes = null } = {}) {
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS n FROM "session" WHERE sess->>'userId' = $1 AND expire > NOW()`,
     [req.user.user_id],
   );
+  const { rows: [codes] } = await db.query(
+    "SELECT cardinality(recovery_codes) AS n FROM users WHERE user_id = $1",
+    [req.user.user_id],
+  );
   res.render("account.ejs", {
     email: maskEmail(decryptField(req.user, "email")),
-    totpEnabled: req.user.totp_enabled,
+    totpEnabled: req.user.totp_enabled && !setup,
+    replacingApp: Boolean(setup && req.user.totp_enabled),
     sessionCount: rows[0].n,
+    recoveryCodesLeft: codes.n,
     deletionRequestedAt: req.user.deletion_requested_at,
     role: req.user.role,
-    setup: null,
+    setup,
+    recoveryCodes,
   });
-});
+}
+
+router.get("/", (req, res) => renderAccount(req, res));
 
 // ---------------------------------------------------------- password
 
@@ -53,7 +63,7 @@ router.post("/password", limits.passwordReset, async (req, res) => {
   const { newPassword, newPasswordConfirm } = req.body;
   const email = decryptField(req.user, "email");
   let problem = passwordProblem(newPassword, {
-    email, firstName: decryptField(req.user, "firstName"), lastName: decryptField(req.user, "lastName"),
+    email, firstName: decryptField(req.user, "firstName"), lastName: decryptField(req.user, "lastName"), handle: req.user.handle,
   });
   if (!problem && newPassword !== newPasswordConfirm) problem = "The two new passwords don't match.";
   if (!problem && (await isPwned(newPassword, { enabled: config.pwnedCheck }))) {
@@ -78,22 +88,26 @@ router.post("/sessions/revoke", async (req, res) => {
 
 // ---------------------------------------------------------- authenticator app
 
-router.post("/2fa/start", async (req, res) => {
-  if (req.user.totp_enabled) return back(req, res, "info", "An authenticator app is already set up.");
+// Start setting up an app. Replacing an existing app (e.g. a new phone)
+// needs the password, so an unattended signed-in browser can't swap it.
+router.post("/2fa/start", limits.otp, async (req, res) => {
+  if (req.user.totp_enabled && !(await checkPassword(req))) {
+    return back(req, res, "error", "Enter your password to set up the app on a new phone.");
+  }
   // The secret stays in the server-side session until the user proves
   // their app works, so a half-finished setup can never lock them out.
   const secret = generateSecret();
   req.session.totpSetup = { secret, startedAt: Date.now() };
-  const label = req.user.handle;
-  res.render("account.ejs", {
-    email: maskEmail(decryptField(req.user, "email")),
-    totpEnabled: false,
-    sessionCount: null,
-    deletionRequestedAt: req.user.deletion_requested_at,
-    role: req.user.role,
-    setup: { secret: formatSecret(secret), uri: otpauthUri(secret, label) },
-  });
+  return renderAccount(req, res, { setup: { secret: formatSecret(secret), uri: otpauthUri(secret, req.user.handle) } });
 });
+
+async function issueRecoveryCodes(userId) {
+  const codes = generateRecoveryCodes();
+  await db.query("UPDATE users SET recovery_codes = $1 WHERE user_id = $2", [
+    codes.map(code => hashRecoveryCode(code, config.pepper)), userId,
+  ]);
+  return codes;
+}
 
 router.post("/2fa/confirm", limits.otp, async (req, res) => {
   const setup = req.session.totpSetup;
@@ -109,23 +123,46 @@ router.post("/2fa/confirm", limits.otp, async (req, res) => {
     [encrypt(setup.secret, config.encryptionKey, "users.totp_secret"), step, req.user.user_id],
   );
   delete req.session.totpSetup;
+  const codes = await issueRecoveryCodes(req.user.user_id);
   await audit(req, "2fa.totp_enabled");
-  return back(req, res, "success", "Authenticator app turned on. You'll use it instead of email codes when you sign in.");
+  req.user.totp_enabled = true;
+  res.locals.flash = { type: "success", text: "Authenticator app turned on. Save your recovery codes below." };
+  return renderAccount(req, res, { recoveryCodes: codes });
 });
 
+router.post("/2fa/recovery-codes", limits.otp, async (req, res) => {
+  if (!req.user.totp_enabled) return back(req, res, "info", "Recovery codes are only used with an authenticator app.");
+  if (!(await checkPassword(req))) return back(req, res, "error", "Your password was not correct.");
+  const codes = await issueRecoveryCodes(req.user.user_id);
+  await audit(req, "2fa.recovery_codes_replaced", { flagged: true });
+  return renderAccount(req, res, { recoveryCodes: codes });
+});
+
+// Turning the app off needs the password AND proof of the second factor
+// (a current app code or a recovery code).
 router.post("/2fa/disable", limits.otp, async (req, res) => {
   if (!req.user.totp_enabled) return back(req, res, "info", "No authenticator app is set up.");
   const passwordOk = await checkPassword(req);
-  const secret = decrypt(req.user.totp_secret_enc, config.encryptionKey, "users.totp_secret");
-  const lastStep = req.user.totp_last_step === null ? null : Number(req.user.totp_last_step);
-  const step = verifyTotp(secret, String(req.body.code ?? ""), { lastUsedStep: lastStep });
-  if (!passwordOk || step === null) {
+  let factorOk = false;
+  const recovery = normaliseRecoveryCode(req.body.code);
+  if (passwordOk && recovery) {
+    const { rowCount } = await db.query(
+      "UPDATE users SET recovery_codes = array_remove(recovery_codes, $1) WHERE user_id = $2 AND $1 = ANY (recovery_codes)",
+      [hashRecoveryCode(recovery, config.pepper), req.user.user_id],
+    );
+    factorOk = rowCount === 1;
+  } else if (passwordOk) {
+    const secret = decrypt(req.user.totp_secret_enc, config.encryptionKey, "users.totp_secret");
+    const lastStep = req.user.totp_last_step === null ? null : Number(req.user.totp_last_step);
+    factorOk = verifyTotp(secret, String(req.body.code ?? ""), { lastUsedStep: lastStep }) !== null;
+  }
+  if (!passwordOk || !factorOk) {
     await audit(req, "2fa.disable_failed", { flagged: true });
     return back(req, res, "error", "Password or code incorrect. Your authenticator app is still on.");
   }
   await db.query(
-    "UPDATE users SET totp_secret_enc = NULL, totp_enabled = FALSE, totp_last_step = $2 WHERE user_id = $1",
-    [req.user.user_id, Math.max(step, currentStep())],
+    "UPDATE users SET totp_secret_enc = NULL, totp_enabled = FALSE, recovery_codes = '{}', totp_last_step = $2 WHERE user_id = $1",
+    [req.user.user_id, currentStep() + 1],
   );
   await audit(req, "2fa.totp_disabled");
   return back(req, res, "success", "Authenticator app turned off. You'll get sign-in codes by email instead.");

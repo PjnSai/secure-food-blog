@@ -248,3 +248,15 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; fo
   .hero { padding: 64px; }
   .admin-layout { grid-template-columns: 240px 1fr; }
 }
+
+/* ---------- recovery codes, password visibility ---------- */
+.recovery-codes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 0 0 16px; }
+.recovery-codes li { background: var(--accent-soft); border-radius: var(--radius-sm); padding: 8px; text-align: center; font-size: 1rem; letter-spacing: 0.06em; }
+.password-wrap { position: relative; }
+.password-wrap input { padding-right: 76px; }
+.password-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: 0; color: var(--brand); font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; padding: 6px 8px; }
+@media print {
+  .site-header, .site-footer, .actions, details, form, .alert { display: none !important; }
+  .recovery-codes li { border: 1px solid #000; }
+}
+[hidden] { display: none !important; }

@@ -19,10 +19,17 @@ Tick each box and note anything odd.
 - [ ] Sign in with a wrong password, then with an email that doesn't exist: identical message.
 - [ ] Enter a wrong password 5 times, then the right one: still refused for 15 minutes; a "sign-in paused" email arrives.
 - [ ] Forgot password with a registered and an unregistered email: identical message. Reset link works once.
-- [ ] Account page: set up an authenticator app (Google/Microsoft Authenticator), sign out, sign in with the app code.
+- [ ] Account page: set up an authenticator app (Google/Microsoft Authenticator). Save the 10 recovery codes shown. Sign out, sign in with the app code.
+- [ ] Sign out, sign in with a recovery code instead of the app code: works once, a warning shows how many are left, an email arrives. The same code fails a second time.
+- [ ] Account page: "New phone? Move the app" and "Make new recovery codes" both ask for your password.
+- [ ] As admin, on a member's page, "Remove authenticator app": they're signed out, emailed, and can sign in with email codes.
+- [ ] Every password field has a working "Show" button; pasting a password works.
+- [ ] Sign up with an 8-character password (accepted) and with `Secure Food Blog` as the password (refused).
 - [ ] Change password: other browser is signed out.
 - [ ] "Sign out everywhere else" signs out the other browser.
-- [ ] Leave the site idle for 16 minutes, then click a link: signed out with the inactivity message.
+- [ ] As admin, leave the site idle for 16 minutes, then click a link: signed out with the inactivity message (members get 30 minutes). Sign in again: you're taken back to the page you clicked.
+- [ ] Start a new recipe, type a title, close the tab, open "New recipe" again: offered to restore the draft.
+- [ ] Follow a link to a recipe from your email while signed in: you're still shown as signed in.
 
 ## Recipes
 

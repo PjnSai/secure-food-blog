@@ -213,6 +213,26 @@ router.post("/users/:id/reinstate", limits.write, async (req, res) => {
   return backTo(req, res, `/admin/users/${target.user_id}`, "success", "Account reinstated.");
 });
 
+// A member who lost their phone AND their recovery codes asks for help.
+// The admin removes the app (back to email codes); the member is emailed,
+// signed out everywhere, and the event is flagged. Admins' own 2FA can only
+// be reset from the server command line (scripts/reset-2fa.js).
+router.post("/users/:id/reset-2fa", limits.write, async (req, res) => {
+  const target = await memberTarget(req, res);
+  if (!target) return;
+  const url = `/admin/users/${target.user_id}`;
+  const reason = reasonOrFlash(req, res, url);
+  if (!reason) return;
+  await db.query(
+    "UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}' WHERE user_id = $1 AND role = 'member'",
+    [target.user_id],
+  );
+  await revokeSessions(target.user_id);
+  await audit(req, "2fa.reset_by_admin", { targetId: target.user_id, details: { reason } });
+  sendInBackground(() => mail.twoFactorReset(decryptField(target, "email"), decryptField(target, "firstName")));
+  return backTo(req, res, url, "success", "Authenticator app removed. They'll get sign-in codes by email and have been told.");
+});
+
 router.post("/users/:id/delete", limits.write, async (req, res) => {
   const target = await findById(req.params.id);
   if (!target) return notFound(res);
@@ -231,6 +251,7 @@ router.post("/users/:id/delete", limits.write, async (req, res) => {
   });
   if (!images) return backTo(req, res, url, "error", "The account could not be deleted.");
   await deleteImages(images);
+  sendInBackground(() => mail.accountDeleted(decryptField(target, "email"), decryptField(target, "firstName")));
   await revokeSessions(target.user_id);
   await audit(req, "user.deleted_by_admin", {
     targetId: target.user_id,

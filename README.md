@@ -15,8 +15,13 @@ and Stephen Oke Mathew.
 - **Recipes:** add, edit and delete recipes with photos, tags and an optional
   YouTube video; search by title, description or ingredient; filter by tag
 - **Community:** comments, following with a personal feed, blocking, reporting
-- **Account settings:** change password, set up an authenticator app, sign out
-  other devices, request account deletion
+- **Account settings:** change password, set up an authenticator app with
+  recovery codes, sign out other devices, request account deletion
+- **Recovery:** password reset by email, one-time recovery codes for a lost
+  phone, admin-assisted 2FA removal, server-side break-glass scripts
+- **Usability:** password rules from NIST and NCSC ("three random words"), show
+  password buttons, return to your page after signing in, recipe drafts saved
+  in the browser, phone photos resized before upload
 - **Admin area:** user list, reports queue, hide/delete content, suspend, ban,
   delete members, append-only audit log, and two-admin approval for admin changes
 
@@ -25,7 +30,7 @@ and Stephen Oke Mathew.
 | Threat | Main defences |
 |---|---|
 | Account enumeration | Same message and same amount of work whether or not an email is registered; emails sent in the background; temporary lockout shown with the normal failure message |
-| Session hijacking | Server-side sessions; new session id at sign-in; HttpOnly + SameSite=Strict cookie (+ Secure and `__Host-` prefix in production); 15-minute idle and 8-hour absolute timeout; session tied to the browser; sessions ended on password change, reset, ban or deletion |
+| Session hijacking | Server-side sessions; new session id at sign-in; HttpOnly + SameSite=Lax cookie (+ Secure and `__Host-` prefix in production); 30-minute idle (15 for admins) and 8-hour absolute timeout; session tied to the browser; sessions ended on password change, reset, ban or deletion |
 | SQL injection | Every query parameterised; ids validated; database account that can't change tables; query timeout |
 | Cross-site scripting | All output escaped; text stored as typed; strict Content Security Policy with no inline scripts; only YouTube ids stored for videos |
 | Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
@@ -100,6 +105,11 @@ npm start       # normal start
 
 Open http://localhost:3000.
 
+### Updating an existing database
+
+If your database was created before a change to `db/schema.sql`, run the files
+in `db/migrations/` in order (pgAdmin Query Tool, as the database owner).
+
 ### 5. Make yourself an admin
 
 Sign up and confirm your email, then run:
@@ -109,7 +119,9 @@ npm run create-admin -- you@example.com
 ```
 
 This command is the only way to create the first admin (and to recover if every
-admin is locked out). It needs access to the server and its `.env`, which keeps
+admin is locked out). If an admin loses their phone and recovery codes,
+`npm run reset-2fa -- them@example.com` switches them back to email codes. Both
+need access to the server and its `.env`, which keeps
 "runs the server" separate from "is an admin on the website". Each use is flagged
 in the audit log.
 

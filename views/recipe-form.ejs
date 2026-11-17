@@ -11,7 +11,13 @@
   <h1><%= editing ? "Edit recipe" : "Share a recipe" %></h1>
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
 
-  <form class="card" action="<%= action %>" method="POST" enctype="multipart/form-data">
+  <div class="alert alert-info" id="draft-banner" hidden>
+    You have unsaved changes from <span data-draft-time></span>.
+    <button class="link-button" type="button" data-draft-restore>Restore them</button> or
+    <button class="link-button" type="button" data-draft-discard>discard</button>.
+  </div>
+
+  <form class="card" id="recipeForm" action="<%= action %>" method="POST" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
     <div class="field">
@@ -77,8 +83,9 @@
 
     <div class="field">
       <label for="main_image"><%= editing ? "Replace main photo (optional)" : "Main photo" %>
-        <span class="hint">JPG, PNG, GIF or WebP, up to 5 MB.</span></label>
-      <input id="main_image" type="file" name="main_image" accept="image/jpeg,image/png,image/gif,image/webp" data-max-files="1" <%= editing ? "" : "required" %>>
+        <span class="hint">JPG, PNG, GIF or WebP. Large phone photos are resized automatically.</span></label>
+      <input id="main_image" type="file" name="main_image" accept="image/*" data-max-files="1" <%= editing ? "" : "required" %>>
+      <span class="hint" id="main_image-status" aria-live="polite"></span>
     </div>
 
     <% if (editing && recipe.extra_images.length) { %>
@@ -95,7 +102,8 @@
     <div class="field">
       <label for="extra_images">Extra photos (optional)
         <span class="hint">Up to <%= maxExtra %> photos in total.</span></label>
-      <input id="extra_images" type="file" name="extra_images" accept="image/jpeg,image/png,image/gif,image/webp" multiple data-max-files="<%= maxExtra %>">
+      <input id="extra_images" type="file" name="extra_images" accept="image/*" multiple data-max-files="<%= maxExtra %>">
+      <span class="hint" id="extra_images-status" aria-live="polite"></span>
     </div>
 
     <div class="field">

@@ -50,8 +50,8 @@ the correct password, when the person has already proved who they are.
 |---|---|
 | Server-side sessions | The cookie only holds a random, signed id. Data stays in PostgreSQL; personal data isn't copied into it. |
 | New id at sign-in | `req.session.regenerate()` stops session fixation. |
-| Cookie flags | `HttpOnly` (JavaScript can't read it, so XSS can't steal it), `SameSite=Strict`, and in production `Secure` plus the `__Host-` prefix. |
-| Timeouts | 15 minutes idle, 8 hours absolute. |
+| Cookie flags | `HttpOnly` (JavaScript can't read it, so XSS can't steal it), `SameSite=Lax` (not sent with forms posted from other sites, but still sent when someone follows a normal link, so people arriving from an email aren't shown as signed out), and in production `Secure` plus the `__Host-` prefix. |
+| Timeouts | 30 minutes idle for members, 15 for admins; 8 hours absolute. After signing in again you return to the page you were on, and unsaved recipe text is kept as a draft in your browser. |
 | Browser binding | The session remembers the browser's User-Agent; a cookie replayed from another browser ends the session and is logged. IP binding isn't used because mobile IPs change normally. |
 | Revocation | Password change or reset signs out every other session; "sign out everywhere else" button; bans, suspensions and deletions take effect on the next request because the user is reloaded from the database each time. |
 | Logout | Destroys the server-side session, not just the cookie. |
@@ -92,8 +92,10 @@ Written by hand in `middleware/csrf.js` (the old `csurf` package is deprecated):
    Another site can't read our pages, so it can't get the token.
 2. **Origin check:** the browser-controlled `Origin` and `Sec-Fetch-Site` headers
    must show the request came from this site.
-3. **SameSite=Strict cookie:** browsers don't send the session cookie with
-   requests started by another site.
+3. **SameSite=Lax cookie:** browsers don't send the session cookie with forms
+   or background requests started by another site. (Lax rather than Strict so
+   normal links into the site keep you signed in; every state change is a POST,
+   so Lax gives the same CSRF protection here.)
 
 For file uploads the form is parsed into memory, the token checked, and only then
 are files written. Multipart requests are refused on every other route, so no
@@ -111,7 +113,7 @@ route can skip the check by mistake.
 | Privilege misuse | Two-admin rule, password re-entry for admin changes, append-only audit log, the last admin can't be removed |
 | Open redirect | Redirect targets after actions must be same-site paths |
 | Parameter tampering | Every field is type-checked (arrays or objects where text is expected are rejected) |
-| Weak passwords | 12-128 characters, not your name or email, not in a known breach |
+| Weak passwords | NIST SP 800-63B-4 / NCSC rules (see below) |
 | Information leakage | Generic error pages; details only in the server log; `X-Powered-By` removed; reset/confirm pages use `Referrer-Policy: no-referrer` so the secret link isn't leaked |
 | Vulnerable or tampered dependencies | 8 dependencies, no compiled add-ons; deprecated `csurf`, `bcrypt`, `body-parser`, `axios`, `slugify`, `helmet` and all CDN assets removed; `multer` 2.x; lockfile + `npm ci`; `npm audit` and Dependabot in CI |
 | Exceptional conditions | Central error handler; every async failure is caught; crash = log and restart; graceful shutdown closes the database |
@@ -137,6 +139,20 @@ Stored as `scrypt$N$r$p$salt$hash`, using Node's built-in `crypto.scrypt`.
 - Stored settings are range-checked before use, so a tampered hash can't make the
   server do unlimited work.
 
+### Password rules (NIST SP 800-63B-4 and NCSC)
+
+| Rule | Why |
+|---|---|
+| At least 8 characters, up to 128 | NIST allows 8 when a second factor is always required (15 only for password-only sign-in); allows long passphrases |
+| Any characters, including spaces, accents and emoji; Unicode normalised (NFC) before hashing | NIST: accept all characters and normalise so the same password always matches |
+| No composition rules ("must include a symbol") | NIST forbids them; NCSC says they push people to predictable patterns |
+| Rejected if found in data breaches (Have I Been Pwned, k-anonymity, fails closed) | NIST blocklist and NCSC deny list |
+| Rejected if the whole password is the site's name, your name, email or handle | NIST context-specific words |
+| Never expires; changing it is only required after a compromise | NIST, NCSC |
+| Pasting and password managers allowed; "Show" button on every password field | NIST, NCSC: fewer typing mistakes and lock-outs |
+| Guidance: "three random words" and a strength meter | NCSC |
+| Failed attempts limited (temporary lockout + rate limits) | NIST |
+
 ### Encryption at rest
 
 Names, emails and authenticator secrets are encrypted with **AES-256-GCM**
@@ -158,11 +174,23 @@ Every sign-in needs a 6-digit code after the password:
 
 - **Email code** (default): random, stored as a keyed hash, expires in 5 minutes,
   5 attempts, resend at most once a minute.
+- **Recovery codes** for app users who lose their phone (see *Account recovery*).
 - **Authenticator app** (optional): TOTP written from scratch to RFC 6238
   (`utils/totp.js`) and tested against the RFC's official test vectors. 160-bit
   secrets, encrypted at rest. ±30 seconds clock drift allowed. A code can't be used
   twice. Setup only finishes once the user enters a working code, so a half-done
   setup can't lock them out. Turning it off needs the password and a current code.
+
+### Account recovery
+
+| Situation | What happens |
+|---|---|
+| Forgot password | Reset link by email (1 hour, one use, signs out every session). The second factor is still needed afterwards, so access to email alone isn't enough to take over an app-protected account. |
+| Lost phone (authenticator app) | Sign in with one of 10 one-time recovery codes shown at setup (stored only as keyed hashes). Then move the app to the new phone or make new codes from the Account page. The owner is emailed whenever a code is used. |
+| Lost phone **and** recovery codes (member) | An admin can remove the app after confirming identity; the member gets email codes again, is signed out everywhere and is emailed. Flagged in the audit log. |
+| Lost phone **and** recovery codes (admin) | `npm run reset-2fa -- email` on the server. Admins can't reset each other's 2FA through the website. |
+| Every admin locked out | `npm run create-admin -- email` on the server. |
+| No email arriving | Email failures are flagged on the admin dashboard; app users can still sign in with the app or recovery codes. |
 
 ## Roles
 

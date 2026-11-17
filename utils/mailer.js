@@ -37,7 +37,12 @@ async function send(to, subject, text) {
 export function sendInBackground(task) {
   Promise.resolve()
     .then(task)
-    .catch(err => console.error("Email failed:", err.message));
+    .catch(async err => {
+      console.error("Email failed:", err.message);
+      // Flag it so admins notice if email (and so sign-in codes) stops working.
+      const { audit } = await import("./audit.js");
+      audit(null, "email.failed", { actorId: null, flagged: true, details: { error: err.code ?? "send-failed" } });
+    });
 }
 
 export const mail = {
@@ -58,6 +63,15 @@ export const mail = {
 
   passwordChanged: (to, name) =>
     send(to, "Your password was changed", `Hello ${name},\n\nYour Secure Food Blog password was just changed and you were signed out everywhere else.\n\nIf this wasn't you, reset your password straight away.`),
+
+  recoveryCodeUsed: (to, name, left) =>
+    send(to, "A recovery code was used on your account", `Hello ${name},\n\nSomeone just signed in to your account with one of your recovery codes. You have ${left} left.\n\nIf this was you because you lost your phone, set up your authenticator app again from the Account page.\nIf it wasn't you, reset your password straight away.`),
+
+  twoFactorReset: (to, name) =>
+    send(to, "Your authenticator app was removed", `Hello ${name},\n\nAt your request, an administrator removed the authenticator app from your account. You'll now get sign-in codes by email, and you can set up an app again from the Account page.\n\nIf you didn't ask for this, reset your password straight away and reply to this email.`),
+
+  accountDeleted: (to, name) =>
+    send(to, "Your account has been deleted", `Hello ${name},\n\nYour Secure Food Blog account and everything you posted have been deleted.\n\nIf you didn't expect this, reply to this email.`),
 
   adminNotice: (to, subject, text) => send(to, `[Admin] ${subject}`, text),
 };

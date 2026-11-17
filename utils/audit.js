@@ -8,6 +8,10 @@ import { config } from "../config.js";
 // Events that are always highlighted for admins to review.
 const FLAGGED = new Set([
   "login.locked",
+  "email.failed",
+  "2fa.recovery_code_used",
+  "2fa.reset_by_admin",
+  "2fa.reset_break_glass",
   "login.blocked_status",
   "otp.too_many",
   "session.integrity_failed",

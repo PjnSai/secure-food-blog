@@ -15,7 +15,8 @@
     "test": "node --import ./tests/setup-env.js --test --test-concurrency=1 \"tests/unit/*.test.js\" \"tests/integration/*.test.js\"",
     "test:unit": "node --import ./tests/setup-env.js --test \"tests/unit/*.test.js\"",
     "audit": "npm audit --omit=dev",
-    "test:integration": "node --import ./tests/setup-env.js --test --test-concurrency=1 \"tests/integration/*.test.js\""
+    "test:integration": "node --import ./tests/setup-env.js --test --test-concurrency=1 \"tests/integration/*.test.js\"",
+    "reset-2fa": "node scripts/reset-2fa.js"
   },
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",
   "license": "ISC",

@@ -16,7 +16,7 @@ Fill in **Result** after each run and note any fix made because of a failure.
 | ST-08 | Authentication | Correct password only | Not signed in until the emailed code is entered; wrong code refused | Auto | |
 | ST-09 | Authentication | Reuse an authenticator code in a second sign-in | Refused | Auto | |
 | ST-10 | Data at rest | Read the user row directly from the database | No plain-text email, password or authenticator secret; scrypt hash | Auto | |
-| ST-11 | Session fixation / theft | Inspect the cookie; compare session id before and after sign-in | `HttpOnly`, `SameSite=Strict`; id changes at sign-in | Auto | |
+| ST-11 | Session fixation / theft | Inspect the cookie; compare session id before and after sign-in | `HttpOnly`, `SameSite=Lax`; id changes at sign-in | Auto | |
 | ST-12 | Session hijacking | Replay the cookie with a different User-Agent | Session ended, redirected to sign-in, event flagged | Auto | |
 | ST-13 | Session hijacking | Replay the cookie after logout | Not signed in | Auto | |
 | ST-14 | Access control | Ban a signed-in user | Their next request is signed out | Auto | |

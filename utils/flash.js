@@ -1,7 +1,7 @@
 // One-time messages shown after a redirect ("Recipe saved").
 // Only fixed messages written in the code are stored, never user input.
-export function setFlash(req, type, text) {
-  req.session.flash = { type, text };
+export function setFlash(req, type, text, extra = {}) {
+  req.session.flash = { type, text, ...extra };
 }
 
 export function flash(req, res, next) {

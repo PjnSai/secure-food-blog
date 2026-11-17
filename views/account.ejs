@@ -11,8 +11,16 @@
 
   <section class="card">
     <h2>Sign-in protection</h2>
-    <% if (setup) { %>
-      <p><strong>Set up your authenticator app</strong></p>
+    <% if (recoveryCodes) { %>
+      <div class="alert alert-warning" role="status">
+        <strong>Save these recovery codes now.</strong> Each one lets you sign in once if you lose your phone.
+        They won't be shown again. Keep them in a password manager or print them.
+      </div>
+      <ul class="recovery-codes"><% recoveryCodes.forEach(code => { %><li class="mono"><%= code %></li><% }) %></ul>
+      <p class="actions"><button class="btn btn-secondary" type="button" data-print>Print codes</button>
+        <a class="btn" href="/account">I've saved them</a></p>
+    <% } else if (setup) { %>
+      <p><strong><%= replacingApp ? "Set up the app on your new phone" : "Set up your authenticator app" %></strong></p>
       <ol>
         <li>Open an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password...).</li>
         <li>Choose <em>add account</em> → <em>enter a setup key</em>, and type this key:</li>
@@ -31,14 +39,33 @@
         </div>
       </form>
     <% } else if (totpEnabled) { %>
-      <p><span class="badge badge-green">On</span> You sign in with your password and a code from your authenticator app.</p>
+      <p><span class="badge badge-green">On</span> You sign in with your password and a code from your authenticator app.
+        You have <strong><%= recoveryCodesLeft %></strong> unused recovery code<%= recoveryCodesLeft === 1 ? "" : "s" %>.</p>
+      <% if (recoveryCodesLeft <= 3) { %><div class="alert alert-warning">You're running low on recovery codes. Make new ones below.</div><% } %>
+      <details>
+        <summary>New phone? Move the app</summary>
+        <form action="/account/2fa/start" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <div class="field"><label for="move-pw">Password</label><input id="move-pw" type="password" name="currentPassword" autocomplete="current-password" required></div>
+          <button class="btn btn-secondary" type="submit">Set up on a new phone</button>
+        </form>
+      </details>
+      <details>
+        <summary>Make new recovery codes</summary>
+        <form action="/account/2fa/recovery-codes" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <p class="hint">Your old codes will stop working.</p>
+          <div class="field"><label for="rc-pw">Password</label><input id="rc-pw" type="password" name="currentPassword" autocomplete="current-password" required></div>
+          <button class="btn btn-secondary" type="submit">Make new codes</button>
+        </form>
+      </details>
       <details>
         <summary>Turn off the authenticator app</summary>
         <form action="/account/2fa/disable" method="POST">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
           <div class="field-row">
             <div class="field"><label for="dis-pw">Password</label><input id="dis-pw" type="password" name="currentPassword" autocomplete="current-password" required></div>
-            <div class="field"><label for="dis-code">Current app code</label><input id="dis-code" type="text" name="code" inputmode="numeric" maxlength="6" required></div>
+            <div class="field"><label for="dis-code">App code or recovery code</label><input id="dis-code" type="text" name="code" maxlength="9" required></div>
           </div>
           <button class="btn btn-secondary" type="submit">Turn off (use email codes instead)</button>
         </form>
@@ -58,12 +85,12 @@
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <div class="field"><label for="cur-pw">Current password</label><input id="cur-pw" type="password" name="currentPassword" autocomplete="current-password" maxlength="128" required></div>
       <div class="field">
-        <label for="new-pw">New password <span class="hint">At least 12 characters.</span></label>
-        <input id="new-pw" type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="128" required data-strength="pw-meter">
+        <label for="new-pw">New password <span class="hint">At least 8 characters. Three random words, like "violin river teapot", are strong and easy to remember.</span></label>
+        <input id="new-pw" type="password" name="newPassword" autocomplete="new-password" minlength="8" maxlength="128" required data-strength="pw-meter">
         <div class="strength" id="pw-meter" data-level="0"><span></span></div>
         <span class="hint" id="pw-meter-label" aria-live="polite"></span>
       </div>
-      <div class="field"><label for="new-pw2">Confirm new password</label><input id="new-pw2" type="password" name="newPasswordConfirm" autocomplete="new-password" minlength="12" maxlength="128" required></div>
+      <div class="field"><label for="new-pw2">Confirm new password</label><input id="new-pw2" type="password" name="newPasswordConfirm" autocomplete="new-password" minlength="8" maxlength="128" required></div>
       <button class="btn" type="submit">Change password</button>
     </form>
   </section>

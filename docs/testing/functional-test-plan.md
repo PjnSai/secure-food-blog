@@ -34,3 +34,8 @@ Fill in **Result** after each run.
 | FT-26 | Errors & health | Unknown page, bad id, bad handle, `/healthz`, CSS, `/.env` | 404s; health "ok"; CSS served; `.env` not served | |
 | FT-27 | Uploads | Fetch an uploaded image; signed-in page headers | Served as image with sandbox CSP and nosniff; `no-store` | |
 | FT-28 | Housekeeping | Run maintenance | Expired codes and week-old unconfirmed sign-ups removed; recent ones kept | |
+| FT-29 | Password policy | Sign up with an 8-character password; with the site's name | Accepted; refused as too easy to guess | |
+| FT-30 | Account recovery | Turn on app, save 10 codes, sign in with a code, reuse it, move the app to a new phone | Codes shown once and stored hashed; code works once; email sent; moving needs the password | |
+| FT-31 | Account recovery | Admin removes a member's app | Member signed out, emailed, can sign in with email codes | |
+| FT-32 | Usability | Open a members-only page while signed out, sign in; try `next=//evil.example` | Returned to the page; other sites ignored | |
+| FT-33 | Session timeout | 20 minutes idle | Member still signed in; admin signed out | |

@@ -35,6 +35,7 @@ CREATE TABLE users (
     totp_secret_enc    TEXT,
     totp_enabled       BOOLEAN     NOT NULL DEFAULT FALSE,
     totp_last_step     BIGINT,                              -- blocks code replay
+    recovery_codes     TEXT[]      NOT NULL DEFAULT '{}',   -- keyed hashes, one use each
     deletion_requested_at TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_login_at      TIMESTAMPTZ

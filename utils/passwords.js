@@ -11,14 +11,26 @@ const scrypt = promisify(crypto.scrypt);
 // (N=2^15, r=8, p=3: about 32 MiB of memory per hash). The memory cost is
 // what makes scrypt expensive to attack with GPUs or custom hardware.
 export const SCRYPT = { N: 2 ** 15, r: 8, p: 3, keyLength: 32, saltBytes: 16 };
-export const MIN_PASSWORD_LENGTH = 12;
+// Password rules follow NIST SP 800-63B-4 and NCSC guidance:
+// - minimum 8 characters, allowed because every sign-in also needs a second
+//   factor (NIST requires 15 only for passwords used on their own);
+// - long passwords allowed (NIST: at least 64), any characters including
+//   spaces and emoji, no composition rules ("must include a symbol");
+// - blocked if found in data breaches or if it is a context-specific word
+//   such as the site name or the person's own name/email;
+// - never expire, pasting and password managers allowed.
+export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128; // limits hashing work per request (DoS)
+
+// Unicode normalisation (NFC, as NIST recommends) so the same password typed
+// on different devices/keyboards always produces the same bytes.
+const normalise = password => String(password).normalize("NFC");
 
 // Pepper: HMAC the password with a secret key kept in .env (not in the
 // database) before hashing. A stolen database alone can't be attacked
 // offline, because the attacker doesn't have the pepper.
 function pepperPassword(password, pepper) {
-  return crypto.createHmac("sha256", pepper).update(String(password), "utf8").digest();
+  return crypto.createHmac("sha256", pepper).update(normalise(password), "utf8").digest();
 }
 
 async function derive(password, pepper, salt, { N, r, p, keyLength }) {
@@ -81,22 +93,32 @@ export function checkCode(code, storedHash, pepper) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// Policy follows NIST SP 800-63B: length matters more than character rules,
-// and passwords known from breaches are rejected.
-export function passwordProblem(password, { email = "", firstName = "", lastName = "" } = {}) {
+// Context-specific words (NIST blocklist). The WHOLE password is compared,
+// not parts of it, so "my sushi recipes 2024" is fine even if a user is
+// called Sushi.
+const SERVICE_WORDS = ["securefoodblog", "secure food blog", "foodblog", "food blog", "password", "password1", "recipes", "letmein"];
+
+export function passwordProblem(password, { email = "", firstName = "", lastName = "", handle = "" } = {}) {
   if (typeof password !== "string" || !password) return "Enter a password.";
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    return `Use at least ${MIN_PASSWORD_LENGTH} characters. A short phrase of a few words works well.`;
+  const length = [...normalise(password)].length; // count characters, not bytes
+  if (length < MIN_PASSWORD_LENGTH) {
+    return `Use at least ${MIN_PASSWORD_LENGTH} characters. Three random words, like "violin river teapot", works well.`;
   }
-  if (password.length > MAX_PASSWORD_LENGTH) return `Use ${MAX_PASSWORD_LENGTH} characters or fewer.`;
-  const lower = password.toLowerCase();
-  const personal = [String(email).split("@")[0], firstName, lastName]
-    .map(v => String(v).toLowerCase())
-    .filter(v => v.length >= 4);
-  if (personal.some(part => lower.includes(part))) {
-    return "Your password should not contain your name or email address.";
+  if (length > MAX_PASSWORD_LENGTH) return `Use ${MAX_PASSWORD_LENGTH} characters or fewer.`;
+  const plain = normalise(password).toLowerCase().replace(/\s+/g, " ").trim();
+  const squashed = plain.replace(/[^\p{L}\p{N}]/gu, "");
+  const context = [
+    ...SERVICE_WORDS,
+    String(email).toLowerCase(),
+    String(email).split("@")[0].toLowerCase(),
+    String(firstName).toLowerCase(),
+    String(lastName).toLowerCase(),
+    `${firstName} ${lastName}`.toLowerCase(),
+    String(handle).toLowerCase(),
+  ].filter(Boolean);
+  if (context.some(word => plain === word || squashed === word.replace(/[^\p{L}\p{N}]/gu, ""))) {
+    return "That password is too easy to guess because it's your name, email or this site's name. Please choose something else.";
   }
-  if (/^(.)\1+$/.test(password) || new Set(password).size < 4) return "That password is too easy to guess.";
   return null;
 }
 
@@ -105,7 +127,7 @@ export function passwordProblem(password, { email = "", firstName = "", lastName
 // password. Fails closed: if the check can't run, the password is refused.
 export async function isPwned(password, { enabled = true, fetchImpl = fetch } = {}) {
   if (!enabled) return false;
-  const sha1 = crypto.createHash("sha1").update(password, "utf8").digest("hex").toUpperCase();
+  const sha1 = crypto.createHash("sha1").update(normalise(password), "utf8").digest("hex").toUpperCase();
   const prefix = sha1.slice(0, 5);
   const suffix = sha1.slice(5);
 

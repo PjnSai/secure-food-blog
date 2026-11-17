@@ -162,13 +162,13 @@ test("ST-10 passwords, personal data and 2FA secrets are not stored in plain tex
 
 // ------------------------------------------------------------ session hijacking
 
-test("ST-11 session cookie is HttpOnly and SameSite=Strict, and is replaced at login", async () => {
+test("ST-11 session cookie is HttpOnly and SameSite=Lax, and is replaced at login", async () => {
   const user = await createUser();
   const c = client();
   const loginPage = await c.get("/login");
   const cookieLine = loginPage.headers.getSetCookie().find(l => l.startsWith("foodblog.sid="));
   assert.match(cookieLine, /HttpOnly/i);
-  assert.match(cookieLine, /SameSite=Strict/i);
+  assert.match(cookieLine, /SameSite=Lax/i);
   const before = sessionCookie(c);
   await c.login(user);
   assert.notEqual(sessionCookie(c), before, "session id must change at login (fixation)");

@@ -71,6 +71,19 @@
       </section>
     <% } %>
 
+    <% if (target.role === "member" && !isSelf && target.totp_enabled) { %>
+      <section class="card">
+        <h2>Account recovery</h2>
+        <p class="small muted">Only if the member has lost their phone <em>and</em> their recovery codes, and you've confirmed it's really them
+          (for example, they emailed from the address on the account). This removes their authenticator app so they get sign-in codes by email.</p>
+        <form action="/admin/users/<%= target.user_id %>/reset-2fa" method="POST" data-confirm="Remove @<%= target.handle %>'s authenticator app?">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <%- reasonField("reset-reason") %>
+          <button class="btn btn-secondary" type="submit">Remove authenticator app</button>
+        </form>
+      </section>
+    <% } %>
+
     <section class="card">
       <h2>Admin role</h2>
       <% if (target.role === "member") { %>

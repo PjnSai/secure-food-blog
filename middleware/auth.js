@@ -2,14 +2,32 @@
 import { findById, displayName } from "../db/users.js";
 import { audit } from "../utils/audit.js";
 
-export const IDLE_TIMEOUT_MS = 15 * 60 * 1000;       // 15 minutes inactive
+// Inactivity limits: shorter for admins because their accounts can do more.
+export const IDLE_TIMEOUT_MS = { member: 30 * 60 * 1000, admin: 15 * 60 * 1000 };
 export const ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60 * 1000; // 8 hours maximum
+
+// A page to come back to after signing in. Only plain same-site paths are
+// accepted ("/recipes/..."), never "//other-site" or full URLs (open redirect).
+export function safeNext(value) {
+  return typeof value === "string" && value.length < 300 && /^\/(?!\/)[\w\-./?=&%]*$/.test(value) && !value.startsWith("/login")
+    ? value
+    : null;
+}
+
+function loginUrl(req, notice) {
+  const params = new URLSearchParams();
+  if (notice) params.set("notice", notice);
+  const next = req.method === "GET" ? safeNext(req.originalUrl) : null;
+  if (next && next !== "/") params.set("next", next);
+  const query = params.toString();
+  return query ? `/login?${query}` : "/login";
+}
 
 function endSession(req, res, reason) {
   return new Promise(resolve => {
     req.session.destroy(() => {
       res.clearCookie(req.app.get("sessionCookieName"), req.app.get("sessionCookieClear"));
-      res.redirect(`/login?notice=${reason}`);
+      res.redirect(loginUrl(req, reason));
       resolve();
     });
   });
@@ -26,9 +44,8 @@ export async function loadUser(req, res, next) {
   if (!userId) return next();
 
   const now = Date.now();
-  const idle = now - (req.session.lastSeen ?? now) > IDLE_TIMEOUT_MS;
   const tooOld = now - (req.session.createdAt ?? now) > ABSOLUTE_TIMEOUT_MS;
-  if (idle || tooOld) return endSession(req, res, "timeout");
+  if (tooOld) return endSession(req, res, "timeout");
 
   // Session binding: a stolen cookie replayed from a different browser is
   // rejected. (IP is not used: it changes legitimately on mobile networks.)
@@ -40,6 +57,9 @@ export async function loadUser(req, res, next) {
   const user = await findById(userId);
   const suspended = user?.status === "suspended" && (!user.suspended_until || user.suspended_until > new Date());
   if (!user || user.status === "banned" || suspended) return endSession(req, res, "signedout");
+
+  const idleLimit = IDLE_TIMEOUT_MS[user.role] ?? IDLE_TIMEOUT_MS.admin;
+  if (now - (req.session.lastSeen ?? now) > idleLimit) return endSession(req, res, "timeout");
 
   req.session.lastSeen = now;
   // Pages for a signed-in user contain their details: never cache them in
@@ -57,7 +77,7 @@ export async function loadUser(req, res, next) {
 
 export function requireAuth(req, res, next) {
   if (req.user) return next();
-  return res.redirect("/login");
+  return res.redirect(loginUrl(req));
 }
 
 // Role check. Every admin route uses this, and admin queries check the role

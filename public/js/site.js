@@ -25,13 +25,48 @@ for (const input of document.querySelectorAll("input[data-strength]")) {
   input.addEventListener("input", () => {
     const value = input.value;
     let level = 0;
+    const words = value.trim().split(/\s+/).filter(w => w.length >= 3).length;
     if (value.length >= 1) level = 1;
-    if (value.length >= 12) level = 2;
-    if (value.length >= 16) level = 3;
-    if (value.length >= 20 || (value.length >= 14 && /\s/.test(value.trim()))) level = 4;
+    if (value.length >= 8) level = 2;
+    if (value.length >= 12 || words >= 2) level = 3;
+    if (value.length >= 16 || words >= 3) level = 4;
     meter.dataset.level = String(level);
     if (label) {
-      label.textContent = ["", "Too short (12 characters minimum)", "OK", "Good", "Strong"][level];
+      label.textContent = ["", "Too short (8 characters minimum)", "OK - longer is stronger", "Good", "Strong"][level];
     }
   });
+}
+
+// "Show" button on every password field (NIST/NCSC: let people check what
+// they typed instead of guessing, which reduces lock-outs).
+for (const input of document.querySelectorAll('input[type="password"]')) {
+  const wrap = document.createElement("div");
+  wrap.className = "password-wrap";
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "password-toggle";
+  button.textContent = "Show";
+  button.setAttribute("aria-label", "Show password");
+  button.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    button.textContent = show ? "Hide" : "Show";
+    button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  });
+  wrap.appendChild(button);
+}
+
+// Print button (recovery codes).
+for (const button of document.querySelectorAll("[data-print]")) {
+  button.addEventListener("click", () => window.print());
+}
+
+// After a recipe is saved or the person signs out, remove any saved
+// recipe drafts from this browser.
+if (document.body.dataset.clearDrafts !== undefined) {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("recipe-draft:")) localStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
 }

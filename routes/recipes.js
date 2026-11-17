@@ -155,7 +155,7 @@ router.post("/recipes", requireAuth, limits.upload, parseRecipeForm, verifyCsrfT
         recipe.videoId, recipe.allowComments],
     );
     await audit(req, "recipe.created", { targetId: rows[0].recipe_id });
-    setFlash(req, "success", "Recipe published.");
+    setFlash(req, "success", "Recipe published.", { clearDrafts: true });
     return res.redirect(303, `/recipes/${rows[0].recipe_id}`);
   } catch (err) {
     await deleteImages(saved); // don't leave orphaned files behind
@@ -255,7 +255,7 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
     const replacedMain = mainImage !== current.main_image ? [current.main_image] : [];
     await deleteImages([...removeExtras, ...replacedMain]);
     await audit(req, "recipe.updated", { targetId: current.recipe_id });
-    setFlash(req, "success", "Recipe updated.");
+    setFlash(req, "success", "Recipe updated.", { clearDrafts: true });
     return res.redirect(303, `/recipes/${current.recipe_id}`);
   } catch (err) {
     await deleteImages(saved);
@@ -277,7 +277,7 @@ router.post("/recipes/:id/delete", requireAuth, async (req, res) => {
   }
   await deleteImages([rows[0].main_image, ...rows[0].extra_images].filter(isStoredImageName));
   await audit(req, "recipe.deleted", { targetId: req.params.id });
-  setFlash(req, "success", "Recipe deleted.");
+  setFlash(req, "success", "Recipe deleted.", { clearDrafts: true });
   return res.redirect(303, `/u/${req.user.handle}`);
 });
 

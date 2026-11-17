@@ -18,7 +18,7 @@ Run with `npm run test:unit`. Fill in **Result** after each run.
 | UT-11 | Passwords | Hash and verify | scrypt format; right password true, wrong false; salt makes each hash different | `passwords.test.js` | |
 | UT-12 | Passwords | Wrong pepper | Fails | `passwords.test.js` | |
 | UT-13 | Passwords | Two 81-char passwords differing in the last character | Not interchangeable (every character counts) | `passwords.test.js` | |
-| UT-14 | Password policy | Short, too long, repeated, contains email name, good phrase | Rejected ×4, accepted | `passwords.test.js` | |
+| UT-14 | Password policy (NIST/NCSC) | Too short, too long, site name, own name/email/handle; three random words, lower case only, emoji | First five refused; last three accepted (no composition rules) | `passwords.test.js` | |
 | UT-15 | Breach check | Known breached password | Only 5 hash characters sent; detected | `passwords.test.js` | |
 | UT-16 | Breach check | Service down | Error (fails closed) | `passwords.test.js` | |
 | UT-17 | CSRF | Correct, missing, wrong, array token | Pass, 403, 403, 403 | `csrf.test.js` | |
@@ -35,3 +35,4 @@ Run with `npm run test:unit`. Fill in **Result** after each run.
 | UT-28 | Passwords | Old-settings hash; malformed or foreign hashes | Flagged for upgrade; never verify (no crash) | `passwords.test.js` | |
 | UT-29 | One-time codes | Keyed hash of a code; wrong code; wrong key | Matches only the right code with the right key | `passwords.test.js` | |
 | UT-30 | Images | JPEG with GPS metadata; malformed JPEG | GPS removed, image data kept; malformed file left unchanged | `images.test.js` | |
+| UT-31 | Passwords | Same password typed with composed vs decomposed accents | Both verify (NFC normalisation) | `passwords.test.js` | |

@@ -6,7 +6,8 @@
   <% if (step === "code") { %>
     <h1>Enter your code</h1>
     <% if (method === "totp") { %>
-      <p class="muted">Open your authenticator app and enter the 6-digit code for Secure Food Blog.</p>
+      <p class="muted">Open your authenticator app and enter the 6-digit code for Secure Food Blog.
+        Lost your phone? Enter one of your recovery codes instead (like <span class="mono">K7QM-2XWD</span>).</p>
     <% } else { %>
       <p class="muted">We've emailed you a 6-digit code. It expires in 5 minutes.</p>
     <% } %>
@@ -14,8 +15,13 @@
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <div class="field">
         <label for="code">Sign-in code</label>
-        <input class="code-input" id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
-               pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+        <% if (method === "totp") { %>
+          <input class="code-input" id="code" type="text" name="code" autocomplete="one-time-code" autocapitalize="characters"
+                 spellcheck="false" maxlength="9" required autofocus>
+        <% } else { %>
+          <input class="code-input" id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+        <% } %>
       </div>
       <button class="btn btn-block" type="submit">Verify and sign in</button>
     </form>

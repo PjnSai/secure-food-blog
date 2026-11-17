@@ -75,7 +75,7 @@ app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 300
 const cookieName = config.isProduction ? "__Host-foodblog" : "foodblog.sid";
 app.set("sessionCookieName", cookieName);
 // Same attributes as the cookie itself; browsers ignore a clear that differs.
-app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProduction, sameSite: "strict" });
+app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProduction, sameSite: "lax" });
 
 const PgStore = pgSession(session);
 app.use(session({
@@ -87,7 +87,10 @@ app.use(session({
   cookie: {
     httpOnly: true,           // JavaScript cannot read the cookie (XSS cannot steal it)
     secure: config.isProduction, // HTTPS only in production
-    sameSite: "strict",       // not sent on requests started by other sites (CSRF)
+    // Lax: not sent with forms/requests posted from other sites (CSRF), but
+    // still sent when someone follows a normal link to a recipe, so people
+    // aren't shown as signed out when arriving from an email or another site.
+    sameSite: "lax",
     maxAge: ABSOLUTE_TIMEOUT_MS,
     path: "/",
   },

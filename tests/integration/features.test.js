@@ -74,7 +74,9 @@ test("FT-02 sign-up validation explains what's wrong", async () => {
   const base = { _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email: "x@example.test" };
   const short = await c.post("/signup", { ...base, password: "short", passwordConfirm: "short" });
   assert.equal(short.status, 400);
-  assert.match(short.text, /at least 12 characters/);
+  assert.match(short.text, /at least 8 characters/);
+  const siteName = await c.post("/signup", { ...base, password: "Secure Food Blog", passwordConfirm: "Secure Food Blog" });
+  assert.match(siteName.text, /too easy to guess/);
   const mismatch = await c.post("/signup", { ...base, password: PASSWORD, passwordConfirm: `${PASSWORD}!` });
   assert.match(mismatch.text, /don&#39;t match|don't match/);
   const badEmail = await c.post("/signup", { ...base, email: "not-an-email", password: PASSWORD, passwordConfirm: PASSWORD });
@@ -575,4 +577,107 @@ test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", 
   assert.ok(!ids.includes(stale.user_id));
   assert.ok(ids.includes(fresh.user_id));
   assert.equal((await db.query("SELECT 1 FROM login_otps")).rows.length, 0);
+});
+
+test("FT-29 an 8-character password is accepted (NIST minimum with two-factor sign-in)", async () => {
+  const c = client();
+  await c.get("/signup");
+  const res = await c.post("/signup", {
+    _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password: "tide-owl", passwordConfirm: "tide-owl",
+  });
+  assert.match(res.text, /Check your email/);
+});
+
+test("FT-30 lost phone: sign in with a one-time recovery code, then move the app to a new phone", async () => {
+  const user = await createUser({ totp: false });
+  const c = client();
+  await signInWithEmailCode(c, user.email, user.password);
+  await c.get("/account");
+  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf() });
+  const secret = setup.text.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
+  c.lastHtml = setup.text;
+  const done = await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: hotp(secret, currentStep()) });
+  const codes = [...done.text.matchAll(/<li class="mono">([A-Z0-9]{4}-[A-Z0-9]{4})<\/li>/g)].map(m => m[1]);
+  assert.equal(codes.length, 10, "ten recovery codes shown once");
+  assert.doesNotMatch((await c.get("/account")).text, new RegExp(codes[0]), "not shown again");
+  const stored = (await db.query("SELECT recovery_codes FROM users WHERE user_id = $1", [user.user_id])).rows[0].recovery_codes;
+  assert.ok(!stored.includes(codes[0]), "only hashes are stored");
+
+  // Lost phone: sign in with a recovery code (lower case, no dash is fine).
+  const d = client();
+  await d.get("/login");
+  await d.post("/login", { _csrf: d.csrf(), email: user.email, password: user.password });
+  await d.get("/login");
+  const res = await d.post("/login/verify", { _csrf: d.csrf(), code: codes[0].replace("-", "").toLowerCase() });
+  assert.equal(res.status, 303);
+  assert.match((await d.get("/")).text, /recovery code\. You have 9 left/);
+  await waitForMail(user.email, /recovery code was used/);
+
+  // The same code can't be used twice.
+  const e = client();
+  await e.get("/login");
+  await e.post("/login", { _csrf: e.csrf(), email: user.email, password: user.password });
+  await e.get("/login");
+  assert.equal((await e.post("/login/verify", { _csrf: e.csrf(), code: codes[0] })).status, 401);
+
+  // Move the app to a new phone (needs the password).
+  await d.get("/account");
+  const noPassword = await d.post("/account/2fa/start", { _csrf: d.csrf() });
+  assert.equal(noPassword.status, 303);
+  const move = await d.post("/account/2fa/start", { _csrf: d.csrf(), currentPassword: user.password });
+  assert.match(move.text, /new phone/);
+});
+
+test("FT-31 admin removes a member's authenticator app when they've lost everything", async () => {
+  const member = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const m = client();
+  await m.login(member);
+  const a = client();
+  await a.login(admin);
+  await a.get(`/admin/users/${member.user_id}`);
+  await a.post(`/admin/users/${member.user_id}/reset-2fa`, { _csrf: a.csrf(), reason: "Lost phone, confirmed by email" });
+  const row = (await db.query("SELECT totp_enabled, totp_secret_enc FROM users WHERE user_id = $1", [member.user_id])).rows[0];
+  assert.equal(row.totp_enabled, false);
+  assert.equal(row.totp_secret_enc, null);
+  assert.equal((await m.get("/account")).status, 302, "member signed out everywhere");
+  await waitForMail(member.email, /authenticator app was removed/);
+  assert.equal((await signInWithEmailCode(client(), member.email, member.password)).status, 303, "email codes work again");
+});
+
+test("FT-32 after signing in you return to the page you were trying to open", async () => {
+  const user = await createUser();
+  const c = client();
+  const res = await c.get("/recipes/new");
+  assert.equal(res.status, 302);
+  assert.match(res.location, /\/login\?next=%2Frecipes%2Fnew/);
+  await c.get(res.location);
+  await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+  await c.get("/login");
+  const done = await c.post("/login/verify", { _csrf: c.csrf(), code: (await import("./helpers.js")).nextCode(user) });
+  assert.equal(done.location, "/recipes/new");
+  const evil = client();
+  await evil.get("/login?next=//evil.example");
+  await evil.post("/login", { _csrf: evil.csrf(), email: user.email, password: user.password });
+  await evil.get("/login");
+  const back = await evil.post("/login/verify", { _csrf: evil.csrf(), code: (await import("./helpers.js")).nextCode(user) });
+  assert.equal(back.location, "/", "other sites are never used as a return address");
+});
+
+test("FT-33 inactivity limit: 30 minutes for members, 15 for admins", async () => {
+  const member = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const m = client();
+  await m.login(member);
+  const a = client();
+  await a.login(admin);
+  const twentyMinutesAgo = Date.now() - 20 * 60 * 1000;
+  await db.query(
+    `UPDATE "session" SET sess = jsonb_set(sess::jsonb, '{lastSeen}', to_jsonb($1::bigint))::json WHERE sess->>'userId' IN ($2, $3)`,
+    [twentyMinutesAgo, member.user_id, admin.user_id],
+  );
+  assert.equal((await m.get("/account")).status, 200, "member still signed in after 20 minutes");
+  const adminRes = await a.get("/admin");
+  assert.equal(adminRes.status, 302);
+  assert.match(adminRes.location, /notice=timeout/);
 });

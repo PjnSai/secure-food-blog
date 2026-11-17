@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles/main.css">
   <script src="/js/site.js" defer></script>
 </head>
-<body>
+<body<% if ((flash && flash.clearDrafts) || (typeof clearDrafts !== "undefined" && clearDrafts)) { %> data-clear-drafts<% } %>>
 <header class="site-header">
   <div class="bar">
     <a class="brand" href="/"><img src="/images/Logo-Dark.png" alt=""> Secure Food Blog</a>

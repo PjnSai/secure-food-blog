@@ -18,11 +18,12 @@ import {
 } from "../utils/passwords.js";
 import { hashToken, randomToken, emailIndex, decrypt } from "../utils/crypto.js";
 import { verifyTotp } from "../utils/totp.js";
+import { normaliseRecoveryCode, hashRecoveryCode } from "../utils/recoveryCodes.js";
 import { validateEmail, validateName, ValidationError } from "../utils/validation.js";
 import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
-import { startSession } from "../middleware/auth.js";
+import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
 import { noStore } from "../middleware/securityHeaders.js";
@@ -54,7 +55,7 @@ const canEmail = email => mailLimiter.hit(emailIndex(email, config.emailIndexKey
 const noReferrer = (req, res, next) => { res.set("Referrer-Policy", "no-referrer"); next(); };
 
 const NOTICES = {
-  timeout: ["info", "You were signed out after 15 minutes of inactivity."],
+  timeout: ["info", "You were signed out because you were inactive for a while. Sign in to carry on where you left off."],
   integrity: ["warning", "For your security you were signed out. Please sign in again."],
   signedout: ["info", "You have been signed out."],
   verified: ["success", "Email confirmed. You can now sign in."],
@@ -155,6 +156,7 @@ function renderLogin(req, res, { error = null, status = 200, step = "password" }
   const pending = req.session.pending;
   const notice = NOTICES[req.query.notice] ?? null;
   return res.status(status).render("login.ejs", {
+    clearDrafts: req.query.notice === "signedout",
     error,
     notice,
     step: pending && step !== "password" ? "code" : "password",
@@ -165,6 +167,9 @@ function renderLogin(req, res, { error = null, status = 200, step = "password" }
 router.get("/login", withCsrf, (req, res) => {
   if (req.user) return res.redirect("/");
   if (req.query.restart) delete req.session.pending;
+  // Remember where the person was going, so they land back there after signing in.
+  const next = safeNext(req.query.next);
+  if (next) req.session.returnTo = next;
   return renderLogin(req, res, { step: req.session.pending ? "code" : "password" });
 });
 
@@ -283,7 +288,17 @@ router.post("/login/verify", limits.otp, async (req, res) => {
   }
 
   let ok = false;
-  if (pending.method === "totp") {
+  let usedRecoveryCode = false;
+  const recoveryCode = pending.method === "totp" ? normaliseRecoveryCode(req.body.code) : null;
+  if (recoveryCode) {
+    // Lost phone: a one-time recovery code. Removing it in the same UPDATE
+    // means it can never be used twice, even by two requests at once.
+    const { rowCount } = await db.query(
+      "UPDATE users SET recovery_codes = array_remove(recovery_codes, $1) WHERE user_id = $2 AND $1 = ANY (recovery_codes)",
+      [hashRecoveryCode(recoveryCode, config.pepper), user.user_id],
+    );
+    ok = usedRecoveryCode = rowCount === 1;
+  } else if (pending.method === "totp") {
     const secret = decrypt(user.totp_secret_enc, config.encryptionKey, "users.totp_secret");
     const step = verifyTotp(secret, code, { lastUsedStep: user.totp_last_step === null ? null : Number(user.totp_last_step) });
     if (step !== null) {
@@ -319,10 +334,19 @@ router.post("/login/verify", limits.otp, async (req, res) => {
   }
 
   delete req.session.pending;
-  await db.query("UPDATE users SET last_login_at = NOW() WHERE user_id = $1", [user.user_id]);
+  const returnTo = safeNext(req.session.returnTo) ?? "/";
+  const { rows: [after] } = await db.query(
+    "UPDATE users SET last_login_at = NOW() WHERE user_id = $1 RETURNING cardinality(recovery_codes) AS codes_left",
+    [user.user_id],
+  );
   await startSession(req, user);
-  await audit(req, "login.success", { actorId: user.user_id, details: { method: pending.method } });
-  return res.redirect(303, "/");
+  if (usedRecoveryCode) {
+    await audit(req, "2fa.recovery_code_used", { actorId: user.user_id, flagged: true, details: { codesLeft: after.codes_left } });
+    sendInBackground(() => mail.recoveryCodeUsed(decryptField(user, "email"), decryptField(user, "firstName"), after.codes_left));
+    setFlash(req, "warning", `You signed in with a recovery code. You have ${after.codes_left} left. If you've lost your phone, set up your authenticator app again on the Account page.`);
+  }
+  await audit(req, "login.success", { actorId: user.user_id, details: { method: usedRecoveryCode ? "recovery-code" : pending.method } });
+  return res.redirect(303, returnTo);
 });
 
 router.post("/login/resend", limits.otp, async (req, res) => {
@@ -413,7 +437,7 @@ router.post("/reset-password/:token", limits.passwordReset, async (req, res) => 
   const { password, passwordConfirm } = req.body;
   const email = decryptField(user, "email");
   let problem = passwordProblem(password, {
-    email, firstName: decryptField(user, "firstName"), lastName: decryptField(user, "lastName"),
+    email, firstName: decryptField(user, "firstName"), lastName: decryptField(user, "lastName"), handle: user.handle,
   });
   if (!problem && password !== passwordConfirm) problem = "The two passwords don't match.";
   if (!problem && (await isPwned(password, { enabled: config.pwnedCheck }))) {
