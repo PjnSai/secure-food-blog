@@ -1,5 +1,5 @@
 <%- include("partials/header", { title: recipe.title }) %>
-<article class="medium">
+<article class="recipe-page">
   <% if (recipe.is_hidden) { %>
     <div class="alert alert-warning">This recipe has been hidden by an admin. Only you<%= user && user.isAdmin ? " (and other admins)" : "" %> can see it.</div>
   <% } %>

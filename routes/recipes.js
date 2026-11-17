@@ -43,7 +43,7 @@ router.get("/", async (req, res) => {
     `SELECT r.recipe_id, r.title, r.description, r.main_image, r.prep_time, r.cook_time, u.handle
      FROM recipes r JOIN users u ON u.user_id = r.user_id
      WHERE r.is_hidden = FALSE AND u.status = 'active' AND ${notBlocked("r.user_id", "$1")}
-     ORDER BY r.created_at DESC LIMIT 6`,
+     ORDER BY r.created_at DESC LIMIT 8`,
     [viewer],
   );
   res.render("index.ejs", { recipes: rows });

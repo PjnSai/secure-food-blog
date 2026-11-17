@@ -24,6 +24,9 @@
   --radius-sm: 8px;
   --shadow: 0 1px 2px rgba(35, 25, 27, 0.06), 0 4px 16px rgba(35, 25, 27, 0.06);
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  /* Content width grows with the screen: full width on phones, up to
+     1600px on large monitors, with side margins that scale too. */
+  --page-width: min(1600px, 100% - clamp(32px, 6vw, 160px));
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -38,7 +41,7 @@ body {
   color: var(--ink);
   font: 16px/1.6 var(--sans);
 }
-main { flex: 1; width: min(1120px, 100% - 32px); margin: 0 auto; padding: 32px 0 56px; }
+main { flex: 1; width: var(--page-width); margin: 0 auto; padding: 32px 0 56px; }
 img { max-width: 100%; display: block; }
 a { color: var(--brand); text-underline-offset: 2px; }
 a:hover { color: var(--brand-dark); }
@@ -58,7 +61,7 @@ p { margin: 0 0 12px; }
 /* ---------- header ---------- */
 .site-header { background: var(--brand); color: #fff; position: sticky; top: 0; z-index: 10; }
 .site-header .bar {
-  width: min(1120px, 100% - 32px); margin: 0 auto;
+  width: var(--page-width); margin: 0 auto;
   display: flex; align-items: center; gap: 16px; min-height: 64px;
 }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-family: var(--serif); font-size: 1.2rem; }
@@ -83,7 +86,7 @@ p { margin: 0 0 12px; }
 
 /* ---------- footer ---------- */
 .site-footer { background: var(--ink); color: #d9cfcf; font-size: 0.9rem; }
-.site-footer .bar { width: min(1120px, 100% - 32px); margin: 0 auto; padding: 24px 0; display: flex; gap: 16px; justify-content: space-between; flex-wrap: wrap; }
+.site-footer .bar { width: var(--page-width); margin: 0 auto; padding: 24px 0; display: flex; gap: 16px; justify-content: space-between; flex-wrap: wrap; }
 .site-footer a { color: var(--accent); }
 
 /* ---------- messages ---------- */
@@ -155,7 +158,8 @@ legend { font-weight: 600; padding: 0 6px; }
 .hero img { border-radius: 16px; aspect-ratio: 4 / 3; object-fit: cover; width: 100%; }
 @media (max-width: 760px) { .hero { grid-template-columns: 1fr; } }
 
-.recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; }
+.recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px; }
+.recipe-page { width: min(1120px, 100%); margin: 0 auto; }
 .recipe-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
 .recipe-card a.cover { display: block; aspect-ratio: 4 / 3; background: var(--accent-soft); }
 .recipe-card img { width: 100%; height: 100%; object-fit: cover; }
@@ -178,7 +182,7 @@ legend { font-weight: 600; padding: 0 6px; }
 .empty { text-align: center; padding: 48px 16px; color: var(--ink-soft); }
 
 /* ---------- recipe page ---------- */
-.recipe-hero img { width: 100%; max-height: 520px; object-fit: cover; border-radius: 16px; }
+.recipe-hero img { width: 100%; aspect-ratio: 16 / 7; max-height: 460px; object-fit: cover; border-radius: 16px; }
 .recipe-head { margin: 24px 0; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
 .facts div { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px; text-align: center; }
@@ -236,3 +240,11 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; fo
 .secret { font-family: ui-monospace, Consolas, monospace; font-size: 1.15rem; letter-spacing: 0.08em; background: var(--accent-soft); padding: 12px; border-radius: var(--radius-sm); word-break: break-all; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+
+/* ---------- large screens ---------- */
+@media (min-width: 1800px) {
+  html { font-size: 17px; }
+  body { font-size: 17px; }
+  .hero { padding: 64px; }
+  .admin-layout { grid-template-columns: 240px 1fr; }
+}
