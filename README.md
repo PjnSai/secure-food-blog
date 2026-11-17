@@ -17,6 +17,8 @@ and Stephen Oke Mathew.
 - **Community:** comments, following with a personal feed, blocking, reporting
 - **Account settings:** change password, set up an authenticator app with
   recovery codes, sign out other devices, request account deletion
+- **Trusted browsers:** members can skip the sign-in code on their own browser
+  for 14 days (password still required; never for admins)
 - **Recovery:** password reset by email, one-time recovery codes for a lost
   phone, admin-assisted 2FA removal, server-side break-glass scripts
 - **Usability:** password rules from NIST and NCSC ("three random words"), show

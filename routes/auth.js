@@ -24,6 +24,7 @@ import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
+import { trustThisBrowser, useTrustedBrowser, forgetTrustedBrowsers, TRUST_DAYS } from "../utils/trustedDevices.js";
 import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
@@ -162,6 +163,8 @@ function renderLogin(req, res, { error = null, status = 200, step = "password" }
     notice,
     step: pending && step !== "password" ? "code" : "password",
     method: pending?.method ?? null,
+    canTrust: Boolean(pending?.canTrust),
+    trustDays: TRUST_DAYS,
   });
 }
 
@@ -248,9 +251,21 @@ router.post("/login", limits.login, async (req, res) => {
     });
   }
 
+  // Trusted browser (members only): the password was correct and this
+  // browser was trusted after a previous full sign-in, so skip the code.
+  if (await useTrustedBrowser(req, res, user)) {
+    const returnTo = safeNext(req.session.returnTo) ?? "/";
+    await db.query("UPDATE users SET last_login_at = NOW() WHERE user_id = $1", [user.user_id]);
+    await startSession(req, user);
+    await audit(req, "login.success", { actorId: user.user_id, details: { method: "trusted-browser" } });
+    return res.redirect(303, returnTo);
+  }
+
   // Second factor.
   const method = user.totp_enabled ? "totp" : "email";
-  req.session.pending = { userId: user.user_id, method, startedAt: Date.now(), attempts: 0 };
+  req.session.pending = {
+    userId: user.user_id, method, startedAt: Date.now(), attempts: 0, canTrust: user.role === "member",
+  };
   if (method === "email") await sendLoginCode(req, user);
   await audit(req, "login.password_ok", { actorId: user.user_id, details: { method } });
   return res.redirect(303, "/login");
@@ -341,6 +356,10 @@ router.post("/login/verify", limits.otp, async (req, res) => {
     [user.user_id],
   );
   await startSession(req, user);
+  // Only offered (and only honoured) for members, never admins.
+  if (req.body.trust === "on" && !usedRecoveryCode && await trustThisBrowser(req, res, user)) {
+    await audit(req, "trusted_browser.added", { actorId: user.user_id });
+  }
   if (usedRecoveryCode) {
     await audit(req, "2fa.recovery_code_used", { actorId: user.user_id, flagged: true, details: { codesLeft: after.codes_left } });
     sendInBackground(() => mail.recoveryCodeUsed(decryptField(user, "email"), decryptField(user, "firstName"), after.codes_left));
@@ -458,6 +477,7 @@ router.post("/reset-password/:token", limits.passwordReset, async (req, res) => 
   if (!rows.length) return invalidResetLink(res);
 
   await revokeSessions(user.user_id); // sign out everywhere (stolen sessions die too)
+  await forgetTrustedBrowsers(user.user_id); // and every trusted browser
   const isAdmin = user.role === "admin";
   await audit(req, isAdmin ? "admin.password_reset" : "password.reset_completed", { actorId: user.user_id, targetId: user.user_id });
   if (isAdmin) {

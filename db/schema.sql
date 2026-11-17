@@ -116,6 +116,19 @@ CREATE TABLE login_otps (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- "Trust this browser for 14 days" (members only). Only a hash of the
+-- cookie value is stored.
+CREATE TABLE trusted_devices (
+    device_id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    token_hash   CHAR(64) NOT NULL UNIQUE,
+    label        VARCHAR(80) NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at   TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX trusted_devices_user_idx ON trusted_devices (user_id);
+
 -- Major admin actions need a second admin once two or more admins exist.
 CREATE TABLE admin_requests (
     request_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),

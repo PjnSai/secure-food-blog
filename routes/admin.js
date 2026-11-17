@@ -20,6 +20,7 @@ import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { ROLE_PERMISSIONS, MAJOR_ACTIONS } from "../utils/permissions.js";
+import { forgetTrustedBrowsers } from "../utils/trustedDevices.js";
 
 const router = express.Router();
 router.use(requireAdmin, noStore);
@@ -228,6 +229,7 @@ router.post("/users/:id/reset-2fa", limits.write, async (req, res) => {
     [target.user_id],
   );
   await revokeSessions(target.user_id);
+  await forgetTrustedBrowsers(target.user_id);
   await audit(req, "2fa.reset_by_admin", { targetId: target.user_id, details: { reason } });
   sendInBackground(() => mail.twoFactorReset(decryptField(target, "email"), decryptField(target, "firstName")));
   return backTo(req, res, url, "success", "Authenticator app removed. They'll get sign-in codes by email and have been told.");
@@ -269,6 +271,7 @@ async function applyMajor(client, action, targetId) {
       [targetId],
     );
     if (!rowCount) throw new ValidationError("That person can't be made an admin (they must be an active, verified member).");
+    await forgetTrustedBrowsers(targetId, client); // admins always need a code
     return [];
   }
 

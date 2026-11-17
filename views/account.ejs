@@ -101,8 +101,42 @@
     <form action="/account/sessions/revoke" method="POST">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <button class="btn btn-secondary" type="submit">Sign out everywhere else</button>
+      <p class="hint">This also removes all trusted browsers.</p>
     </form>
   </section>
+
+  <% if (role === "member") { %>
+    <section class="card">
+      <h2>Trusted browsers</h2>
+      <% if (trustedBrowsers.length) { %>
+        <p class="small muted">These browsers skip the sign-in code (your password is still needed) until the date shown.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Browser</th><th>Last used</th><th>Trusted until</th><th></th></tr></thead>
+          <tbody>
+            <% trustedBrowsers.forEach(d => { %>
+              <tr>
+                <td><%= d.label %><% if (d.current) { %> <span class="badge badge-green">this browser</span><% } %></td>
+                <td><%= formatDateTime(d.last_used_at) %></td>
+                <td><%= formatDate(d.expires_at) %></td>
+                <td>
+                  <form action="/account/trusted/<%= d.device_id %>/remove" method="POST">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <button class="link-button" type="submit">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table></div>
+        <form class="actions" action="/account/trusted/remove-all" method="POST">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <button class="btn btn-secondary btn-small" type="submit">Remove all</button>
+        </form>
+      <% } else { %>
+        <p class="muted">No trusted browsers. When you sign in, you can tick "Trust this browser" to skip the code for 14 days on a computer only you use.</p>
+      <% } %>
+    </section>
+  <% } %>
 
   <section class="card danger-zone">
     <h2>Delete account</h2>

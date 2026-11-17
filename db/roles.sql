@@ -26,7 +26,7 @@ GRANT USAGE ON SCHEMA public TO blog_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     users, recipes, comments, follows, blocks, reports,
-    login_otps, admin_requests, "session"
+    login_otps, admin_requests, trusted_devices, "session"
 TO blog_app;
 
 -- Audit log: append and read only. No UPDATE, no DELETE, no TRUNCATE.

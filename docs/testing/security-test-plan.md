@@ -34,6 +34,8 @@ Fill in **Result** after each run and note any fix made because of a failure.
 | ST-26 | Malicious upload | Upload a script named `cat.jpg` with type `image/jpeg`; then a real PNG | Script refused (400); PNG saved under a random `.png` name | Auto | |
 | ST-27 | CSRF on uploads | Upload with a wrong token | 403, nothing saved | Auto | |
 | ST-28 | Blocking | Blocked user opens blocker's profile/recipe and comments | 404; comment not saved | Auto | |
+| ST-29 | Session hijacking | Copy a trust cookie to another account, and reuse it after the owner signs in again | Code still required in both cases | Auto | |
+| ST-30 | Account enumeration | Wrong password vs unknown email on a trusted browser | Identical responses | Auto | |
 | MT-01 | Clickjacking | Open `tests/manual/clickjack-test.html` while the site runs | Frame stays empty; console shows the CSP/X-Frame-Options refusal | Manual | |
 | MT-02 | CSRF | Sign in, then open `tests/manual/csrf-attack.html` and click the button | Request blocked (403 "Request blocked" page); recipe not deleted | Manual | |
 | MT-03 | Cookie theft via XSS | In developer tools console run `document.cookie` while signed in | Session cookie not shown (HttpOnly) | Manual | |

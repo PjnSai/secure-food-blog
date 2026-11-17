@@ -12,6 +12,7 @@ export async function runMaintenance() {
     }
   };
   await run("expiredCodes", "DELETE FROM login_otps WHERE expires_at < NOW()");
+  await run("expiredTrustedBrowsers", "DELETE FROM trusted_devices WHERE expires_at < NOW()");
   await run("expiredResetLinks", "UPDATE users SET reset_token_hash = NULL, reset_expires = NULL WHERE reset_expires < NOW()");
   await run("expiredRequests", "UPDATE admin_requests SET status = 'expired' WHERE status = 'pending' AND expires_at < NOW()");
   await run("endedSuspensions", "UPDATE users SET status = 'active', suspended_until = NULL WHERE status = 'suspended' AND suspended_until < NOW()");

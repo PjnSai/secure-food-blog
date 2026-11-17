@@ -720,3 +720,127 @@ test("FT-36 break-glass reset link script: prints a one-time link and flags it",
   const { rows } = await db.query("SELECT flagged FROM audit_log WHERE action = 'password.reset_link_cli' AND target_id = $1", [admin.user_id]);
   assert.equal(rows[0]?.flagged, true);
 });
+
+// ------------------------------------------------------------ trusted browser (14 days)
+
+async function signInTrusting(c, user, { trust = true } = {}) {
+  await c.get("/login");
+  await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+  await c.get("/login");
+  const form = { _csrf: c.csrf(), code: (await import("./helpers.js")).nextCode(user) };
+  if (trust) form.trust = "on";
+  return c.post("/login/verify", form);
+}
+
+async function passwordOnly(c, user) {
+  await c.get("/login");
+  return c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+}
+
+test("FT-37 trusted browser: next sign-in needs only the password, for 14 days", async () => {
+  const user = await createUser();
+  const c = client();
+  const first = await signInTrusting(c, user);
+  const cookieLine = first.headers.getSetCookie().find(l => l.startsWith("foodblog.trust="));
+  assert.match(cookieLine, /HttpOnly/i);
+  assert.match(cookieLine, /SameSite=Strict/i);
+  assert.match(cookieLine, /Max-Age=1209600/, "14 days");
+  const { rows: [row] } = await db.query("SELECT token_hash, expires_at FROM trusted_devices WHERE user_id = $1", [user.user_id]);
+  assert.notEqual(row.token_hash, c.cookies.get("foodblog.trust"), "only a hash is stored");
+
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  const again = await passwordOnly(c, user);
+  assert.equal(again.status, 303);
+  assert.equal((await c.get("/account")).status, 200, "signed in without a code");
+  assert.match((await c.get("/account")).text, /this browser/);
+
+  // The password is still required.
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  await c.get("/login");
+  const wrong = await c.post("/login", { _csrf: c.csrf(), email: user.email, password: "not the password" });
+  assert.equal(wrong.status, 401);
+});
+
+test("FT-38 trusted browser: not offered to admins, and ignored if a member becomes admin", async () => {
+  const admin = await createUser({ role: "admin" });
+  const a = client();
+  await a.get("/login");
+  await a.post("/login", { _csrf: a.csrf(), email: admin.email, password: admin.password });
+  assert.doesNotMatch((await a.get("/login")).text, /Trust this browser/);
+
+  const member = await createUser();
+  const m = client();
+  assert.match(await (async () => { await m.get("/login"); await m.post("/login", { _csrf: m.csrf(), email: member.email, password: member.password }); return (await m.get("/login")).text; })(), /Trust this browser/);
+  await m.get("/login?restart=1");
+  await signInTrusting(m, member);
+  await db.query("UPDATE users SET role = 'admin' WHERE user_id = $1", [member.user_id]);
+  await m.get("/");
+  await m.post("/logout", { _csrf: m.csrf() });
+  await passwordOnly(m, member);
+  assert.equal((await m.get("/account")).status, 302, "admins always need a code");
+});
+
+test("FT-39 trusted browser is cancelled by password change, 2FA change and 'sign out everywhere else'", async () => {
+  for (const cancel of ["password", "everywhere", "remove"]) {
+    const user = await createUser();
+    const trusted = client();
+    await signInTrusting(trusted, user);
+    const other = client();
+    await other.login(user);
+    await other.get("/account");
+    if (cancel === "password") {
+      user.password = "silver lantern harbour fog";
+      await other.post("/account/password", { _csrf: other.csrf(), currentPassword: "purple tomato river cloud", newPassword: user.password, newPasswordConfirm: user.password });
+    } else if (cancel === "everywhere") {
+      await other.post("/account/sessions/revoke", { _csrf: other.csrf() });
+    } else {
+      const { rows: [d] } = await db.query("SELECT device_id FROM trusted_devices WHERE user_id = $1", [user.user_id]);
+      await other.post(`/account/trusted/${d.device_id}/remove`, { _csrf: other.csrf() });
+    }
+    const fresh = new Client(server.base);
+    fresh.cookies.set("foodblog.trust", trusted.cookies.get("foodblog.trust"));
+    await passwordOnly(fresh, user);
+    assert.equal((await fresh.get("/account")).status, 302, `${cancel}: code required again`);
+  }
+});
+
+test("ST-29 a copied trust cookie can't be used for another account or after the owner signs in again", async () => {
+  const victim = await createUser();
+  const attacker = await createUser();
+  const v = client();
+  await signInTrusting(v, victim);
+  const stolen = v.cookies.get("foodblog.trust");
+
+  // Another account: the cookie only works for the account it was issued to.
+  const a = client();
+  a.cookies.set("foodblog.trust", stolen);
+  await passwordOnly(a, attacker);
+  assert.equal((await a.get("/account")).status, 302);
+
+  // The victim signs in again: the token is replaced, so the copy is dead.
+  await v.get("/");
+  await v.post("/logout", { _csrf: v.csrf() });
+  await passwordOnly(v, victim);
+  assert.notEqual(v.cookies.get("foodblog.trust"), stolen);
+  const thief = client();
+  thief.cookies.set("foodblog.trust", stolen);
+  await passwordOnly(thief, victim);
+  assert.equal((await thief.get("/account")).status, 302, "old token no longer works");
+});
+
+test("ST-30 trusted browsers don't change sign-in responses for wrong passwords or unknown emails", async () => {
+  const user = await createUser();
+  const c = client();
+  await signInTrusting(c, user);
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  await c.get("/login");
+  const wrong = await c.post("/login", { _csrf: c.csrf(), email: user.email, password: "wrong password here" });
+  const unknown = await c.post("/login", { _csrf: c.csrf(), email: "nobody@example.test", password: "wrong password here" });
+  assert.equal(wrong.status, 401);
+  assert.equal(unknown.status, 401);
+  const strip = h => h.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
+  assert.equal(strip(wrong.text), strip(unknown.text));
+});

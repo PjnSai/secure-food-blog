@@ -15,6 +15,8 @@ import { generateRecoveryCodes, hashRecoveryCode, normaliseRecoveryCode } from "
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
+import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser } from "../utils/trustedDevices.js";
+import { isUuid } from "../utils/validation.js";
 
 const router = express.Router();
 router.use(requireAuth, noStore);
@@ -45,6 +47,7 @@ async function renderAccount(req, res, { setup = null, recoveryCodes = null } = 
     replacingApp: Boolean(setup && req.user.totp_enabled),
     sessionCount: rows[0].n,
     recoveryCodesLeft: codes.n,
+    trustedBrowsers: req.user.role === "member" ? await listTrustedBrowsers(req, req.user.user_id) : [],
     deletionRequestedAt: req.user.deletion_requested_at,
     role: req.user.role,
     setup,
@@ -76,6 +79,7 @@ router.post("/password", limits.passwordReset, async (req, res) => {
     await hashPassword(newPassword, config.pepper), req.user.user_id,
   ]);
   await revokeSessions(req.user.user_id, req.sessionID); // other devices signed out
+  await forgetTrustedBrowsers(req.user.user_id);
   const isAdmin = req.user.role === "admin";
   await audit(req, isAdmin ? "admin.password_changed" : "password.changed", { targetId: req.user.user_id });
   if (isAdmin) {
@@ -88,6 +92,7 @@ router.post("/password", limits.passwordReset, async (req, res) => {
 
 router.post("/sessions/revoke", async (req, res) => {
   await revokeSessions(req.user.user_id, req.sessionID);
+  await forgetTrustedBrowsers(req.user.user_id);
   await audit(req, "session.revoked_others");
   return back(req, res, "success", "Signed out of all other devices.");
 });
@@ -129,6 +134,7 @@ router.post("/2fa/confirm", limits.otp, async (req, res) => {
     [encrypt(setup.secret, config.encryptionKey, "users.totp_secret"), step, req.user.user_id],
   );
   delete req.session.totpSetup;
+  await forgetTrustedBrowsers(req.user.user_id); // sign-in protection changed: trust again from scratch
   const codes = await issueRecoveryCodes(req.user.user_id);
   await audit(req, "2fa.totp_enabled");
   req.user.totp_enabled = true;
@@ -170,8 +176,24 @@ router.post("/2fa/disable", limits.otp, async (req, res) => {
     "UPDATE users SET totp_secret_enc = NULL, totp_enabled = FALSE, recovery_codes = '{}', totp_last_step = $2 WHERE user_id = $1",
     [req.user.user_id, currentStep() + 1],
   );
+  await forgetTrustedBrowsers(req.user.user_id);
   await audit(req, "2fa.totp_disabled");
   return back(req, res, "success", "Authenticator app turned off. You'll get sign-in codes by email instead.");
+});
+
+// ---------------------------------------------------------- trusted browsers
+
+router.post("/trusted/:deviceId/remove", async (req, res) => {
+  if (isUuid(req.params.deviceId) && await forgetTrustedBrowser(req.user.user_id, req.params.deviceId)) {
+    await audit(req, "trusted_browser.removed");
+  }
+  return back(req, res, "success", "That browser will ask for a code next time.");
+});
+
+router.post("/trusted/remove-all", async (req, res) => {
+  await forgetTrustedBrowsers(req.user.user_id);
+  await audit(req, "trusted_browser.removed_all");
+  return back(req, res, "success", "No browsers are trusted now. Every sign-in will ask for a code.");
 });
 
 // ---------------------------------------------------------- deletion request

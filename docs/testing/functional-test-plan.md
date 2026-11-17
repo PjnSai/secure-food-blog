@@ -42,3 +42,6 @@ Fill in **Result** after each run.
 | FT-34 | Admin recovery | An admin resets their password by email | Other admins emailed; flagged in the audit log | |
 | FT-35 | Admin usability | Admin without an authenticator app opens the admin area | Works, with a reminder to set up the app | |
 | FT-36 | Break-glass | `npm run reset-link` for an admin | One-time link printed; works once; flagged | |
+| FT-37 | Trusted browser | Tick "Trust this browser", sign out, sign in again; wrong password | Only the password needed; cookie HttpOnly, SameSite=Strict, 14 days; wrong password still refused | |
+| FT-38 | Trusted browser | Admin signs in; member becomes admin | Not offered to admins; trust ignored after promotion | |
+| FT-39 | Trusted browser | Change password / sign out everywhere / remove browser | Code required again each time | |

@@ -53,7 +53,7 @@ the correct password, when the person has already proved who they are.
 | Cookie flags | `HttpOnly` (JavaScript can't read it, so XSS can't steal it), `SameSite=Lax` (not sent with forms posted from other sites, but still sent when someone follows a normal link, so people arriving from an email aren't shown as signed out), and in production `Secure` plus the `__Host-` prefix. |
 | Timeouts | 30 minutes idle for members, 15 for admins; 8 hours absolute. After signing in again you return to the page you were on, and unsaved recipe text is kept as a draft in your browser. |
 | Browser binding | The session remembers the browser's User-Agent; a cookie replayed from another browser ends the session and is logged. IP binding isn't used because mobile IPs change normally. |
-| Revocation | Password change or reset signs out every other session; "sign out everywhere else" button; bans, suspensions and deletions take effect on the next request because the user is reloaded from the database each time. |
+| Revocation | Password change or reset signs out every other session and forgets trusted browsers; "sign out everywhere else" button; bans, suspensions and deletions take effect on the next request because the user is reloaded from the database each time. |
 | Logout | Destroys the server-side session, not just the cookie. |
 | No caching | Signed-in pages are sent with `Cache-Control: no-store`. |
 
@@ -175,6 +175,21 @@ Every sign-in needs a 6-digit code after the password:
 - **Email code** (default): random, stored as a keyed hash, expires in 5 minutes,
   5 attempts, resend at most once a minute.
 - **Recovery codes** for app users who lose their phone (see *Account recovery*).
+
+### Trusted browsers (members only, 14 days)
+
+After the password **and** a code, a member can tick "Trust this browser for 14
+days". Later sign-ins on that browser still need the password but skip the code.
+
+| Property | How |
+|---|---|
+| Separate from the session | Its own cookie: random 256-bit token, `HttpOnly`, `SameSite=Strict`, `Secure` + `__Host-` in production. Only a SHA-256 hash is stored, tied to one account. |
+| Only after the password | Checked after a correct password, so enumeration responses and lockouts are unchanged. |
+| Copies stop working | The token is replaced every time it's used; a copied cookie dies at the owner's next sign-in. |
+| Never for admins | Not offered to admins and ignored if a member is made admin (trust is also deleted on promotion). |
+| Cancelled | After 14 days; on password change or reset; on any 2FA change (including admin removal); on "sign out everywhere else"; individually or all at once from the Account page; when the account is deleted. |
+| Survives restarts | Stored in PostgreSQL, so restarting the app doesn't sign anyone out of trust; resetting the database simply asks for codes again. |
+| Trade-off | On a trusted browser, someone who has that browser *and* the password can sign in. That's why it's opt-in, members only, short and revocable, with a warning not to use it on shared computers. |
 - **Authenticator app** (optional): TOTP written from scratch to RFC 6238
   (`utils/totp.js`) and tested against the RFC's official test vectors. 160-bit
   secrets, encrypted at rest. ±30 seconds clock drift allowed. A code can't be used

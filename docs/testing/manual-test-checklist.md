@@ -24,6 +24,8 @@ Tick each box and note anything odd.
 - [ ] Account page: "New phone? Move the app" and "Make new recovery codes" both ask for your password.
 - [ ] As admin, on a member's page, "Remove authenticator app": they're signed out, emailed, and can sign in with email codes.
 - [ ] Every password field has a working "Show" button; pasting a password works.
+- [ ] As a member, tick "Trust this browser for 14 days" when entering the code. Stop and restart the app, sign out, sign in: only the password is asked for. The Account page lists the browser as "this browser". Remove it: the next sign-in asks for a code.
+- [ ] As an admin, the "Trust this browser" box never appears.
 - [ ] Sign up with an 8-character password (accepted) and with `Secure Food Blog` as the password (refused).
 - [ ] Change password: other browser is signed out.
 - [ ] "Sign out everywhere else" signs out the other browser.

@@ -25,6 +25,7 @@ try {
   } else {
     await db.query("UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}' WHERE user_id = $1", [user.user_id]);
     await revokeSessions(user.user_id);
+    await db.query("DELETE FROM trusted_devices WHERE user_id = $1", [user.user_id]);
     await db.query(
       "INSERT INTO audit_log (action, target_id, details, flagged) VALUES ('2fa.reset_break_glass', $1, $2, TRUE)",
       [user.user_id, JSON.stringify({ via: "scripts/reset-2fa.js" })],

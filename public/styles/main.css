@@ -260,3 +260,4 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; fo
   .recovery-codes li { border: 1px solid #000; }
 }
 [hidden] { display: none !important; }
+.table-wrap + .actions, .table-wrap + form { margin-top: 12px; }

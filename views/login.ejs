@@ -23,6 +23,12 @@
                  pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
         <% } %>
       </div>
+      <% if (canTrust) { %>
+        <div class="field">
+          <label class="check"><input type="checkbox" name="trust"> Trust this browser for <%= trustDays %> days</label>
+          <span class="hint">You'll still need your password, but not a code. Don't tick this on a shared or public computer.</span>
+        </div>
+      <% } %>
       <button class="btn btn-block" type="submit">Verify and sign in</button>
     </form>
     <div class="actions small" >
