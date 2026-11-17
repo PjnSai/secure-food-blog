@@ -45,6 +45,8 @@ and Stephen Oke Mathew.
 Full details: [`docs/security.md`](docs/security.md) ·
 OWASP Top 10 (2021 and 2025): [`docs/owasp-top-10.md`](docs/owasp-top-10.md) ·
 Test plans: [`docs/testing/`](docs/testing/) ·
+Test validation: [`docs/testing/test-validation.md`](docs/testing/test-validation.md) ·
+Changes since the original: [`docs/comparison-with-original.md`](docs/comparison-with-original.md) ·
 Next steps: [`ROADMAP.md`](ROADMAP.md)
 
 ## Requirements
@@ -159,9 +161,12 @@ they refuse to run unless the database name ends in `_test`.
 | Unit | `tests/unit/` | Encryption, hashing, TOTP (RFC 6238 test vectors), CSRF, headers, rate limiter, uploads, validation |
 | Functional | `tests/integration/features.test.js` | Every feature end to end: sign-up to deletion, recipes, search, comments, follow/block, reports, admin |
 | Security | `tests/integration/security.test.js` | Each vulnerability attacked over HTTP: enumeration, session hijacking, SQL injection, XSS, CSRF, uploads, access control |
+| Production | `tests/integration/production.test.js` | Starts the app in production mode: HTTPS redirect, HSTS, `__Host-` secure cookies, start-up refusals |
 | Manual | `docs/testing/manual-test-checklist.md`, `tests/manual/` | Browser checks and attack pages (clickjacking, CSRF) |
 
-GitHub Actions runs the whole suite and `npm audit` on every push.
+GitHub Actions runs the whole suite and `npm audit` on every push. The tests were
+validated by breaking each defence on purpose and checking the right test fails
+(43 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
 
 ## Deploying
 

@@ -57,10 +57,10 @@ function reasonOrFlash(req, res, url) {
   }
 }
 
-async function notifyAdmins(exceptId, subject, text) {
+async function notifyAdmins(exceptId, subject, text, alsoExceptId = null) {
   const { rows } = await db.query(
-    "SELECT user_id, email_enc FROM users WHERE role = 'admin' AND status = 'active' AND user_id <> $1",
-    [exceptId],
+    "SELECT user_id, email_enc FROM users WHERE role = 'admin' AND status = 'active' AND user_id <> $1 AND ($2::uuid IS NULL OR user_id <> $2)",
+    [exceptId, alsoExceptId],
   );
   for (const admin of rows) {
     sendInBackground(() => mail.adminNotice(decryptField(admin, "email"), subject, `${text}\n\nReview it in the admin area: ${config.baseUrl}/admin/requests`));
@@ -375,6 +375,7 @@ router.post("/requests/:requestId/approve", limits.write, async (req, res) => {
   }
   let request;
   let files = [];
+  let target = null;
   try {
     await withTransaction(async client => {
       const { rows } = await client.query(
@@ -390,6 +391,7 @@ router.post("/requests/:requestId/approve", limits.write, async (req, res) => {
       }
       const me = await client.query("SELECT role FROM users WHERE user_id = $1 FOR UPDATE", [req.user.user_id]);
       if (me.rows[0]?.role !== "admin") throw new ValidationError("You are no longer an admin.");
+      target = await findById(request.target_user_id, client); // read before it may be deleted
 
       files = await applyMajor(client, request.action, request.target_user_id);
       await client.query(
@@ -407,7 +409,16 @@ router.post("/requests/:requestId/approve", limits.write, async (req, res) => {
   const logAction = { grant_admin: "admin.granted", revoke_admin: "admin.revoked", delete_admin: "admin.account_deleted" }[request.action];
   await audit(req, "admin.request_approved", { targetId: request.target_user_id, details: { requestId: request.request_id } });
   await audit(req, logAction, { targetId: request.target_user_id, details: { requestId: request.request_id, requestedBy: request.requested_by } });
-  await notifyAdmins(req.user.user_id, "Admin change approved", `${req.user.handle} approved: ${MAJOR_ACTIONS[request.action]}.`);
+  await notifyAdmins(req.user.user_id, "Admin change approved", `${req.user.handle} approved: ${MAJOR_ACTIONS[request.action]} (@${target.handle}).`, target.user_id);
+  // The person affected is always told.
+  const to = decryptField(target, "email");
+  const name = decryptField(target, "firstName");
+  sendInBackground(() => (request.action === "delete_admin"
+    ? mail.accountDeleted(to, name)
+    : mail.adminNotice(to, request.action === "grant_admin" ? "You're now an admin" : "Your admin role was removed",
+      request.action === "grant_admin"
+        ? `Hello ${name},\n\nYou've been made an admin of Secure Food Blog (approved by @${req.user.handle}). Admins are signed out after 15 minutes of inactivity and always need a sign-in code.`
+        : `Hello ${name},\n\nYour admin role was removed (approved by @${req.user.handle}). You've been signed out; your member account is unchanged.`)));
   return backTo(req, res, "/admin/requests", "success", "Approved and carried out.");
 });
 

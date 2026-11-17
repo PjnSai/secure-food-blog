@@ -39,6 +39,7 @@ export async function startServer() {
   await checkTestDatabase();
   const server = app.listen(0);
   await new Promise(resolve => server.once("listening", resolve));
+  server.unref(); // never keep the test process alive on its own
   const base = `http://127.0.0.1:${server.address().port}`;
   return { base, close: () => new Promise(resolve => server.close(resolve)) };
 }

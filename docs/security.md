@@ -119,6 +119,33 @@ route can skip the check by mistake.
 | Exceptional conditions | Central error handler; every async failure is caught; crash = log and restart; graceful shutdown closes the database |
 | Data in transit (production) | HSTS; secure cookies; TLS required to the database and to the mail server |
 
+## Other attacks considered
+
+Beyond the OWASP Top 10, these were checked one by one.
+
+| Attack | Status | How |
+|---|---|---|
+| Host header injection / reset-link poisoning | Covered | Links in emails and the HTTPS redirect use the configured `APP_BASE_URL`, never the request's Host header |
+| HTTP downgrade / SSL stripping | Covered (production) | Plain HTTP redirected to HTTPS; HSTS for a year; `Secure` + `__Host-` cookies |
+| Open redirect | Covered | Only same-site paths accepted for "back" and "return to page" addresses |
+| Path traversal | Covered | Files are only read or deleted when the name matches the server's own random-name pattern |
+| Prototype pollution / mass assignment | Covered | Form parser blocks `__proto__`; every field is picked and type-checked explicitly |
+| HTTP parameter pollution | Covered | Repeated fields (arrays) where text is expected are rejected |
+| Server-side request forgery | Covered | The server never fetches a user-supplied URL |
+| Regular-expression DoS | Covered | All patterns are simple and inputs are length-limited before matching |
+| Slow-request DoS (Slowloris) | Covered | Header and request timeouts on the server |
+| Email header injection / HTML injection in email | Covered | Strict email validation; plain-text emails only |
+| Email flooding through the site | Covered | Per-address limit on account emails; one sign-in code per minute |
+| Race conditions | Covered | Reset links, recovery codes, authenticator codes, trust tokens and admin approvals are each consumed in a single conditional UPDATE or a locked transaction |
+| Timing attacks on secrets | Covered | Constant-time comparisons; tokens looked up by hash |
+| MIME sniffing / polyglot uploads | Covered | `nosniff`; content-type from the file's bytes; uploads served with a sandboxing CSP |
+| Cache poisoning / shared-cache leaks | Covered | Signed-in and account pages sent with `Cache-Control: no-store` |
+| Cross-origin data leaks | Covered | No CORS headers; Cross-Origin-Opener/Resource-Policy set |
+| Reverse tabnabbing | Not applicable | No links open in new tabs |
+| Insecure deserialisation, XXE, command injection | Not applicable | No deserialisation of user data, no XML, no shell commands |
+| Vulnerability reporting | Covered | `/.well-known/security.txt` (RFC 9116) |
+| Impersonation through display names | Accepted risk | Names are free text (people can share a name); every name is shown with the account's unique random @handle, and accounts can be reported |
+
 ## Authentication
 
 ### Hashing, salting and pepper

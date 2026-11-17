@@ -31,9 +31,12 @@ if (encryptionKey.equals(emailIndexKey)) throw new Error("ENCRYPTION_KEY and EMA
 // Database: either DATABASE_URL (what most hosts provide) or separate values.
 // DB_SSL=require turns on TLS with certificate checking, which a hosted
 // production database should always use.
-const sslMode = env.DB_SSL ?? (isProduction ? "require" : "off");
+// A database on this machine doesn't need TLS; any other host does in production.
+const dbHost = env.DATABASE_URL ? new URL(env.DATABASE_URL).hostname : env.DB_HOST ?? "";
+const dbIsLocal = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/.test(dbHost);
+const sslMode = env.DB_SSL ?? (isProduction && !dbIsLocal ? "require" : "off");
 const ssl = sslMode === "require" ? { rejectUnauthorized: true } : sslMode === "no-verify" ? { rejectUnauthorized: false } : false;
-if (isProduction && ssl === false && !/^(localhost|127\.0\.0\.1)$/.test(env.DB_HOST ?? "")) {
+if (isProduction && ssl === false && !dbIsLocal) {
   throw new Error("In production the database connection must use TLS (DB_SSL=require).");
 }
 const db = env.DATABASE_URL

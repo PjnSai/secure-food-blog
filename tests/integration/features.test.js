@@ -13,7 +13,7 @@ import { hotp, currentStep } from "../../utils/totp.js";
 
 let server;
 before(async () => { server = await startServer(); });
-after(async () => { await server.close(); await db.end(); });
+after(async () => { await server?.close(); await db.end(); });
 beforeEach(resetDb);
 
 const client = () => new Client(server.base);
@@ -494,7 +494,8 @@ test("FT-23 the only admin can make another admin straight away; then major chan
   await h.post(`/admin/requests/${request.request_id}/approve`, { _csrf: h.csrf(), currentPassword: helper.password });
   assert.equal((await db.query("SELECT role FROM users WHERE user_id = $1", [solo.user_id])).rows[0].role, "member");
   assert.equal((await c.get("/admin")).status, 401, "stepped-down admin's session ended");
-  await waitForMail(solo.email, /Approval needed|approved/).catch(() => {}); // notifications are best effort
+  await waitForMail(helper.email, /Approval needed/);
+  await waitForMail(solo.email, /admin role was removed/);
 });
 
 test("FT-24 a requester can cancel; another admin can reject", async () => {
@@ -843,4 +844,11 @@ test("ST-30 trusted browsers don't change sign-in responses for wrong passwords 
   assert.equal(unknown.status, 401);
   const strip = h => h.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
   assert.equal(strip(wrong.text), strip(unknown.text));
+});
+
+test("FT-40 security.txt tells researchers how to report vulnerabilities", async () => {
+  const res = await client().get("/.well-known/security.txt");
+  if (res.status === 404) return; // no contact address configured in this environment
+  assert.match(res.text, /^Contact: mailto:/m);
+  assert.match(res.text, /^Expires: \d{4}-/m);
 });

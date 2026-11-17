@@ -38,6 +38,15 @@ app.locals.formatDateTime = value =>
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
+// In production every request must use HTTPS. Plain-HTTP requests are sent
+// to the configured https:// address (never one built from the Host
+// header, which an attacker controls). The health check is answered first,
+// because hosting platforms call it over their internal network.
+app.use((req, res, next) => {
+  if (!config.isProduction || req.secure || req.path === "/healthz") return next();
+  return res.redirect(308, config.baseUrl + req.originalUrl);
+});
+
 app.use(securityHeaders);
 app.use(express.static(path.join(__dirname, "public"), {
   dotfiles: "ignore",
@@ -62,6 +71,17 @@ app.get("/healthz", async (req, res) => {
   } catch {
     res.status(503).type("text/plain").send("unavailable");
   }
+});
+
+// security.txt (RFC 9116): tells security researchers how to report a
+// vulnerability responsibly. Only served when a contact address is set.
+app.get("/.well-known/security.txt", (req, res) => {
+  const contact = process.env.SECURITY_CONTACT || config.mail.from;
+  if (!contact) return res.status(404).type("text/plain").send("Not found");
+  const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  res.type("text/plain").send(
+    `Contact: mailto:${contact.replace(/^.*<|>.*$/g, "")}\nExpires: ${expires}\nPreferred-Languages: en\nCanonical: ${config.baseUrl}/.well-known/security.txt\n`,
+  );
 });
 
 app.use(limits.global);

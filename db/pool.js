@@ -10,6 +10,7 @@ export const db = new pg.Pool({
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
   statement_timeout: 5_000,
+  allowExitOnIdle: true, // idle connections don't keep a finished script (or test run) alive
 });
 
 db.on("error", err => console.error("Unexpected database pool error:", err.message));

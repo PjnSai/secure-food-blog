@@ -14,7 +14,7 @@ import {
 
 let server;
 before(async () => { server = await startServer(); });
-after(async () => { await server.close(); await db.end(); });
+after(async () => { await server?.close(); await db.end(); });
 beforeEach(resetDb);
 
 const client = () => new Client(server.base);
@@ -404,3 +404,16 @@ test("ST-28 a blocked user can't see the blocker's profile or comment on their r
   assert.equal(rows[0].n, 0);
 });
 
+
+test("ST-31 the database itself refuses an admin approving their own request (separation of duties)", async () => {
+  const a = await createUser({ role: "admin" });
+  const target = await createUser();
+  const { rows: [request] } = await db.query(
+    "INSERT INTO admin_requests (action, target_user_id, requested_by, reason) VALUES ('grant_admin', $1, $2, 'test') RETURNING request_id",
+    [target.user_id, a.user_id],
+  );
+  await assert.rejects(
+    db.query("UPDATE admin_requests SET status = 'approved', decided_by = requested_by WHERE request_id = $1", [request.request_id]),
+    /check constraint/,
+  );
+});

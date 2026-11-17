@@ -33,3 +33,5 @@ MT = manual).
 | A08 | Software and Data Integrity Failures | 2025 A08 |
 | A09 | Security Logging and Monitoring Failures | 2025 A09 |
 | A10 | Server-Side Request Forgery | No user-supplied URL is ever fetched by the server. Video links are reduced to an id; the only outbound request is to a fixed address (`api.pwnedpasswords.com`) with a 5-character hash prefix. |
+
+Other attacks outside the Top 10 (host header injection, downgrade, race conditions, parameter pollution, ReDoS and more) are covered in [security.md](security.md#other-attacks-considered).

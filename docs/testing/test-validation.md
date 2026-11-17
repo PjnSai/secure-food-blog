@@ -1,0 +1,101 @@
+# Test validation (mutation testing)
+
+Passing tests only mean something if they would **fail when the code is
+wrong**. To check this, each defence and key feature was deliberately broken,
+one at a time, and the tests meant to protect it were run against the broken
+code. A good test fails; a test that still passes is either weak or another
+independent layer is still doing the job.
+
+Run on 17 Nov 2026 against the real app and a real PostgreSQL test database.
+After each break the original code was restored and the full suite was run
+again (131 of 131 passed).
+
+## Summary
+
+| Result | Count |
+|---|---|
+| Caught: the tests failed as they should | 40 |
+| Blocked by a second layer (by design) | 3 |
+| Missed | 0 |
+
+The 3 "second layer" cases are defence in depth working: the broken
+check in the application code was backed up by an independent check (a
+database constraint or a condition in the SQL statement), so the attack still
+failed and the end-to-end test correctly kept passing. In each case the other
+layer is tested on its own too:
+
+- **M15** (app lets a requester approve their own admin request): the database
+  CHECK constraint still refuses it. Test ST-31 checks the constraint directly.
+- **M18** (authenticator replay check removed from the code): the database's
+  conditional update still refuses the reused code. M19 removes both layers and
+  is caught; the unit test "a code cannot be used twice" catches the code layer alone.
+- **M39** (app lets an admin ban another admin): the SQL only updates members.
+  M39b removes both layers and is caught.
+
+## Results
+
+| ID | What was broken | Tests run against it | Outcome | Verdict |
+|---|---|---|---|---|
+| M01 | CSRF token check removed | ST-18, ST-27, unit: "missing or wrong token" | 3 of 3 failed | Caught |
+| M02 | Origin check removed | ST-19, unit: "Origin check" | 2 of 2 failed | Caught |
+| M03 | SQL built by string concatenation in search | ST-15 | 1 of 1 failed | Caught |
+| M04 | Comment output not escaped (stored XSS) | ST-16 | 1 of 1 failed | Caught |
+| M05 | Search box not escaped (reflected XSS) | ST-17 | 1 of 1 failed | Caught |
+| M06 | Different message for unknown email (enumeration) | ST-03 | 1 of 1 failed | Caught |
+| M07 | No dummy hash for unknown emails (timing enumeration) | ST-04 | 1 of 1 failed | Caught |
+| M08 | Sign-up says the email is taken (enumeration) | ST-05 | 1 of 1 failed | Caught |
+| M09 | Session id not regenerated at sign-in (fixation) | ST-11 | 1 of 1 failed | Caught |
+| M10 | Session cookie readable by JavaScript | ST-11 | 1 of 1 failed | Caught |
+| M11 | Session not bound to the browser | ST-12 | 1 of 1 failed | Caught |
+| M12 | Logout only clears the cookie, session kept | ST-13 | 1 of 1 failed | Caught |
+| M13 | Recipe delete without ownership check (IDOR) | ST-21 | 1 of 1 failed | Caught |
+| M14 | Admin area open to any signed-in user | ST-22 | 1 of 1 failed | Caught |
+| M15 | App lets a requester approve their own admin request | ST-23 | 0 of 1 failed | Blocked by second layer (expected) |
+| M16 | Upload content check removed | ST-26 | 1 of 1 failed | Caught |
+| M17 | Password stored in plain text | ST-10, unit: "salted scrypt" | 2 of 2 failed | Caught |
+| M18 | Authenticator replay check removed in code (database check still there) | ST-09 | 0 of 1 failed | Blocked by second layer (expected) |
+| M19 | Authenticator replay check removed in code AND database | ST-09, unit: "used twice" | 2 of 2 failed | Caught |
+| M20 | Account lockout removed | ST-07 | 1 of 1 failed | Caught |
+| M21 | Framing allowed (clickjacking) | ST-01, unit: "framing is forbidden" | 2 of 2 failed | Caught |
+| M22 | Inline scripts allowed by CSP | unit: "CSP blocks inline" | 1 of 1 failed | Caught |
+| M23 | Trust cookie not tied to its account | ST-29 | 1 of 1 failed | Caught |
+| M24 | Trust token not rotated on use | ST-29 | 1 of 1 failed | Caught |
+| M25 | Trusted browser allowed for admins | FT-38 | 1 of 1 failed | Caught |
+| M26 | Recovery code not removed after use | FT-30 | 1 of 1 failed | Caught |
+| M27 | Reset link reusable | FT-06 | 1 of 1 failed | Caught |
+| M28 | Password reset doesn't end other sessions | FT-06 | 1 of 1 failed | Caught |
+| M29 | Open redirect after reporting | FT-16 | 1 of 1 failed | Caught |
+| M30 | Recipe edit doesn't save the title | FT-07 | 1 of 1 failed | Caught |
+| M31 | Ingredient search removed | FT-09 | 1 of 1 failed | Caught |
+| M32 | Blocking ignored | ST-28, FT-14 | 2 of 2 failed | Caught |
+| M33 | Rate limiter never blocks | unit: "allows up to the limit" | 1 of 1 failed | Caught |
+| M34 | Admin idle timeout same as members | FT-33 | 1 of 1 failed | Caught |
+| M35 | No HTTPS redirect in production | PT-01 | 1 of 1 failed | Caught |
+| M36 | Session cookie not Secure in production | PT-03 | 1 of 1 failed | Caught |
+| M37 | Any sign-in code accepted | ST-08, unit: "one-time codes are stored" | 2 of 2 failed | Caught |
+| M38 | Breached-password check fails open | unit: "fails closed" | 1 of 2 failed | Caught |
+| M39 | App lets an admin ban another admin (SQL condition still there) | FT-22 | 0 of 1 failed | Blocked by second layer (expected) |
+| M39b | Admin can ban another admin: app check AND SQL condition removed | FT-22 | 1 of 1 failed | Caught |
+| M40 | Password rules ignore the site name | FT-02, unit: "NIST SP 800-63B-4" | 2 of 2 failed | Caught |
+| M41 | Uploads served without sandbox | FT-27 | 1 of 1 failed | Caught |
+| M42 | Production starts without HTTPS address | PT-06 | 1 of 1 failed | Caught |
+
+## Problems found by this validation, and fixed
+
+Validating the tests also found real issues, which were fixed before the
+results above were recorded:
+
+| Found | Fix |
+|---|---|
+| In production mode, a database on the same machine was required to use TLS, so every page using the database failed | TLS is required only for databases on another host (`config.js`); covered by PT-02 and PT-05 |
+| When an admin's stepping-down request was approved, the person stepping down wasn't told | The person affected by any admin change is now always emailed; FT-23 checks it |
+| One functional test (FT-23) accepted a missing notification email without failing | The test now requires the emails to arrive |
+| Running only some tests could leave the test process waiting forever | Test servers and database connections no longer keep the process alive; clean-up is safe when no test in a file runs |
+| Production-only settings (secure cookies, HTTPS redirect, HSTS, start-up checks) had no automated tests | Added `tests/integration/production.test.js` (PT-01 to PT-06), which starts the app in production mode |
+
+## How to repeat it
+
+For any defence: change the code so the protection is removed (for example
+replace `<%= c.body %>` with `<%- c.body %>` in `views/recipe.ejs`), run the
+matching test from the table (`node --test --test-name-pattern="ST-16" ...` with
+the usual test settings), confirm it fails, then undo the change.

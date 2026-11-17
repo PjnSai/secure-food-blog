@@ -11,7 +11,11 @@ Where the project is and what comes next.
 - [x] Comments, following, blocking, reporting, account settings
 - [x] Admin role with moderation, audit log and two-admin approval
 - [x] Unit, functional and security tests; CI with dependency audit
-- [x] Production configuration: TLS checks, proxy support, health check, graceful shutdown
+- [x] Production configuration: TLS checks, proxy support, HTTPS redirect, health check, graceful shutdown
+- [x] Account recovery: recovery codes, admin-assisted 2FA removal, break-glass scripts
+- [x] Password rules from NIST SP 800-63B-4 and NCSC
+- [x] Trusted browsers for members (14 days)
+- [x] Tests validated by deliberately breaking each defence (43 checks)
 
 ## Next: deploy
 
@@ -37,7 +41,6 @@ Where the project is and what comes next.
 - Automatic completion of account-deletion requests after a grace period
 - Key rotation procedure for `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` and `PEPPER`
 - Passkeys (WebAuthn) as a sign-in option
-- Recovery codes for authenticator-app users
 - Content Security Policy violation reporting endpoint
 - Moderator role (between member and admin) if the community grows
 
