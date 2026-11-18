@@ -162,7 +162,7 @@ they refuse to run unless the database name ends in `_test`.
 | Functional | `tests/integration/features.test.js` | Every feature end to end: sign-up to deletion, recipes, search, comments, follow/block, reports, admin |
 | Security | `tests/integration/security.test.js` | Each vulnerability attacked over HTTP: enumeration, session hijacking, SQL injection, XSS, CSRF, uploads, access control |
 | Production | `tests/integration/production.test.js` | Starts the app in production mode: HTTPS redirect, HSTS, `__Host-` secure cookies, start-up refusals |
-| Manual | `docs/testing/manual-test-checklist.md`, `tests/manual/` | Browser checks and attack pages (clickjacking, CSRF) |
+| Manual | `docs/testing/manual-test-checklist.md`, `tests/manual/` | Browser checks and attack pages (clickjacking, CSRF); results in `docs/testing/manual-test-results.md` |
 
 GitHub Actions runs the whole suite and `npm audit` on every push. The tests were
 validated by breaking each defence on purpose and checking the right test fails

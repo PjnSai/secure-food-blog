@@ -103,7 +103,7 @@ router.post("/sessions/revoke", async (req, res) => {
 // needs the password, so an unattended signed-in browser can't swap it.
 router.post("/2fa/start", limits.otp, async (req, res) => {
   if (req.user.totp_enabled && !(await checkPassword(req))) {
-    return back(req, res, "error", "Enter your password to set up the app on a new phone.");
+    return back(req, res, "error", "Your password was not correct.");
   }
   // The secret stays in the server-side session until the user proves
   // their app works, so a half-finished setup can never lock them out.

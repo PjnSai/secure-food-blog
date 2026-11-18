@@ -5,8 +5,8 @@
   2. Open one of your recipes and copy its id from the address bar.
   3. Open this file directly in the same browser (file://), paste the id and click the button.
   Expected: the site refuses the request (403 "Request blocked") and the recipe is not deleted.
-  Three defences stop it: the SameSite=Strict cookie isn't sent, the Origin is not the site,
-  and the form has no valid CSRF token.
+  Three defences stop it: the SameSite=Lax session cookie isn't sent on a cross-site POST,
+  the Origin is not the site, and the form has no valid CSRF token.
 -->
 <html lang="en">
 <head><meta charset="UTF-8"><title>Win a free cookbook!</title></head>

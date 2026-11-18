@@ -54,7 +54,10 @@ const mailLimiter = new RateLimiter({ windowMs: 60 * 60_000, max: 3 });
 const canEmail = email => mailLimiter.hit(emailIndex(email, config.emailIndexKey)).allowed;
 
 // Pages whose URL contains a secret token: never send the URL to another site.
-const noReferrer = (req, res, next) => { res.set("Referrer-Policy", "no-referrer"); next(); };
+// "same-origin" rather than "no-referrer": with no-referrer, browsers send
+// "Origin: null" when the page's own form is submitted, which the CSRF
+// origin check (rightly) rejects, so the reset form could never be saved.
+const noReferrer = (req, res, next) => { res.set("Referrer-Policy", "same-origin"); next(); };
 
 const NOTICES = {
   timeout: ["info", "You were signed out because you were inactive for a while. Sign in to carry on where you left off."],

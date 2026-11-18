@@ -125,7 +125,7 @@ test("FT-06 forgotten password: reset link works once and signs out other sessio
 
   const page = await c.get(resetPath);
   assert.equal(page.status, 200);
-  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(page.headers.get("referrer-policy"), "same-origin");
   const newPassword = "orange kettle mountain jazz";
   const done = await c.post(resetPath, { _csrf: c.csrf(), password: newPassword, passwordConfirm: newPassword });
   assert.equal(done.status, 303);

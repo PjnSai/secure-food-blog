@@ -114,7 +114,7 @@ route can skip the check by mistake.
 | Open redirect | Redirect targets after actions must be same-site paths |
 | Parameter tampering | Every field is type-checked (arrays or objects where text is expected are rejected) |
 | Weak passwords | NIST SP 800-63B-4 / NCSC rules (see below) |
-| Information leakage | Generic error pages; details only in the server log; `X-Powered-By` removed; reset/confirm pages use `Referrer-Policy: no-referrer` so the secret link isn't leaked |
+| Information leakage | Generic error pages; details only in the server log; `X-Powered-By` removed; reset/confirm pages use `Referrer-Policy: same-origin` so the secret link is never sent to another site (`no-referrer` was tried first, but it makes browsers send `Origin: null` on the page's own form, which the CSRF check blocks) |
 | Vulnerable or tampered dependencies | 8 dependencies, no compiled add-ons; deprecated `csurf`, `bcrypt`, `body-parser`, `axios`, `slugify`, `helmet` and all CDN assets removed; `multer` 2.x; lockfile + `npm ci`; `npm audit` and Dependabot in CI |
 | Exceptional conditions | Central error handler; every async failure is caught; crash = log and restart; graceful shutdown closes the database |
 | Data in transit (production) | HSTS; secure cookies; TLS required to the database and to the mail server |
