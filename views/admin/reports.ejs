@@ -60,6 +60,7 @@
         <% } %>
       </section>
     <% }) %>
+    <%- include("../partials/pager", { page, hasNext, params: { status }, prevLabel: status === "open" ? "Older" : "Newer", nextLabel: status === "open" ? "Newer" : "Older" }) %>
   </div>
 </div>
 <%- include("../partials/footer") %>

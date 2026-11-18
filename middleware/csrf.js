@@ -1,8 +1,8 @@
 // Cross-site request forgery protection, written without a library.
 //
 // Three independent layers:
-//  1. The session cookie is SameSite=Strict, so browsers do not send it on
-//     requests started by another site (set in index.js).
+//  1. The session cookie is SameSite=Lax, so browsers do not send it on
+//     forms or background requests started by another site (set in index.js).
 //  2. verifyOrigin: state-changing requests must come from this site, judged
 //     by the browser-controlled Origin / Sec-Fetch-Site headers.
 //  3. verifyCsrfToken: every form carries a secret random token tied to the
@@ -31,7 +31,13 @@ export function exposeCsrfToken(req, res, next) {
   next();
 }
 
+// Signed-out visitors get a session only to hold this token (and a sign-in
+// in progress). It lasts 1 hour instead of the usual 8, so repeatedly
+// loading the sign-in page can't fill the session table for long.
+const ANONYMOUS_SESSION_MS = 60 * 60 * 1000;
+
 export function withCsrf(req, res, next) {
+  if (!req.session.userId) req.session.cookie.maxAge = ANONYMOUS_SESSION_MS;
   res.locals.csrfToken = getCsrfToken(req);
   next();
 }

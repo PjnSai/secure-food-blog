@@ -417,3 +417,100 @@ test("ST-31 the database itself refuses an admin approving their own request (se
     /check constraint/,
   );
 });
+
+// ------------------------------------------------------------ abuse limits
+
+test("ST-32 a 'pixel flood' image (small file, enormous size) is rejected", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  await c.get("/recipes/new");
+  const huge = Buffer.from(PNG);
+  huge.writeUInt32BE(60_000, 16); // header claims 60000 x 60000 pixels
+  huge.writeUInt32BE(60_000, 20);
+  const res = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), { blob: new Blob([huge], { type: "image/png" }), name: "big.png" }) });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /at most 12000 pixels/);
+  const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM recipes");
+  assert.equal(rows[0].n, 0);
+});
+
+test("ST-33 password re-entry: 10 wrong guesses per account, then even the right password is refused", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  for (let i = 0; i < 10; i++) {
+    await c.get("/account");
+    const wrong = await c.post("/account/delete-request", { _csrf: c.csrf(), currentPassword: `wrong guess ${i}` });
+    assert.equal(wrong.status, 303, `guess ${i + 1} is just refused`);
+  }
+  await c.get("/account");
+  const right = await c.post("/account/delete-request", { _csrf: c.csrf(), currentPassword: user.password });
+  assert.equal(right.status, 429);
+  assert.match(right.text, /Too many wrong passwords/);
+  const { rows: [u] } = await db.query("SELECT deletion_requested_at FROM users WHERE user_id = $1", [user.user_id]);
+  assert.equal(u.deletion_requested_at, null, "nothing was changed");
+  const { rows: [log] } = await db.query(
+    "SELECT COUNT(*)::int AS n FROM audit_log WHERE action = 'step_up.blocked' AND flagged AND actor_id = $1", [user.user_id],
+  );
+  assert.equal(log.n, 1, "the block is flagged once");
+
+  // Another account isn't affected.
+  const other = await createUser();
+  const c2 = client();
+  await c2.login(other);
+  await c2.get("/account");
+  assert.equal((await c2.post("/account/delete-request", { _csrf: c2.csrf(), currentPassword: other.password })).status, 303);
+});
+
+test("ST-34 signed-out sessions last 1 hour; signing in starts a normal 8-hour session", async () => {
+  const lifetime = headers => {
+    const line = headers.getSetCookie().find(l => l.startsWith("foodblog.sid="));
+    return (Date.parse(line.match(/Expires=([^;]+)/i)[1]) - Date.now()) / 3_600_000;
+  };
+  const c = client();
+  const page = await c.get("/login");
+  assert.ok(Math.abs(lifetime(page.headers) - 1) < 0.05, "anonymous session about 1 hour");
+  const user = await createUser();
+  const signedIn = await c.login(user);
+  assert.ok(Math.abs(lifetime(signedIn.headers) - 8) < 0.05, "signed-in session about 8 hours");
+});
+
+test("ST-35 only 4 uploads are held in memory at once; others are asked to retry", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  const { default: http } = await import("node:http");
+  const url = new URL(server.base);
+  // Four uploads that start sending and then stall half way.
+  const stalled = [];
+  for (let i = 0; i < 4; i++) {
+    const req = http.request({
+      host: url.hostname, port: url.port, path: "/recipes", method: "POST",
+      headers: {
+        "Content-Type": "multipart/form-data; boundary=x", "Content-Length": "100000",
+        Cookie: c.cookieHeader(), "User-Agent": c.userAgent, Origin: server.base,
+      },
+    });
+    req.on("error", () => {});
+    req.write("--x\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nslow");
+    stalled.push(req);
+  }
+  let fifth;
+  try {
+    await new Promise(r => setTimeout(r, 300));
+    await c.get("/recipes/new");
+    fifth = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), { blob: new Blob([PNG], { type: "image/png" }), name: "dish.png" }) });
+  } finally {
+    for (const req of stalled) req.destroy(); // never leave connections open, even if the test fails
+  }
+  assert.equal(fifth.status, 503);
+  assert.equal(fifth.headers.get("retry-after"), "30");
+  await new Promise(r => setTimeout(r, 300));
+  // Once those connections end, uploads are accepted again.
+  await c.get("/recipes/new");
+  const after = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), { blob: new Blob([PNG], { type: "image/png" }), name: "dish.png" }) });
+  assert.equal(after.status, 303);
+  const { rows } = await db.query("SELECT main_image FROM recipes WHERE user_id = $1", [user.user_id]);
+  await fs.unlink(path.join(UPLOAD_DIR, rows[0].main_image));
+});

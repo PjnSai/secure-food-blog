@@ -1,7 +1,7 @@
 # System security test plan
 
 Automated tests are in `tests/integration/security.test.js` and `tests/integration/production.test.js` (run `npm test`).
-Automated results below are from 17 Nov 2026: 131 of 131 tests passed, on the development PC and in a separate clean environment. The tests were also validated by deliberately breaking each defence (see [test-validation.md](test-validation.md)).
+Automated results below are from 18 Nov 2026: 145 of 145 tests passed (17 Nov: 131 of 131 on the development PC and in a separate clean environment). The tests were also validated by deliberately breaking each defence (see [test-validation.md](test-validation.md)).
 Manual tests use the pages in `tests/manual/` and the browser's developer tools.
 Fill in **Result** after each run and note any fix made because of a failure.
 
@@ -38,12 +38,17 @@ Fill in **Result** after each run and note any fix made because of a failure.
 | ST-29 | Session hijacking | Copy a trust cookie to another account, and reuse it after the owner signs in again | Code still required in both cases | Auto || Pass (17 Nov 2026) |
 | ST-30 | Account enumeration | Wrong password vs unknown email on a trusted browser | Identical responses | Auto || Pass (17 Nov 2026) |
 | ST-31 | Separation of duties (database layer) | Update a request so the approver is the requester, directly in the database | Rejected by a CHECK constraint | Auto | Pass (17 Nov 2026) |
+| ST-32 | Pixel flood | Upload a small PNG whose header claims 60000 x 60000 pixels | Rejected (400), nothing saved | Auto | Pass (18 Nov 2026) |
+| ST-33 | Password guessing with a stolen session | 10 wrong passwords on "Request deletion", then the right one | 11th attempt refused (429) even with the right password; nothing changed; flagged once; other accounts unaffected | Auto | Pass (18 Nov 2026) |
+| ST-34 | Session table flooding | Load the sign-in page; then sign in | Signed-out session lasts 1 hour; signed-in session 8 hours | Auto | Pass (18 Nov 2026) |
+| ST-35 | Memory exhaustion via uploads | Hold 4 uploads open, send a 5th; release them, send again | 5th refused (503, Retry-After 30); accepted once the others end | Auto | Pass (18 Nov 2026) |
 | PT-01 | HTTP downgrade (production) | Plain-HTTP request with a fake Host header | 308 redirect to the configured https:// address, not the fake host | Auto | Pass (17 Nov 2026) |
 | PT-02 | Transport security (production) | HTTPS response headers | HSTS (1 year) and `upgrade-insecure-requests` | Auto | Pass (17 Nov 2026) |
 | PT-03 | Session hijacking (production) | Session cookie attributes | `__Host-` prefix, Secure, HttpOnly, SameSite=Lax, no Domain | Auto | Pass (17 Nov 2026) |
 | PT-04 | Information leakage (production) | Error page | No stack traces or file paths | Auto | Pass (17 Nov 2026) |
 | PT-05 | Availability (production) | Health check over plain HTTP | 200 "ok" (not redirected) | Auto | Pass (17 Nov 2026) |
 | PT-06 | Fail-safe start-up | Start in production with http:// address, no email settings, short pepper, remote database without TLS | Refuses to start with a clear message each time | Auto | Pass (17 Nov 2026) |
+| PT-07 | Search flooding / log flooding (limits on) | 80 searches in a row | First 60 allowed, rest 429; browsing without a search still works; one log row for the 20 refusals | Auto | Pass (18 Nov 2026) |
 | MT-01 | Clickjacking | Open `tests/manual/clickjack-test.html` while the site runs | Frame stays empty; console shows the CSP/X-Frame-Options refusal | Manual | |
 | MT-02 | CSRF | Sign in, then open `tests/manual/csrf-attack.html` and click the button | Request blocked (403 "Request blocked" page); recipe not deleted | Manual | |
 | MT-03 | Cookie theft via XSS | In developer tools console run `document.cookie` while signed in | Session cookie not shown (HttpOnly) | Manual | |

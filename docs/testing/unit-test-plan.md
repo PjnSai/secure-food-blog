@@ -1,7 +1,7 @@
 # System unit test plan
 
 Unit tests check individual functions without a database or web server.
-Run with `npm run test:unit`. Automated results below are from 17 Nov 2026 (131 of 131 tests passed). The tests were validated by deliberately breaking the code they protect: see [test-validation.md](test-validation.md).
+Run with `npm run test:unit`. Automated results below are from 18 Nov 2026 (145 of 145 tests passed). The tests were validated by deliberately breaking the code they protect: see [test-validation.md](test-validation.md).
 
 | ID | Unit | Test | Expected | File | Result |
 |---|---|---|---|---|---|
@@ -36,3 +36,6 @@ Run with `npm run test:unit`. Automated results below are from 17 Nov 2026 (131 
 | UT-29 | One-time codes | Keyed hash of a code; wrong code; wrong key | Matches only the right code with the right key | `passwords.test.js` || Pass (17 Nov 2026) |
 | UT-30 | Images | JPEG with GPS metadata; malformed JPEG | GPS removed, image data kept; malformed file left unchanged | `images.test.js` || Pass (17 Nov 2026) |
 | UT-31 | Passwords | Same password typed with composed vs decomposed accents | Both verify (NFC normalisation) | `passwords.test.js` || Pass (17 Nov 2026) |
+| UT-32 | Rate limiter | Six attempts with a limit of 2; check without counting | Only the first refusal is marked for logging; checking doesn't use up attempts | `rate-limiter.test.js` || Pass (18 Nov 2026) |
+| UT-33 | Rate limiter | IPv4, IPv4-in-IPv6 and several IPv6 addresses; two addresses in one /64 through the middleware | IPv6 grouped by /64 (one shared limit), other networks separate | `rate-limiter.test.js` || Pass (18 Nov 2026) |
+| UT-34 | Images | Width and height of PNG, GIF, JPEG and WebP headers; truncated headers | Correct sizes; unreadable headers give no size (and are refused) | `images.test.js` || Pass (18 Nov 2026) |

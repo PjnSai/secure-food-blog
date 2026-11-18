@@ -106,7 +106,7 @@ route can skip the check by mistake.
 | Threat | Protection |
 |---|---|
 | Clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
-| Denial of service | Hand-written rate limiter per IP, per user and per email address; 100 KB form limit; 5 MB per image, max 6 images; pagination; 5-second database timeout; capped limiter memory; slow-request timeouts; connection pool limit |
+| Denial of service | Rate limits per address, account and email address; daily limits per account; every list paged; size limits on every input; at most 4 uploads in memory at once; 5-second database timeout; capped limiter memory; slow-request timeouts. Full list in [Limits and abuse controls](#limits-and-abuse-controls) |
 | Brute force | Temporary lockout, per-IP limits on sign-in and code entry, 5 attempts per code, codes expire after 5 minutes |
 | Malicious upload | Type read from the file's first bytes, not the name; random server-chosen names; JPEG metadata removed; sandboxed when served; old files only deleted if the name matches the server's own pattern (no path traversal) |
 | Broken access control / IDOR | Ownership condition inside every UPDATE/DELETE; role checks on admin routes; random UUIDs; blocked users get the same 404 as a missing page |
@@ -118,6 +118,95 @@ route can skip the check by mistake.
 | Vulnerable or tampered dependencies | 8 dependencies, no compiled add-ons; deprecated `csurf`, `bcrypt`, `body-parser`, `axios`, `slugify`, `helmet` and all CDN assets removed; `multer` 2.x; lockfile + `npm ci`; `npm audit` and Dependabot in CI |
 | Exceptional conditions | Central error handler; every async failure is caught; crash = log and restart; graceful shutdown closes the database |
 | Data in transit (production) | HSTS; secure cookies; TLS required to the database and to the mail server |
+
+## Limits and abuse controls
+
+Every feature was checked for how it could be overused: by a script, a spammer,
+someone holding a stolen session, or a flood of traffic. Each limit has a reason,
+and is set well above what a real person needs.
+
+Sources: OWASP Top 10:2025 A06 Insecure Design and A10 Mishandling of Exceptional
+Conditions; OWASP API Security Top 10:2023 API4 (Unrestricted Resource
+Consumption) and API6 (Unrestricted Access to Sensitive Business Flows); the
+OWASP Denial of Service, Authentication and Forgot Password cheat sheets;
+NIST SP 800-63B-4 section 3.2.2 (rate limiting: at most 100 consecutive failures
+per authenticator, lower limits allowed); NCSC denial-of-service guidance.
+
+### Rate limits
+
+Counted in memory per client address. IPv6 addresses are grouped by their first
+64 bits, because one home or phone is usually given a whole /64 block and could
+otherwise change address to dodge every limit. When a limit is hit, the event is
+logged **once per window**, so a flood can't turn into a flood of database writes.
+
+| What | Limit | Why |
+|---|---|---|
+| Whole site | 300 requests a minute per address | Stops simple floods from one machine |
+| Sign in (password step) | 20 per 15 minutes per address | Password guessing and spraying across accounts |
+| Wrong passwords on one account | 5, then sign-in paused 15 minutes (with email) | Guessing one account; temporary so it can't lock someone out for good. NIST allows up to 100. |
+| Sign-in code, resend, authenticator setup | 20 per 15 minutes per address; 5 wrong tries per code; codes last 5 minutes; whole code step 10 minutes; one resend a minute | A 6-digit code has a million values: 5 tries gives a 1 in 200,000 chance |
+| Sign up | 10 an hour per address | Fake accounts; unconfirmed accounts are deleted after 7 days |
+| Forgot password, reset form, change password | 10 an hour per address | Email flooding and guessing |
+| Emails to one address (reset, "already registered") | 3 an hour | Using the site to flood someone's inbox |
+| Password re-entry (Account and admin pages) | 10 wrong passwords per 15 minutes **per account** | Someone with a stolen session can't guess the password; counts only wrong guesses, so normal use never hits it |
+| Search | 60 a minute per address | Each search scans titles, descriptions and ingredients |
+| Posting, following, blocking, reporting, deleting, admin actions | 60 per 10 minutes per account | Spam and scripted actions |
+| Uploading recipes | 30 an hour per account | Disk space and processing |
+
+### Daily limits (stored in the database)
+
+These are counted in the database, so they survive a restart and would work
+across several servers.
+
+| What | Limit | Why |
+|---|---|---|
+| New recipes | 20 per account per 24 hours | Disk space (up to 6 photos each) |
+| Comments | 100 per account per 24 hours | Spam |
+| Open reports | 20 per account waiting for review | Flooding the admin queue (duplicates of the same thing are merged) |
+
+### Size limits
+
+| What | Limit |
+|---|---|
+| Form body | 100 KB, 300 fields |
+| Photos | 5 MB each, 1 main + 5 extra; type read from the file's bytes; at most 12,000 pixels a side and 50 megapixels (stops "pixel flood" images that freeze viewers' browsers) |
+| Uploads in memory | At most 4 upload forms read at once; others get "busy, try again" (503) so memory use stays bounded |
+| Text fields | Title 200, description 2,000, up to 60 ingredients of 300 and 40 steps of 1,500, comment 1,000, report reason 500, search 100 characters |
+| Passwords | 8 to 128 characters (longer input is refused before hashing, so it can't be used to make the server work hard) |
+| Trusted browsers | 10 per account (oldest removed) |
+| Page numbers | 1 to 1,000 |
+
+### Pagination
+
+| List | Page size |
+|---|---|
+| Home page | Newest 8 |
+| Browse and search, profiles, Following feed, admin users | 12 |
+| Comments on a recipe | 50, oldest first; posting takes you to the last page |
+| Admin audit log | 24 |
+| Admin reports | 25 |
+| Admin change requests | Newest 50 (pending first) |
+| Admin user page history | Last 15 events |
+
+### Timeouts and lifetimes
+
+| What | Time |
+|---|---|
+| Request headers / whole request | 20 seconds / 60 seconds (slow-request attacks) |
+| Database query | 5 seconds |
+| Signed-in session | 30 minutes idle (15 for admins), 8 hours at most |
+| Signed-out session (only holds a form token) | 1 hour, so loading the sign-in page repeatedly can't fill the session table for long |
+| Email confirmation / reset link | 24 hours / 1 hour, single use |
+| Admin change request | 72 hours |
+| Health check | Database check reused for 5 seconds (it runs before the rate limiter) |
+
+### Business rules that stop misuse
+
+- You can't report your own content, and the same open report isn't stored twice.
+- Comments can be turned off per recipe; blocking stops comments, follows and viewing both ways.
+- Deleting an account, removing someone's authenticator app and admin changes need a typed confirmation, a reason or the admin's password.
+- Admin email lookups only match an exact address (no browsing of emails) and every lookup is recorded.
+- Recipe photos are checked before the upload is read for ownership and daily limits, so files are never buffered for a request that will be refused.
 
 ## Other attacks considered
 
@@ -305,7 +394,10 @@ Node's built-in `crypto` module.
 ## Known limits
 
 - Rate-limit counters are kept in memory, so they reset on restart and aren't
-  shared between several servers.
+  shared between several servers. (Daily limits and lockouts are stored in the
+  database, so they do survive.)
+- Search uses `ILIKE` over every recipe. Fine at this size; a busy site would add
+  a PostgreSQL trigram index (`pg_trgm`).
 - A very large distributed denial-of-service attack has to be absorbed in front of
   the app (for example by a CDN), not inside it.
 - Images are checked and metadata-stripped, but not fully re-encoded.

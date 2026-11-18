@@ -8,13 +8,14 @@ independent layer is still doing the job.
 
 Run on 17 Nov 2026 against the real app and a real PostgreSQL test database.
 After each break the original code was restored and the full suite was run
-again (131 of 131 passed).
+again (131 of 131 passed). The abuse limits added on 18 Nov 2026 were
+validated the same way (N1 to N12 below; 145 of 145 passed afterwards).
 
 ## Summary
 
 | Result | Count |
 |---|---|
-| Caught: the tests failed as they should | 40 |
+| Caught: the tests failed as they should | 52 |
 | Blocked by a second layer (by design) | 3 |
 | Missed | 0 |
 
@@ -80,6 +81,23 @@ layer is tested on its own too:
 | M41 | Uploads served without sandbox | FT-27 | 1 of 1 failed | Caught |
 | M42 | Production starts without HTTPS address | PT-06 | 1 of 1 failed | Caught |
 
+## Abuse limits (18 Nov 2026)
+
+| # | Broken on purpose | Test | Failed | Verdict |
+|---|---|---|---|---|
+| N1 | Every refused request logged (not once per window) | PT-07 | 1 of 1 failed | Caught |
+| N2 | Search limit removed | PT-07 | 1 of 1 failed | Caught |
+| N3 | Password re-entry block ignored | ST-33 | 1 of 1 failed | Caught |
+| N4 | Image size check removed (pixel flood accepted) | ST-32 | 1 of 1 failed | Caught |
+| N5 | Upload memory cap removed | ST-35 | 1 of 1 failed | Caught |
+| N6 | Signed-out sessions last 8 hours | ST-34 | 1 of 1 failed | Caught |
+| N7 | All comments on one page | FT-41 | 1 of 1 failed | Caught |
+| N8 | Daily recipe limit removed | FT-42 | 1 of 1 failed | Caught |
+| N9 | Daily comment limit removed | FT-42 | 1 of 1 failed | Caught |
+| N10 | Open-report limit removed | FT-42 | 1 of 1 failed | Caught |
+| N11 | Admin reports on one long page | FT-43 | 1 of 1 failed | Caught |
+| N12 | Rate limiter keyed by single IPv6 address | unit: "whole IPv6 /64" | 1 of 1 failed | Caught |
+
 ## Problems found by this validation, and fixed
 
 Validating the tests also found real issues, which were fixed before the
@@ -92,6 +110,8 @@ results above were recorded:
 | One functional test (FT-23) accepted a missing notification email without failing | The test now requires the emails to arrive |
 | Running only some tests could leave the test process waiting forever | Test servers and database connections no longer keep the process alive; clean-up is safe when no test in a file runs |
 | Production-only settings (secure cookies, HTTPS redirect, HSTS, start-up checks) had no automated tests | Added `tests/integration/production.test.js` (PT-01 to PT-06), which starts the app in production mode |
+| The IPv6 grouping was only tested as a function, not through the rate limiter, so N12 first went unnoticed | Added a unit test that sends requests from two addresses in one /64 through the real middleware |
+| ST-35 left its stalled connections open when it failed, so a failing run hung instead of reporting | The connections are now always closed, even when the test fails |
 
 ## How to repeat it
 

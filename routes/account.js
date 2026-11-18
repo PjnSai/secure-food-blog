@@ -7,7 +7,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { limits } from "../middleware/rateLimit.js";
 import { noStore } from "../middleware/securityHeaders.js";
 import { decryptField, revokeSessions } from "../db/users.js";
-import { hashPassword, verifyPassword, passwordProblem, isPwned } from "../utils/passwords.js";
+import { hashPassword, passwordProblem, isPwned } from "../utils/passwords.js";
 import { encrypt, decrypt, maskEmail } from "../utils/crypto.js";
 import { generateSecret, verifyTotp, otpauthUri, formatSecret, currentStep } from "../utils/totp.js";
 import { mail, sendInBackground } from "../utils/mailer.js";
@@ -17,6 +17,7 @@ import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
 import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser } from "../utils/trustedDevices.js";
 import { isUuid } from "../utils/validation.js";
+import { confirmCurrentPassword } from "../utils/stepUp.js";
 
 const router = express.Router();
 router.use(requireAuth, noStore);
@@ -26,11 +27,8 @@ const back = (req, res, type, text) => {
   return res.redirect(303, "/account");
 };
 
-async function checkPassword(req) {
-  const password = typeof req.body.currentPassword === "string" ? req.body.currentPassword : "";
-  if (!password || password.length > 128) return false;
-  return verifyPassword(password, req.user.password_hash, config.pepper);
-}
+// Password re-entry, with a per-account limit on wrong guesses (utils/stepUp.js).
+const checkPassword = req => confirmCurrentPassword(req);
 
 async function renderAccount(req, res, { setup = null, recoveryCodes = null } = {}) {
   const { rows } = await db.query(
@@ -90,7 +88,7 @@ router.post("/password", limits.passwordReset, async (req, res) => {
   return back(req, res, "success", "Password changed. You've been signed out on every other device.");
 });
 
-router.post("/sessions/revoke", async (req, res) => {
+router.post("/sessions/revoke", limits.write, async (req, res) => {
   await revokeSessions(req.user.user_id, req.sessionID);
   await forgetTrustedBrowsers(req.user.user_id);
   await audit(req, "session.revoked_others");
@@ -183,14 +181,14 @@ router.post("/2fa/disable", limits.otp, async (req, res) => {
 
 // ---------------------------------------------------------- trusted browsers
 
-router.post("/trusted/:deviceId/remove", async (req, res) => {
+router.post("/trusted/:deviceId/remove", limits.write, async (req, res) => {
   if (isUuid(req.params.deviceId) && await forgetTrustedBrowser(req.user.user_id, req.params.deviceId)) {
     await audit(req, "trusted_browser.removed");
   }
   return back(req, res, "success", "That browser will ask for a code next time.");
 });
 
-router.post("/trusted/remove-all", async (req, res) => {
+router.post("/trusted/remove-all", limits.write, async (req, res) => {
   await forgetTrustedBrowsers(req.user.user_id);
   await audit(req, "trusted_browser.removed_all");
   return back(req, res, "success", "No browsers are trusted now. Every sign-in will ask for a code.");
@@ -198,14 +196,14 @@ router.post("/trusted/remove-all", async (req, res) => {
 
 // ---------------------------------------------------------- deletion request
 
-router.post("/delete-request", async (req, res) => {
+router.post("/delete-request", limits.write, async (req, res) => {
   if (!(await checkPassword(req))) return back(req, res, "error", "Your password was not correct.");
   await db.query("UPDATE users SET deletion_requested_at = NOW() WHERE user_id = $1 AND deletion_requested_at IS NULL", [req.user.user_id]);
   await audit(req, "account.deletion_requested", { flagged: true });
   return back(req, res, "success", "Deletion requested. An admin will delete your account and all your recipes. You can cancel until then.");
 });
 
-router.post("/delete-cancel", async (req, res) => {
+router.post("/delete-cancel", limits.write, async (req, res) => {
   await db.query("UPDATE users SET deletion_requested_at = NULL WHERE user_id = $1", [req.user.user_id]);
   await audit(req, "account.deletion_cancelled");
   return back(req, res, "success", "Deletion request cancelled.");

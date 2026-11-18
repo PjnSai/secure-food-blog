@@ -6,6 +6,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import net from "node:net";
+import { db } from "../../db/pool.js";
 
 const BASE = "https://blog.example.test";
 let child;
@@ -49,7 +50,7 @@ before(async () => {
   process.once("exit", () => child.kill("SIGTERM"));
 });
 
-after(() => child?.kill("SIGTERM"));
+after(async () => { child?.kill("SIGTERM"); await db.end(); });
 
 const viaProxy = (path, proto, init = {}) =>
   fetch(url + path, { ...init, redirect: "manual", headers: { "X-Forwarded-Proto": proto, ...(init.headers ?? {}) } });
@@ -110,4 +111,22 @@ test("PT-06 production refuses to start without HTTPS, email or strong secrets (
   r = await startExpectingFailure({ DB_HOST: "db.example.test", DB_SSL: "off" });
   assert.ok(r.failed);
   assert.match(r.stderr, /TLS/);
+});
+
+test("PT-07 searches are limited to 60 a minute, and a flood is logged once, not per request", async () => {
+  const started = new Date();
+  const statuses = [];
+  for (let i = 0; i < 80; i++) statuses.push((await viaProxy(`/browse?q=soup${i}`, "https")).status);
+  assert.deepEqual(statuses.slice(0, 60), Array(60).fill(200));
+  assert.deepEqual(statuses.slice(60), Array(20).fill(429));
+  assert.equal((await viaProxy("/browse", "https")).status, 200, "browsing without a search still works");
+  let logged = 0;
+  for (let i = 0; i < 40 && logged === 0; i++) {
+    await new Promise(r => setTimeout(r, 50));
+    ({ rows: [{ n: logged }] } = await db.query(
+      "SELECT COUNT(*)::int AS n FROM audit_log WHERE action = 'rate_limit.hit' AND details->>'limiter' = 'search' AND created_at >= $1",
+      [started],
+    ));
+  }
+  assert.equal(logged, 1, "20 refused requests, 1 log row");
 });

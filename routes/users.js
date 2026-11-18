@@ -102,7 +102,7 @@ router.post("/u/:handle/follow", requireAuth, limits.write, async (req, res) => 
   res.redirect(303, `/u/${target.handle}`);
 });
 
-router.post("/u/:handle/unfollow", requireAuth, async (req, res) => {
+router.post("/u/:handle/unfollow", requireAuth, limits.write, async (req, res) => {
   const target = await targetUser(req, res);
   if (!target) return;
   await db.query("DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2", [req.user.user_id, target.user_id]);
@@ -127,7 +127,7 @@ router.post("/u/:handle/block", requireAuth, limits.write, async (req, res) => {
   res.redirect(303, `/u/${target.handle}`);
 });
 
-router.post("/u/:handle/unblock", requireAuth, async (req, res) => {
+router.post("/u/:handle/unblock", requireAuth, limits.write, async (req, res) => {
   const target = await targetUser(req, res);
   if (!target) return;
   await db.query("DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2", [req.user.user_id, target.user_id]);

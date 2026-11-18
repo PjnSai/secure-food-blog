@@ -37,7 +37,7 @@ and Stephen Oke Mathew.
 | Cross-site scripting | All output escaped; text stored as typed; strict Content Security Policy with no inline scripts; only YouTube ids stored for videos |
 | Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
-| Denial of service / brute force | Hand-written rate limiter (per IP, user and email); request, upload and page-size limits; database and slow-request timeouts |
+| Denial of service / brute force / spam | Hand-written rate limiter (per IP or IPv6 network, per account, per email address); daily limits per account; every list paged; request, upload, image-size and memory limits; database and slow-request timeouts ([full list](docs/security.md#limits-and-abuse-controls)) |
 | Malicious uploads | Files checked by content, held in memory until the CSRF check passes, saved under random names, photo metadata removed, served sandboxed |
 | Stolen database | Passwords: scrypt with salt and pepper. Names, emails and 2FA secrets: AES-256-GCM. Email lookups: keyed blind index |
 | Admin misuse | Least-privilege roles, two-admin approval for admin changes, password re-entry, audit log the app can't edit |
@@ -166,7 +166,7 @@ they refuse to run unless the database name ends in `_test`.
 
 GitHub Actions runs the whole suite and `npm audit` on every push. The tests were
 validated by breaking each defence on purpose and checking the right test fails
-(43 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
+(55 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
 
 ## Deploying
 

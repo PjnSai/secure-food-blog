@@ -75,7 +75,7 @@
   <% } %>
 
   <section class="card" id="comments">
-    <h2>Comments (<%= comments.length %>)</h2>
+    <h2>Comments (<%= commentTotal %>)</h2>
     <% comments.forEach(c => { %>
       <div class="comment">
         <strong><a href="/u/<%= c.handle %>">@<%= c.handle %></a></strong>
@@ -115,6 +115,13 @@
       </div>
     <% }) %>
     <% if (!comments.length) { %><p class="muted">No comments yet.</p><% } %>
+    <% if (commentPages > 1) { %>
+      <nav class="pager" aria-label="Comment pages">
+        <span><% if (commentPage > 1) { %><a class="btn btn-secondary btn-small" href="?cpage=<%= commentPage - 1 %>#comments">← Earlier comments</a><% } %></span>
+        <span class="muted small">Page <%= commentPage %> of <%= commentPages %></span>
+        <span><% if (commentPage < commentPages) { %><a class="btn btn-secondary btn-small" href="?cpage=<%= commentPage + 1 %>#comments">Later comments →</a><% } %></span>
+      </nav>
+    <% } %>
 
     <% if (!recipe.allow_comments) { %>
       <p class="muted">The author has turned comments off.</p>

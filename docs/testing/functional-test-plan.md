@@ -2,7 +2,7 @@
 
 Checks that every feature works end to end through the website, with a real
 database. Automated tests are in `tests/integration/features.test.js` (`npm test`).
-Automated results below are from 17 Nov 2026 (131 of 131 tests passed). The tests were validated by deliberately breaking the code they protect: see [test-validation.md](test-validation.md).
+Automated results below are from 18 Nov 2026 (145 of 145 tests passed). The tests were validated by deliberately breaking the code they protect: see [test-validation.md](test-validation.md).
 
 | ID | Feature | Test | Expected | Result |
 |---|---|---|---|---|
@@ -46,3 +46,6 @@ Automated results below are from 17 Nov 2026 (131 of 131 tests passed). The test
 | FT-38 | Trusted browser | Admin signs in; member becomes admin | Not offered to admins; trust ignored after promotion || Pass (17 Nov 2026) |
 | FT-39 | Trusted browser | Change password / sign out everywhere / remove browser | Code required again each time || Pass (17 Nov 2026) |
 | FT-40 | Vulnerability reporting | Fetch `/.well-known/security.txt` | Contact and expiry lines (when a contact is configured) | Pass (17 Nov 2026) |
+| FT-41 | Comment paging | 120 comments on a recipe; open pages 1, 3 and 99; post a new comment | 50 per page, oldest first; past the end shows the last page; posting opens the last page with the new comment || Pass (18 Nov 2026) |
+| FT-42 | Daily limits | 20 recipes, 100 comments and 20 open reports already today; try one more of each; repeat a day later | Each refused (429 or a warning) and nothing saved; allowed again after 24 hours || Pass (18 Nov 2026) |
+| FT-43 | Admin report paging | 30 open reports | 25 on page 1, 5 on page 2 || Pass (18 Nov 2026) |

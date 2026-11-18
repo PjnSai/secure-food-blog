@@ -11,13 +11,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { audit } from "../utils/audit.js";
-import { detectImageType, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
+import { detectImageType, imageDimensions, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
 
 export { detectImageType, isStoredImageName };
 
 export const UPLOAD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "uploads");
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_EXTRA_IMAGES = 5;
+export const MAX_IMAGE_SIDE = 12_000;
+export const MAX_IMAGE_PIXELS = 50_000_000;
 const parser = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -33,8 +35,28 @@ const parser = multer({
   { name: "extra_images", maxCount: MAX_EXTRA_IMAGES },
 ]);
 
+// Uploads are held in memory until they've been checked (so a rejected
+// file never touches the disk). Each form can hold up to 6 x 5 MB, so only
+// a few are read at once; the rest are asked to try again shortly. This
+// keeps memory use bounded however many people upload at the same time.
+export const MAX_CONCURRENT_UPLOADS = 4;
+let activeUploads = 0;
+
 // Parses the multipart form into req.body / req.files (memory only).
 export function parseRecipeForm(req, res, next) {
+  if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+    audit(req, "upload.busy", {});
+    res.set("Retry-After", "30");
+    return res.status(503).render("error.ejs", {
+      title: "Busy right now",
+      message: "Lots of photos are being uploaded at the moment. Please go back and try again in a minute.",
+    });
+  }
+  activeUploads += 1;
+  let released = false;
+  const release = () => { if (!released) { released = true; activeUploads -= 1; } };
+  res.once("finish", release);
+  res.once("close", release);
   parser(req, res, err => {
     if (!err) return next();
     const tooBig = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
@@ -54,6 +76,16 @@ export function checkUploadedImages(files = {}) {
     const type = detectImageType(file.buffer);
     if (!type) {
       const error = new Error("One of the files is not a JPG, PNG, GIF or WebP image.");
+      error.expose = true;
+      error.uploadRejected = true;
+      throw error;
+    }
+    // Refuse "pixel flood" images (tiny file, enormous picture) and files
+    // whose size can't be read. Phone photos are well inside these limits.
+    const size = imageDimensions(file.buffer, type);
+    if (!size || size.width < 1 || size.height < 1 || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE
+        || size.width * size.height > MAX_IMAGE_PIXELS) {
+      const error = new Error(`Photos can be at most ${MAX_IMAGE_SIDE} pixels wide or tall (${MAX_IMAGE_PIXELS / 1_000_000} megapixels).`);
       error.expose = true;
       error.uploadRejected = true;
       throw error;

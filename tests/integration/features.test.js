@@ -852,3 +852,93 @@ test("FT-40 security.txt tells researchers how to report vulnerabilities", async
   assert.match(res.text, /^Contact: mailto:/m);
   assert.match(res.text, /^Expires: \d{4}-/m);
 });
+
+// ------------------------------------------------------------ paging and daily limits
+
+test("FT-41 comments are shown 50 per page; a new comment opens the last page", async () => {
+  const owner = await createUser();
+  const chatty = await createUser();
+  const recipe = await createRecipe(owner.user_id);
+  for (let i = 1; i <= 120; i++) {
+    await db.query(
+      "INSERT INTO comments (recipe_id, user_id, body, created_at) VALUES ($1, $2, $3, NOW() - make_interval(secs => $4))",
+      [recipe.recipe_id, chatty.user_id, `Comment number ${i}.`, 1000 - i],
+    );
+  }
+  const c = client();
+  const first = await c.get(`/recipes/${recipe.recipe_id}`);
+  assert.match(first.text, /Comments \(120\)/);
+  assert.match(first.text, /Page 1 of 3/);
+  assert.match(first.text, /Comment number 1\./);
+  assert.doesNotMatch(first.text, /Comment number 51\./);
+  const third = await c.get(`/recipes/${recipe.recipe_id}?cpage=3`);
+  assert.match(third.text, /Comment number 120\./);
+  assert.doesNotMatch(third.text, /Comment number 100\./);
+  assert.equal((await c.get(`/recipes/${recipe.recipe_id}?cpage=99`)).text.includes("Page 3 of 3"), true, "past the end shows the last page");
+
+  await c.login(owner);
+  await c.get(`/recipes/${recipe.recipe_id}`);
+  const posted = await c.post(`/recipes/${recipe.recipe_id}/comments`, { _csrf: c.csrf(), body: "The newest comment." });
+  assert.equal(posted.location, `/recipes/${recipe.recipe_id}?cpage=last#comments`);
+  const last = await c.get(`/recipes/${recipe.recipe_id}?cpage=last`);
+  assert.match(last.text, /The newest comment\./);
+});
+
+test("FT-42 daily limits: 20 recipes and 100 comments per account per day; 20 open reports", async () => {
+  const user = await createUser();
+  const other = await createUser();
+  const target = await createRecipe(other.user_id);
+  for (let i = 0; i < 20; i++) await createRecipe(user.user_id, { title: `Recipe ${i}` });
+  const c = client();
+  await c.login(user);
+  await c.get("/recipes/new");
+  const recipe = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
+  assert.equal(recipe.status, 429);
+  assert.match(recipe.text, /limit of 20 recipes/);
+
+  await db.query(
+    "INSERT INTO comments (recipe_id, user_id, body) SELECT $1, $2, 'filler' FROM generate_series(1, 100)",
+    [target.recipe_id, user.user_id],
+  );
+  await c.get(`/recipes/${target.recipe_id}`);
+  const comment = await c.post(`/recipes/${target.recipe_id}/comments`, { _csrf: c.csrf(), body: "One more" });
+  assert.equal(comment.status, 429);
+  const { rows: [cm] } = await db.query("SELECT COUNT(*)::int AS n FROM comments WHERE user_id = $1", [user.user_id]);
+  assert.equal(cm.n, 100);
+
+  // 20 open reports already waiting: the 21st is refused.
+  for (let i = 0; i < 20; i++) {
+    const r = await createRecipe(other.user_id, { title: `Reported ${i}` });
+    await db.query("INSERT INTO reports (reporter_id, target_type, target_id, reason) VALUES ($1, 'recipe', $2, 'spam spam')", [user.user_id, r.recipe_id]);
+  }
+  await c.get(`/recipes/${target.recipe_id}`);
+  await c.post("/report", { _csrf: c.csrf(), target_type: "recipe", target_id: target.recipe_id, reason: "Another report", back: "/" });
+  const { rows: [rp] } = await db.query("SELECT COUNT(*)::int AS n FROM reports WHERE reporter_id = $1", [user.user_id]);
+  assert.equal(rp.n, 20);
+
+  // Recipes made more than a day ago don't count.
+  await db.query("UPDATE recipes SET created_at = NOW() - INTERVAL '25 hours' WHERE user_id = $1", [user.user_id]);
+  await c.get("/recipes/new");
+  const later = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
+  assert.equal(later.status, 303);
+  const { rows: [mine] } = await db.query("SELECT main_image FROM recipes WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1", [user.user_id]);
+  await fs.unlink(`${UPLOAD_DIR}/${mine.main_image}`);
+});
+
+test("FT-43 admin reports list is paged (25 per page)", async () => {
+  const admin = await createUser({ role: "admin" });
+  const reporter = await createUser();
+  const author = await createUser();
+  for (let i = 0; i < 30; i++) {
+    const r = await createRecipe(author.user_id, { title: `Reported recipe ${i}` });
+    await db.query("INSERT INTO reports (reporter_id, target_type, target_id, reason) VALUES ($1, 'recipe', $2, 'spam spam')", [reporter.user_id, r.recipe_id]);
+  }
+  const c = client();
+  await c.login(admin);
+  const count = html => (html.match(/name="outcome" value="dismissed"/g) ?? []).length;
+  const page1 = await c.get("/admin/reports");
+  assert.equal(count(page1.text), 25);
+  assert.match(page1.text, /status=open&amp;page=2/);
+  const page2 = await c.get("/admin/reports?status=open&page=2");
+  assert.equal(count(page2.text), 5);
+});

@@ -63,14 +63,22 @@ app.use(express.static(path.join(__dirname, "public"), {
 }));
 
 // Health check for hosting platforms. Checks the database is reachable,
-// reveals nothing else.
+// reveals nothing else. It runs before the rate limiter (platforms call it
+// often from internal addresses), so the database check is reused for 5
+// seconds: flooding /healthz can't turn into a flood of database queries.
+let health = { ok: false, checkedAt: 0, pending: null };
+async function databaseIsUp() {
+  if (Date.now() - health.checkedAt < 5_000) return health.ok;
+  health.pending ??= db.query("SELECT 1").then(() => true, () => false).then(ok => {
+    health = { ok, checkedAt: Date.now(), pending: null };
+    return ok;
+  });
+  return health.pending;
+}
 app.get("/healthz", async (req, res) => {
-  try {
-    await db.query("SELECT 1");
-    res.set("Cache-Control", "no-store").type("text/plain").send("ok");
-  } catch {
-    res.status(503).type("text/plain").send("unavailable");
-  }
+  res.set("Cache-Control", "no-store").type("text/plain");
+  if (await databaseIsUp()) return res.send("ok");
+  return res.status(503).send("unavailable");
 });
 
 // security.txt (RFC 9116): tells security researchers how to report a
@@ -157,7 +165,7 @@ app.use((err, req, res, next) => {
     return res.status(413).render("error.ejs", { title: "Too large", message: "That form was too large." });
   }
   console.error(`Error on ${req.method} ${req.path}:`, err);
-  return res.status(err.expose ? 400 : 500).render("error.ejs", {
+  return res.status(err.expose ? (err.status ?? 400) : 500).render("error.ejs", {
     title: "Something went wrong",
     message: err.expose ? err.message : "Sorry, something went wrong on our side. Please try again.",
   });

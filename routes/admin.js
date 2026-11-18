@@ -13,7 +13,7 @@ import { limits } from "../middleware/rateLimit.js";
 import { noStore } from "../middleware/securityHeaders.js";
 import { deleteImages } from "../middleware/upload.js";
 import { findById, displayName, decryptField, countAdmins, revokeSessions } from "../db/users.js";
-import { verifyPassword } from "../utils/passwords.js";
+import { confirmCurrentPassword } from "../utils/stepUp.js";
 import { emailIndex, maskEmail } from "../utils/crypto.js";
 import { isUuid, pageNumber, validateReason, ValidationError } from "../utils/validation.js";
 import { mail, sendInBackground } from "../utils/mailer.js";
@@ -42,11 +42,8 @@ const backTo = (req, res, url, type, text) => {
 
 // Step-up check: major actions need the admin's password again, so an
 // unattended signed-in browser can't be used to take over the site.
-async function confirmPassword(req) {
-  const password = typeof req.body.currentPassword === "string" ? req.body.currentPassword : "";
-  if (!password || password.length > 128) return false;
-  return verifyPassword(password, req.user.password_hash, config.pepper);
-}
+// Wrong guesses are limited per account (utils/stepUp.js).
+const confirmPassword = req => confirmCurrentPassword(req);
 
 function reasonOrFlash(req, res, url) {
   try {
@@ -114,6 +111,9 @@ router.get("/users", async (req, res) => {
      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`,
     [byEmail, byEmail ? "" : q.toLowerCase().replace(/[^a-z0-9]/g, ""), filter, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE],
   );
+  // Looking someone up by email is recorded (not flagged), so lookups of
+  // personal data are accountable.
+  if (byEmail) await audit(req, "admin.email_lookup", { details: { found: rows.length > 0 } });
   const users = rows.slice(0, PAGE_SIZE).map(u => ({
     ...u, name: displayName(u), email: maskEmail(decryptField(u, "email")),
   }));
@@ -438,8 +438,11 @@ router.post("/requests/:requestId/reject", limits.write, async (req, res) => {
 
 // ---------------------------------------------------------------- reports & content
 
+const REPORTS_PER_PAGE = 25;
+
 router.get("/reports", async (req, res) => {
   const status = ["open", "actioned", "dismissed"].includes(req.query.status) ? req.query.status : "open";
+  const page = pageNumber(req.query.page);
   const { rows } = await db.query(
     `SELECT rp.*, reporter.handle AS reporter_handle,
             r.title AS recipe_title, r.is_hidden AS recipe_hidden,
@@ -452,10 +455,12 @@ router.get("/reports", async (req, res) => {
      LEFT JOIN comments c ON rp.target_type = 'comment' AND c.comment_id = rp.target_id
      LEFT JOIN users tu   ON rp.target_type = 'user'    AND tu.user_id = rp.target_id
      WHERE rp.status = $1
-     ORDER BY rp.created_at ${status === "open" ? "ASC" : "DESC"} LIMIT 100`,
-    [status],
+     ORDER BY rp.created_at ${status === "open" ? "ASC" : "DESC"} LIMIT $2 OFFSET $3`,
+    [status, REPORTS_PER_PAGE + 1, (page - 1) * REPORTS_PER_PAGE],
   );
-  res.render("admin/reports.ejs", { reports: rows, status, section: "reports" });
+  res.render("admin/reports.ejs", {
+    reports: rows.slice(0, REPORTS_PER_PAGE), status, page, hasNext: rows.length > REPORTS_PER_PAGE, section: "reports",
+  });
 });
 
 router.post("/reports/:reportId/close", limits.write, async (req, res) => {

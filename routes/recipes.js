@@ -17,6 +17,7 @@ import { displayName } from "../db/users.js";
 
 const router = express.Router();
 const PAGE_SIZE = 12;
+const COMMENTS_PER_PAGE = 50;
 
 const notFound = res => res.status(404).render("error.ejs", {
   title: "Not found", message: "That recipe doesn't exist or isn't available.",
@@ -25,6 +26,38 @@ const notFound = res => res.status(404).render("error.ejs", {
 // Ids in URLs must be UUIDs. Anything else is a 404 before any query runs.
 for (const name of ["id", "commentId"]) {
   router.param(name, (req, res, next, value) => (isUuid(value) ? next() : notFound(res)));
+}
+
+// Daily limits per account, counted in the database so they still apply
+// after a restart and across several servers. They're far above what a
+// real cook does in a day, and stop one account flooding the site with
+// recipes (disk space), comments (spam) or reports (admin workload).
+export const DAILY_LIMITS = { recipes: 20, comments: 100 };
+export const MAX_OPEN_REPORTS = 20;
+
+async function createdToday(table, userId) {
+  // table is one of two fixed names chosen by the code, never user input.
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM ${table === "recipes" ? "recipes" : "comments"}
+     WHERE user_id = $1 AND created_at > NOW() - INTERVAL '24 hours'`,
+    [userId],
+  );
+  return rows[0].n;
+}
+
+const dailyLimitPage = (res, what) => res.status(429).render("error.ejs", {
+  title: "Daily limit reached",
+  message: `You've reached today's limit of ${DAILY_LIMITS[what]} ${what}. Please try again tomorrow.`,
+});
+
+// Runs before the upload is read, so files are never buffered for a
+// request that will be refused.
+async function recipeQuota(req, res, next) {
+  if ((await createdToday("recipes", req.user.user_id)) >= DAILY_LIMITS.recipes) {
+    await audit(req, "limit.daily_recipes", { flagged: true });
+    return dailyLimitPage(res, "recipes");
+  }
+  return next();
 }
 
 // SQL fragment: hide content between two people when either has blocked
@@ -49,7 +82,11 @@ router.get("/", async (req, res) => {
   res.render("index.ejs", { recipes: rows });
 });
 
-router.get("/browse", async (req, res) => {
+// Text search scans titles, descriptions and ingredients, so searches have
+// their own limit; plain browsing and tag filters only use the site-wide one.
+const searchLimit = (req, res, next) => (req.query.q ? limits.search(req, res, next) : next());
+
+router.get("/browse", searchLimit, async (req, res) => {
   const viewer = req.user?.user_id ?? null;
   const q = searchTerm(req.query.q);
   const tag = Object.hasOwn(ALLOWED_TAGS, req.query.tag ?? "") ? req.query.tag : "";
@@ -101,19 +138,29 @@ router.get("/recipes/:id", async (req, res) => {
   if (!recipe) return notFound(res);
   const viewer = req.user?.user_id ?? null;
 
-  const { rows: comments } = await db.query(
-    `SELECT c.comment_id, c.body, c.created_at, c.user_id, u.handle
-     FROM comments c JOIN users u ON u.user_id = c.user_id
+  // Comments are shown oldest first, a page at a time ("?cpage=last" opens
+  // the newest page, used after posting).
+  const visibleComments = `FROM comments c JOIN users u ON u.user_id = c.user_id
      WHERE c.recipe_id = $1 AND c.is_hidden = FALSE AND u.status = 'active'
-       AND ${notBlocked("c.user_id", "$2")}
-     ORDER BY c.created_at ASC LIMIT 200`,
-    [recipe.recipe_id, viewer],
+       AND ${notBlocked("c.user_id", "$2")}`;
+  const { rows: [{ total }] } = await db.query(
+    `SELECT COUNT(*)::int AS total ${visibleComments}`, [recipe.recipe_id, viewer],
+  );
+  const commentPages = Math.max(1, Math.ceil(total / COMMENTS_PER_PAGE));
+  const commentPage = req.query.cpage === "last" ? commentPages : Math.min(pageNumber(req.query.cpage), commentPages);
+  const { rows: comments } = await db.query(
+    `SELECT c.comment_id, c.body, c.created_at, c.user_id, u.handle ${visibleComments}
+     ORDER BY c.created_at ASC, c.comment_id LIMIT $3 OFFSET $4`,
+    [recipe.recipe_id, viewer, COMMENTS_PER_PAGE, (commentPage - 1) * COMMENTS_PER_PAGE],
   );
 
   res.render("recipe.ejs", {
     recipe,
     author: { handle: recipe.handle, name: displayName(recipe) },
     comments,
+    commentTotal: total,
+    commentPage,
+    commentPages,
     isOwner: viewer === recipe.user_id,
     tags: ALLOWED_TAGS,
   });
@@ -121,7 +168,7 @@ router.get("/recipes/:id", async (req, res) => {
 
 // ------------------------------------------------------------ create
 
-router.post("/recipes", requireAuth, limits.upload, parseRecipeForm, verifyCsrfToken, async (req, res) => {
+router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm, verifyCsrfToken, async (req, res) => {
   const files = req.files ?? {};
   let recipe;
   try {
@@ -265,7 +312,7 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
 
 // ------------------------------------------------------------ delete
 
-router.post("/recipes/:id/delete", requireAuth, async (req, res) => {
+router.post("/recipes/:id/delete", requireAuth, limits.write, async (req, res) => {
   // The owner check is part of the DELETE itself.
   const { rows } = await db.query(
     "DELETE FROM recipes WHERE recipe_id = $1 AND user_id = $2 RETURNING main_image, extra_images",
@@ -290,6 +337,10 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
     setFlash(req, "warning", "Comments are turned off for this recipe.");
     return res.redirect(303, `/recipes/${recipe.recipe_id}`);
   }
+  if ((await createdToday("comments", req.user.user_id)) >= DAILY_LIMITS.comments) {
+    await audit(req, "limit.daily_comments", { flagged: true });
+    return dailyLimitPage(res, "comments");
+  }
   let body;
   try {
     body = validateComment(req.body.body);
@@ -307,12 +358,12 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
   );
   if (rowCount) await audit(req, "comment.created", { targetId: recipe.recipe_id });
   setFlash(req, rowCount ? "success" : "warning", rowCount ? "Comment posted." : "You can't comment on this recipe.");
-  return res.redirect(303, `/recipes/${recipe.recipe_id}#comments`);
+  return res.redirect(303, `/recipes/${recipe.recipe_id}?cpage=last#comments`);
 });
 
 // Comment authors can delete their comments; recipe owners can remove
 // comments on their own recipes.
-router.post("/comments/:commentId/delete", requireAuth, async (req, res) => {
+router.post("/comments/:commentId/delete", requireAuth, limits.write, async (req, res) => {
   const { rows } = await db.query(
     `DELETE FROM comments c USING recipes r
      WHERE c.comment_id = $1 AND r.recipe_id = c.recipe_id
@@ -341,6 +392,14 @@ router.post("/report", requireAuth, limits.write, async (req, res) => {
 
   const { rows } = await db.query(REPORT_TARGETS[type], [targetId]);
   if (!rows.length || rows[0].owner === req.user.user_id) return notFound(res);
+
+  const { rows: [{ open }] } = await db.query(
+    "SELECT COUNT(*)::int AS open FROM reports WHERE reporter_id = $1 AND status = 'open'", [req.user.user_id],
+  );
+  if (open >= MAX_OPEN_REPORTS) {
+    setFlash(req, "warning", `You have ${MAX_OPEN_REPORTS} reports waiting for an admin. Please wait until some are reviewed.`);
+    return res.redirect(303, back);
+  }
 
   let reason;
   try {

@@ -15,7 +15,8 @@ Where the project is and what comes next.
 - [x] Account recovery: recovery codes, admin-assisted 2FA removal, break-glass scripts
 - [x] Password rules from NIST SP 800-63B-4 and NCSC
 - [x] Trusted browsers for members (14 days)
-- [x] Tests validated by deliberately breaking each defence (43 checks)
+- [x] Tests validated by deliberately breaking each defence (55 checks)
+- [x] Limits and abuse controls reviewed for every feature (rate limits, daily limits, paging, size and memory limits)
 
 ## Next: deploy
 
@@ -35,6 +36,7 @@ Where the project is and what comes next.
 ## Later: hardening
 
 - Shared rate-limit store (PostgreSQL table or Redis) if running more than one server
+- Trigram index (`pg_trgm`) for search once there are many recipes
 - Re-encode uploaded images (strip all metadata, normalise format)
 - Scheduled audit-log retention job run by the database owner (e.g. keep 1 year,
   remove IP addresses after 90 days)

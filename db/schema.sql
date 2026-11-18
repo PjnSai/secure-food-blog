@@ -74,6 +74,7 @@ CREATE TABLE comments (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX comments_recipe_idx ON comments (recipe_id, created_at);
+CREATE INDEX comments_user_idx   ON comments (user_id, created_at);  -- daily comment limit
 
 CREATE TABLE follows (
     follower_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -104,6 +105,7 @@ CREATE TABLE reports (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX reports_status_idx ON reports (status, created_at);
+CREATE INDEX reports_reporter_idx ON reports (reporter_id) WHERE status = 'open';  -- open-report limit
 -- One open report per person per item stops report spamming.
 CREATE UNIQUE INDEX reports_one_open_idx ON reports (reporter_id, target_type, target_id) WHERE status = 'open';
 

@@ -40,3 +40,44 @@ export function stripJpegMetadata(buffer) {
   }
   return buffer;
 }
+
+// Width and height read from the image header, without decoding the image.
+// Returns null if the header can't be read. Used to refuse "pixel flood"
+// images: a small file that claims to be enormous (e.g. 60000 x 60000) and
+// freezes or crashes the browser of everyone who opens the recipe.
+export function imageDimensions(buffer, type) {
+  try {
+    if (type === "image/png" && buffer.length >= 24 && buffer.subarray(12, 16).toString("latin1") === "IHDR") {
+      return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+    }
+    if (type === "image/gif" && buffer.length >= 10) {
+      return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+    }
+    if (type === "image/webp" && buffer.length >= 30) {
+      const chunk = buffer.subarray(12, 16).toString("latin1");
+      if (chunk === "VP8 ") return { width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
+      if (chunk === "VP8L") {
+        const bits = buffer.readUInt32LE(21);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+      if (chunk === "VP8X") return { width: buffer.readUIntLE(24, 3) + 1, height: buffer.readUIntLE(27, 3) + 1 };
+      return null;
+    }
+    if (type === "image/jpeg") {
+      // Walk the JPEG segments to the "start of frame", which holds the size.
+      let i = 2;
+      while (i + 9 < buffer.length) {
+        if (buffer[i] !== 0xff) return null;
+        const marker = buffer[i + 1];
+        if (marker === 0xff) { i += 1; continue; } // padding
+        const isFrame = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+        if (isFrame) return { width: buffer.readUInt16BE(i + 7), height: buffer.readUInt16BE(i + 5) };
+        if (marker === 0xda || marker === 0xd9) return null; // image data before any size: malformed
+        i += 2 + buffer.readUInt16BE(i + 2);
+      }
+    }
+  } catch {
+    // Truncated header: treated as unreadable.
+  }
+  return null;
+}
