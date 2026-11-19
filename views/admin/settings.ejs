@@ -1,0 +1,75 @@
+<%- include("../partials/header", { title: "Settings" }) %>
+<div class="admin-layout">
+  <%- include("_nav", { section }) %>
+  <div class="stack">
+    <div class="page-head">
+      <div>
+        <h1>Limits and switches</h1>
+        <p class="muted">Deployment profile: <strong><%= profile %></strong>. Each change needs your password, is limited to the range shown, takes effect within a minute, and is recorded in the audit log. Login, lock-out and hashing limits are set in the server's environment, not here.</p>
+      </div>
+    </div>
+
+    <h2>Switches</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Feature</th><th>Now</th><th>Change</th></tr></thead>
+        <tbody>
+          <% switches.forEach(sw => { %>
+            <tr>
+              <td><%= sw.text %></td>
+              <td><%= sw.on ? "On" : "Off" %><% if (sw.changed) { %> <span class="badge">changed</span><% } %></td>
+              <td>
+                <form action="/admin/settings" method="POST" class="inline-form">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <input type="hidden" name="key" value="<%= sw.key %>">
+                  <input type="hidden" name="value" value="<%= sw.on ? 0 : 1 %>">
+                  <label class="sr-only" for="pw-<%= sw.key %>">Your password</label>
+                  <input id="pw-<%= sw.key %>" type="password" name="currentPassword" placeholder="Your password" autocomplete="current-password" required>
+                  <button type="submit" class="btn"><%= sw.on ? "Turn off" : "Turn on" %></button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Limits</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Limit</th><th>Now</th><th>Allowed</th><th>Change</th></tr></thead>
+        <tbody>
+          <% rows.forEach(r => { %>
+            <tr>
+              <td><%= r.text %> <span class="muted small mono">(<%= r.key %>)</span></td>
+              <td><%= r.value %><% if (r.changed) { %> <span class="badge">changed</span><% } %></td>
+              <td class="small"><%= r.min %> to <%= r.max %></td>
+              <td>
+                <form action="/admin/settings" method="POST" class="inline-form">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <input type="hidden" name="key" value="<%= r.key %>">
+                  <label class="sr-only" for="v-<%= r.key %>">New value</label>
+                  <input id="v-<%= r.key %>" type="number" name="value" min="<%= r.min %>" max="<%= r.max %>" value="<%= r.value %>" required>
+                  <label class="sr-only" for="p-<%= r.key %>">Your password</label>
+                  <input id="p-<%= r.key %>" type="password" name="currentPassword" placeholder="Your password" autocomplete="current-password" required>
+                  <button type="submit" class="btn">Save</button>
+                  <% if (r.changed) { %><button type="submit" name="reset" value="1" class="btn btn-secondary" formnovalidate>Default</button><% } %>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Is the server seeing real visitor addresses?</h2>
+    <p class="muted small">Rate limits count by address. If the address below is a hosting platform's internal one (or the same for everyone), set TRUST_PROXY=1 or every visitor shares one limit.</p>
+    <ul class="mono small">
+      <li>Your address as the app sees it: <%= network.ip %></li>
+      <li>X-Forwarded-For header: <%= network.forwardedFor %></li>
+      <li>TRUST_PROXY: <%= network.trustProxy %></li>
+      <li>Connection treated as secure: <%= network.secure ? "yes" : "no" %></li>
+    </ul>
+  </div>
+</div>
+<%- include("../partials/footer") %>

@@ -35,6 +35,9 @@ CREATE TABLE users (
     totp_secret_enc    TEXT,
     totp_enabled       BOOLEAN     NOT NULL DEFAULT FALSE,
     totp_last_step     BIGINT,                              -- blocks code replay
+    failed_2fa         INTEGER     NOT NULL DEFAULT 0,      -- wrong second-factor codes since last pause/success
+    failed_2fa_streak  INTEGER     NOT NULL DEFAULT 0,      -- consecutive wrong codes (NIST caps this at 100)
+    twofa_locked_until TIMESTAMPTZ,                         -- code entry paused until then
     recovery_codes     TEXT[]      NOT NULL DEFAULT '{}',   -- keyed hashes, one use each
     deletion_requested_at TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -83,6 +86,8 @@ CREATE TABLE follows (
     PRIMARY KEY (follower_id, followee_id),
     CHECK (follower_id <> followee_id)
 );
+
+CREATE INDEX follows_followee_idx ON follows (followee_id);  -- follower counts on profiles
 
 CREATE TABLE blocks (
     blocker_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
@@ -165,6 +170,55 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX audit_log_created_idx ON audit_log (created_at DESC);
 CREATE INDEX audit_log_flagged_idx ON audit_log (flagged, created_at DESC) WHERE flagged;
+CREATE INDEX audit_log_target_idx  ON audit_log (target_id, created_at DESC) WHERE target_id IS NOT NULL;
+
+-- Audit retention. The app account cannot DELETE from audit_log, so without
+-- this the table would grow forever (a way to fill a small database). The
+-- function runs with the owner's rights but only deletes rows older than a
+-- hard floor (30 days; 90 days for flagged rows), at most 5000 per call, so
+-- even a compromised app cannot use it to erase recent evidence.
+CREATE FUNCTION purge_audit_log(keep_days INTEGER, keep_flagged_days INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    removed INTEGER;
+BEGIN
+    IF keep_days IS NULL OR keep_flagged_days IS NULL OR keep_days < 30 OR keep_flagged_days < 90 THEN
+        RAISE EXCEPTION 'audit retention is below the minimum (30 days, 90 days for flagged rows)';
+    END IF;
+    DELETE FROM public.audit_log
+     WHERE log_id IN (
+        SELECT log_id FROM public.audit_log
+         WHERE (flagged = FALSE AND created_at < NOW() - make_interval(days => keep_days))
+            OR (flagged = TRUE  AND created_at < NOW() - make_interval(days => keep_flagged_days))
+         ORDER BY log_id
+         LIMIT 5000);
+    GET DIAGNOSTICS removed = ROW_COUNT;
+    RETURN removed;
+END
+$$;
+REVOKE ALL ON FUNCTION purge_audit_log(INTEGER, INTEGER) FROM PUBLIC;
+
+-- Site-wide counters that must survive a restart (for example the daily
+-- email budget, which protects the email provider's daily cap).
+CREATE TABLE daily_counters (
+    day   DATE        NOT NULL,
+    name  VARCHAR(30) NOT NULL,
+    count INTEGER     NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, name)
+);
+
+-- Limits and on/off switches an administrator may change (utils/limitConfig.js
+-- lists which, and the allowed range of each).
+CREATE TABLE site_settings (
+    key        VARCHAR(40) PRIMARY KEY,
+    value      INTEGER     NOT NULL,
+    updated_by UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- Session store used by connect-pg-simple.
 CREATE TABLE "session" (
@@ -173,5 +227,6 @@ CREATE TABLE "session" (
     expire TIMESTAMP(6) NOT NULL
 );
 CREATE INDEX session_expire_idx ON "session" (expire);
+CREATE INDEX session_user_idx   ON "session" ((sess->>'userId'));   -- per-account session count / sign-out everywhere
 
 COMMIT;

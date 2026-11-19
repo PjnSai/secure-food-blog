@@ -5,10 +5,14 @@
 export class RateLimiter {
   constructor({ windowMs, max, maxKeys = 50_000, now = () => Date.now() }) {
     this.windowMs = windowMs;
-    this.max = max;
+    this._max = max; // a number, or a function returning one (so an admin can change it live)
     this.maxKeys = maxKeys;
     this.now = now;
     this.hits = new Map();
+  }
+
+  get max() {
+    return typeof this._max === "function" ? this._max() : this._max;
   }
 
   // Records one attempt. Returns { allowed, retryAfterSeconds }.
@@ -25,12 +29,13 @@ export class RateLimiter {
       this.hits.set(key, entry);
     }
     entry.count += 1;
+    const max = this.max;
     return {
-      allowed: entry.count <= this.max,
+      allowed: entry.count <= max,
       // True only for the first refused attempt in a window, so callers can
       // log a block once instead of writing a log row for every request in
       // a flood (which would turn the limiter into a database load).
-      firstBlocked: entry.count === this.max + 1,
+      firstBlocked: entry.count === max + 1,
       retryAfterSeconds: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
     };
   }

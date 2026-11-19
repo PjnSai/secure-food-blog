@@ -4,6 +4,7 @@
 // platforms.
 import crypto from "node:crypto";
 import { promisify } from "node:util";
+import { config } from "../config.js";
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -33,8 +34,42 @@ function pepperPassword(password, pepper) {
   return crypto.createHmac("sha256", pepper).update(normalise(password), "utf8").digest();
 }
 
+// Hashing is the most expensive thing the server does on a request (about
+// 32 MiB and a fraction of a second of CPU each), and it runs on the same
+// small thread pool as file and network work. Without a cap, a flood of
+// sign-in attempts from many addresses could use all of it. So only a few
+// hashes run at once, a short queue waits, and anything beyond that is told
+// the site is busy (HTTP 503) instead of being allowed to pile up.
+export class BusyError extends Error {
+  constructor() {
+    super("The site is busy checking passwords right now. Please try again in a few seconds.");
+    this.expose = true;
+    this.status = 503;
+    this.retryAfter = 5;
+  }
+}
+
+let running = 0;
+const waiting = [];
+
+async function withHashSlot(task) {
+  if (running >= config.limits.hashConcurrency) {
+    if (waiting.length >= config.limits.hashQueueMax) throw new BusyError();
+    await new Promise(resolve => waiting.push(resolve)); // the slot is handed over directly
+  } else {
+    running += 1;
+  }
+  try {
+    return await task();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
+  }
+}
+
 async function derive(password, pepper, salt, { N, r, p, keyLength }) {
-  return scrypt(pepperPassword(password, pepper), salt, keyLength, { N, r, p, maxmem: 128 * N * r * 2 });
+  return withHashSlot(() => scrypt(pepperPassword(password, pepper), salt, keyLength, { N, r, p, maxmem: 128 * N * r * 2 }));
 }
 
 // Stored format: scrypt$N$r$p$salt$hash (salt and hash in base64).
@@ -59,7 +94,9 @@ export async function verifyPassword(password, stored, pepper) {
   try {
     const actual = await derive(password, pepper, Buffer.from(saltText, "base64"), { N, r, p, keyLength: expected.length });
     return crypto.timingSafeEqual(actual, expected);
-  } catch {
+  } catch (err) {
+    // "Busy" is not "wrong password": it must not count as a failed sign-in.
+    if (err instanceof BusyError) throw err;
     return false; // fail closed
   }
 }

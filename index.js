@@ -12,6 +12,7 @@ import { limits } from "./middleware/rateLimit.js";
 import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
 import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
+import { startSettingsRefresh } from "./utils/settings.js";
 import { flash } from "./utils/flash.js";
 import { scheduleMaintenance } from "./utils/maintenance.js";
 import authRoutes from "./routes/auth.js";
@@ -48,6 +49,10 @@ app.use((req, res, next) => {
 });
 
 app.use(securityHeaders);
+// Static files are cheap but not free: a generous separate per-address cap
+// (plain 429, no page render) stops one client hammering them.
+app.use(limits.assets);
+
 app.use(express.static(path.join(__dirname, "public"), {
   dotfiles: "ignore",
   index: false,
@@ -68,7 +73,7 @@ app.use(express.static(path.join(__dirname, "public"), {
 // seconds: flooding /healthz can't turn into a flood of database queries.
 let health = { ok: false, checkedAt: 0, pending: null };
 async function databaseIsUp() {
-  if (Date.now() - health.checkedAt < 5_000) return health.ok;
+  if (Date.now() - health.checkedAt < config.limits.healthCheckCacheSec * 1000) return health.ok;
   health.pending ??= db.query("SELECT 1").then(() => true, () => false).then(ok => {
     health = { ok, checkedAt: Date.now(), pending: null };
     return ok;
@@ -107,7 +112,7 @@ app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProd
 
 const PgStore = pgSession(session);
 app.use(session({
-  store: new PgStore({ pool: db, tableName: "session", createTableIfMissing: false, pruneSessionInterval: 15 * 60 }),
+  store: new PgStore({ pool: db, tableName: "session", createTableIfMissing: false, pruneSessionInterval: config.limits.sessionPruneMin * 60 }),
   name: cookieName,
   secret: config.sessionSecret,
   resave: false,
@@ -164,7 +169,9 @@ app.use((err, req, res, next) => {
   if (err.type === "entity.too.large") {
     return res.status(413).render("error.ejs", { title: "Too large", message: "That form was too large." });
   }
-  console.error(`Error on ${req.method} ${req.path}:`, err);
+  if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
+  // "Busy" answers are expected under load: not logged, so a flood cannot fill the log.
+  if (!err.retryAfter) console.error(`Error on ${req.method} ${req.path}:`, err);
   return res.status(err.expose ? (err.status ?? 400) : 500).render("error.ejs", {
     title: "Something went wrong",
     message: err.expose ? err.message : "Sorry, something went wrong on our side. Please try again.",
@@ -178,6 +185,7 @@ if (isMain) {
   }
   const server = app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
   scheduleMaintenance();
+  startSettingsRefresh();
   server.headersTimeout = 20_000;  // slow-request (Slowloris) protection
   server.requestTimeout = 60_000;
 

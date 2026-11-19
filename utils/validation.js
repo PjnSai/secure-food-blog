@@ -132,9 +132,9 @@ export function searchTerm(query) {
   return asString(query).trim().slice(0, 100);
 }
 
-export function pageNumber(query) {
+export function pageNumber(query, max = 1000) {
   const n = Number.parseInt(asString(query), 10);
-  return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : 1;
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : 1;
 }
 
 // Escape % and _ so a search for "50%" is literal, not a wildcard.

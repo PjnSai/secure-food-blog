@@ -261,3 +261,8 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; fo
 }
 [hidden] { display: none !important; }
 .table-wrap + .actions, .table-wrap + form { margin-top: 12px; }
+
+/* Admin settings page */
+.inline-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.inline-form input[type="number"] { width: 6rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

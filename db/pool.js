@@ -6,7 +6,7 @@ import { config } from "../config.js";
 // database (DoS), and max limits concurrent connections.
 export const db = new pg.Pool({
   ...config.db,
-  max: 10,
+  max: config.limits.dbPoolMax,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
   statement_timeout: 5_000,

@@ -3,6 +3,7 @@ import express from "express";
 import { db, withTransaction } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyCsrfToken } from "../middleware/csrf.js";
+import { limit, isOn } from "../utils/settings.js";
 import { limits } from "../middleware/rateLimit.js";
 import {
   parseRecipeForm, checkUploadedImages, saveImage, deleteImages, isStoredImageName, MAX_EXTRA_IMAGES,
@@ -32,8 +33,11 @@ for (const name of ["id", "commentId"]) {
 // after a restart and across several servers. They're far above what a
 // real cook does in a day, and stop one account flooding the site with
 // recipes (disk space), comments (spam) or reports (admin workload).
-export const DAILY_LIMITS = { recipes: 20, comments: 100 };
-export const MAX_OPEN_REPORTS = 20;
+export const DAILY_LIMITS = {
+  get recipes() { return limit("dailyRecipes"); },
+  get comments() { return limit("dailyComments"); },
+};
+const maxOpenReports = () => limit("maxOpenReports");
 
 async function createdToday(table, userId) {
   // table is one of two fixed names chosen by the code, never user input.
@@ -53,6 +57,17 @@ const dailyLimitPage = (res, what) => res.status(429).render("error.ejs", {
 // Runs before the upload is read, so files are never buffered for a
 // request that will be refused.
 async function recipeQuota(req, res, next) {
+  if (!isOn("uploadsOpen")) {
+    return res.status(503).render("error.ejs", { title: "Posting paused", message: "New recipes are paused for a short while. Please try again later." });
+  }
+  const { rows: [{ n }] } = await db.query("SELECT COUNT(*)::int AS n FROM recipes WHERE user_id = $1", [req.user.user_id]);
+  if (n >= limit("maxRecipesPerUser")) {
+    await audit(req, "limit.recipe_total", { flagged: true });
+    return res.status(429).render("error.ejs", {
+      title: "Recipe limit reached",
+      message: `Each account can hold ${limit("maxRecipesPerUser")} recipes. Delete an old one to add a new one.`,
+    });
+  }
   if ((await createdToday("recipes", req.user.user_id)) >= DAILY_LIMITS.recipes) {
     await audit(req, "limit.daily_recipes", { flagged: true });
     return dailyLimitPage(res, "recipes");
@@ -84,13 +99,19 @@ router.get("/", async (req, res) => {
 
 // Text search scans titles, descriptions and ingredients, so searches have
 // their own limit; plain browsing and tag filters only use the site-wide one.
-const searchLimit = (req, res, next) => (req.query.q ? limits.search(req, res, next) : next());
+const searchLimit = (req, res, next) => {
+  if (!req.query.q) return next();
+  if (!isOn("searchOpen")) {
+    return res.status(503).render("error.ejs", { title: "Search paused", message: "Search is paused for a short while. You can still browse." });
+  }
+  return limits.search(req, res, next);
+};
 
 router.get("/browse", searchLimit, async (req, res) => {
   const viewer = req.user?.user_id ?? null;
   const q = searchTerm(req.query.q);
   const tag = Object.hasOwn(ALLOWED_TAGS, req.query.tag ?? "") ? req.query.tag : "";
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
 
   // Fully parameterised: the search text is a value, never part of the SQL.
   const { rows } = await db.query(
@@ -130,7 +151,7 @@ async function loadVisibleRecipe(req, recipeId) {
 }
 
 router.get("/recipes/new", requireAuth, (req, res) => {
-  res.render("recipe-form.ejs", { recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: MAX_EXTRA_IMAGES });
+  res.render("recipe-form.ejs", { recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages") });
 });
 
 router.get("/recipes/:id", async (req, res) => {
@@ -183,7 +204,7 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
     if (!err.expose) throw err;
     if (err.uploadRejected) audit(req, "upload.rejected", { details: { reason: "content" } });
     return res.status(400).render("recipe-form.ejs", {
-      recipe: null, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: MAX_EXTRA_IMAGES,
+      recipe: null, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
     });
   }
 
@@ -244,7 +265,7 @@ function formValues(recipe) {
 
 router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, (req, res) => {
   res.render("recipe-form.ejs", {
-    recipe: req.recipe, values: formValues(req.recipe), error: null, tags: ALLOWED_TAGS, maxExtra: MAX_EXTRA_IMAGES,
+    recipe: req.recipe, values: formValues(req.recipe), error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
   });
 });
 
@@ -260,15 +281,15 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
   try {
     checkUploadedImages(files);
     recipe = validateRecipe(req.body);
-    if (keptExtras.length + (files.extra_images?.length ?? 0) > MAX_EXTRA_IMAGES) {
-      const err = new Error(`A recipe can have at most ${MAX_EXTRA_IMAGES} extra photos. Remove some first.`);
+    if (keptExtras.length + (files.extra_images?.length ?? 0) > limit("maxExtraImages")) {
+      const err = new Error(`A recipe can have at most ${limit("maxExtraImages")} extra photos. Remove some first.`);
       err.expose = true;
       throw err;
     }
   } catch (err) {
     if (!err.expose) throw err;
     return res.status(400).render("recipe-form.ejs", {
-      recipe: current, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: MAX_EXTRA_IMAGES,
+      recipe: current, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
     });
   }
 
@@ -337,6 +358,10 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
     setFlash(req, "warning", "Comments are turned off for this recipe.");
     return res.redirect(303, `/recipes/${recipe.recipe_id}`);
   }
+  if (!isOn("commentsOpen")) {
+    setFlash(req, "warning", "Comments are paused for a short while. Please try again later.");
+    return res.redirect(303, `/recipes/${recipe.recipe_id}`);
+  }
   if ((await createdToday("comments", req.user.user_id)) >= DAILY_LIMITS.comments) {
     await audit(req, "limit.daily_comments", { flagged: true });
     return dailyLimitPage(res, "comments");
@@ -346,6 +371,15 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
     body = validateComment(req.body.body);
   } catch (err) {
     setFlash(req, "error", err.message);
+    return res.redirect(303, `/recipes/${recipe.recipe_id}#comments`);
+  }
+  // Slow down floods and refuse the same text twice in a row (spam).
+  const { rows: [last] } = await db.query(
+    "SELECT body, EXTRACT(EPOCH FROM (NOW() - created_at)) AS age FROM comments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+    [req.user.user_id],
+  );
+  if (last && (Number(last.age) < limit("commentCooldownSec") || (last.body === body && Number(last.age) < 3600))) {
+    setFlash(req, "warning", "Please wait a moment before posting another comment (and avoid posting the same text twice).");
     return res.redirect(303, `/recipes/${recipe.recipe_id}#comments`);
   }
   // Repeat the block check in the INSERT itself (defence in depth).
@@ -396,8 +430,8 @@ router.post("/report", requireAuth, limits.write, async (req, res) => {
   const { rows: [{ open }] } = await db.query(
     "SELECT COUNT(*)::int AS open FROM reports WHERE reporter_id = $1 AND status = 'open'", [req.user.user_id],
   );
-  if (open >= MAX_OPEN_REPORTS) {
-    setFlash(req, "warning", `You have ${MAX_OPEN_REPORTS} reports waiting for an admin. Please wait until some are reviewed.`);
+  if (open >= maxOpenReports()) {
+    setFlash(req, "warning", `You have ${maxOpenReports()} reports waiting for an admin. Please wait until some are reviewed.`);
     return res.redirect(303, back);
   }
 

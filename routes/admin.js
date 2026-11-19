@@ -21,6 +21,8 @@ import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { ROLE_PERMISSIONS, MAJOR_ACTIONS } from "../utils/permissions.js";
 import { forgetTrustedBrowsers } from "../utils/trustedDevices.js";
+import { limit, isOn, saveSetting, clearSetting, changedKeys } from "../utils/settings.js";
+import { ADMIN_EDITABLE, SWITCH_KEYS, limitDefinition, switchDefinition } from "../utils/limitConfig.js";
 
 const router = express.Router();
 router.use(requireAdmin, noStore);
@@ -225,7 +227,7 @@ router.post("/users/:id/reset-2fa", limits.write, async (req, res) => {
   const reason = reasonOrFlash(req, res, url);
   if (!reason) return;
   await db.query(
-    "UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}' WHERE user_id = $1 AND role = 'member'",
+    "UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}', failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL WHERE user_id = $1 AND role = 'member'",
     [target.user_id],
   );
   await revokeSessions(target.user_id);
@@ -531,6 +533,42 @@ router.get("/audit", async (req, res) => {
     flaggedOnly,
     section: "audit",
   });
+});
+
+// ------------------------------------------------------------ settings
+// Adjustable limits and on/off switches. Every value is clamped to the
+// range in utils/limitConfig.js, so even a mistyped number or a hijacked
+// admin session cannot remove a protection; security-critical limits (login
+// attempts, lock times, hashing) are environment-only and not listed here.
+router.get("/settings", async (req, res) => {
+  const changed = changedKeys();
+  res.render("admin/settings.ejs", {
+    section: "settings",
+    profile: config.deployProfile,
+    rows: ADMIN_EDITABLE.map(key => ({ key, ...limitDefinition(key), value: limit(key), changed: changed.has(key) })),
+    switches: SWITCH_KEYS.map(key => ({ key, text: switchDefinition(key).text, on: isOn(key), changed: changed.has(key) })),
+    network: { ip: req.ip, forwardedFor: req.get("x-forwarded-for") ?? "(none)", trustProxy: config.trustProxy, secure: req.secure },
+  });
+});
+
+router.post("/settings", limits.write, async (req, res) => {
+  if (!(await confirmPassword(req))) {
+    await audit(req, "admin.step_up_failed", { flagged: true });
+    return backTo(req, res, "/admin/settings", "error", "Your password was not correct.");
+  }
+  const key = typeof req.body.key === "string" ? req.body.key : "";
+  if (req.body.reset === "1") {
+    if (!(await clearSetting(key))) return backTo(req, res, "/admin/settings", "error", "That setting can't be changed here.");
+    await audit(req, "settings.reset", { details: { key }, flagged: true });
+    return backTo(req, res, "/admin/settings", "success", "Setting put back to its default.");
+  }
+  const before = SWITCH_KEYS.includes(key) ? Number(isOn(key)) : limit(key);
+  const value = await saveSetting(key, req.body.value, req.user.user_id);
+  if (value === null) return backTo(req, res, "/admin/settings", "error", "That setting can't be changed here, or the value isn't a whole number.");
+  await audit(req, "settings.changed", { details: { key, from: before, to: value }, flagged: true });
+  const note = !SWITCH_KEYS.includes(key) && String(value) !== String(req.body.value).trim()
+    ? ` (adjusted to ${value}, the nearest allowed value)` : "";
+  return backTo(req, res, "/admin/settings", "success", `Saved${note}. It takes effect within a minute.`);
 });
 
 export default router;

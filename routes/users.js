@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { limits } from "../middleware/rateLimit.js";
 import { findByHandle, displayName } from "../db/users.js";
 import { isHandle, pageNumber } from "../utils/validation.js";
+import { limit } from "../utils/settings.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 
@@ -90,6 +91,11 @@ async function targetUser(req, res) {
 router.post("/u/:handle/follow", requireAuth, limits.write, async (req, res) => {
   const target = await targetUser(req, res);
   if (!target) return;
+  const { rows: [{ n: followingCount }] } = await db.query("SELECT COUNT(*)::int AS n FROM follows WHERE follower_id = $1", [req.user.user_id]);
+  if (followingCount >= limit("maxFollowing")) {
+    setFlash(req, "warning", `You can follow up to ${limit("maxFollowing")} cooks. Unfollow someone first.`);
+    return res.redirect(303, `/u/${target.handle}`);
+  }
   // No follow if either person has blocked the other.
   const { rowCount } = await db.query(
     `INSERT INTO follows (follower_id, followee_id)

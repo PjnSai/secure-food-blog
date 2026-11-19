@@ -27,10 +27,12 @@ async function checkTestDatabase() {
   }
   try {
     await db.query("SELECT 1 FROM trusted_devices LIMIT 1");
+    await db.query("SELECT failed_2fa FROM users LIMIT 1");
+    await db.query("SELECT 1 FROM site_settings LIMIT 1");
   } catch (err) {
     throw new Error(
       `Can't use the test database "${name}" (${err.message}). Create it and run db/schema.sql and db/roles.sql on it ` +
-      "(README > Tests), and give the tests its settings with TEST_ENV_FILE or a .env.test file.",
+      "(README > Tests; for an older test database also run db/migrations/004_abuse_controls.sql), and give the tests its settings with TEST_ENV_FILE or a .env.test file.",
     );
   }
 }
@@ -48,6 +50,8 @@ export async function startServer() {
 // delete from it, which is itself one of the things under test).
 export async function resetDb() {
   await db.query(`DELETE FROM "session"`);
+  await db.query("DELETE FROM site_settings");
+  await db.query("DELETE FROM daily_counters");
   for (const table of ["admin_requests", "reports", "login_otps", "comments", "follows", "blocks", "recipes", "users"]) {
     await db.query(`DELETE FROM ${table}`);
   }

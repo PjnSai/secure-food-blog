@@ -26,8 +26,11 @@ GRANT USAGE ON SCHEMA public TO blog_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     users, recipes, comments, follows, blocks, reports,
-    login_otps, admin_requests, trusted_devices, "session"
+    login_otps, admin_requests, trusted_devices, "session", daily_counters, site_settings
 TO blog_app;
+
+-- Lets the app delete OLD audit rows only (hard floor inside the function).
+GRANT EXECUTE ON FUNCTION purge_audit_log(INTEGER, INTEGER) TO blog_app;
 
 -- Audit log: append and read only. No UPDATE, no DELETE, no TRUNCATE.
 GRANT SELECT, INSERT ON audit_log TO blog_app;

@@ -7,6 +7,7 @@
 // exhaust memory by sending requests from many addresses.
 import { audit } from "../utils/audit.js";
 import { RateLimiter, ipBucket } from "../utils/rateLimiter.js";
+import { limit } from "../utils/settings.js";
 
 export { RateLimiter, ipBucket };
 
@@ -14,7 +15,10 @@ const allLimiters = [];
 setInterval(() => allLimiters.forEach(l => l.sweep()), 60_000).unref();
 
 // Express middleware. keyFn decides what is being limited (default: IP).
-export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip), message }) {
+// `max` is a number or a function (so values changed on the admin Settings
+// page apply immediately). `plain` answers with a bare 429 instead of a page,
+// for images and other files where a rendered page would be wasted work.
+export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip), message, plain = false }) {
   const limiter = new RateLimiter({ windowMs, max });
   allLimiters.push(limiter);
 
@@ -24,6 +28,7 @@ export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip)
     if (allowed) return next();
     if (retryAfterSeconds) res.set("Retry-After", String(retryAfterSeconds));
     if (firstBlocked) audit(req, "rate_limit.hit", { details: { limiter: name, path: req.path } });
+    if (plain) return res.status(429).type("text/plain").send("Too many requests");
     return res.status(429).render("error.ejs", {
       title: "Too many requests",
       message: message ?? `You're doing that too often. Please wait ${retryAfterSeconds} seconds and try again.`,
@@ -33,26 +38,35 @@ export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip)
   return middleware;
 }
 
-// Shared limiters used by several routes.
+const perAccountOrIp = req => req.user?.user_id ?? ipBucket(req.ip);
+
+// Shared limiters used by several routes. The numbers come from
+// utils/limitConfig.js (strict "free-tier" profile by default).
 export const limits = {
-  // Whole site: generous, just stops floods from one address.
-  global: rateLimit({ name: "global", windowMs: 60_000, max: 300 }),
-  login: rateLimit({ name: "login", windowMs: 15 * 60_000, max: 20 }),
-  otp: rateLimit({ name: "otp", windowMs: 15 * 60_000, max: 20 }),
-  signup: rateLimit({ name: "signup", windowMs: 60 * 60_000, max: 10 }),
-  passwordReset: rateLimit({ name: "reset", windowMs: 60 * 60_000, max: 10 }),
-  write: rateLimit({
-    name: "write",
-    windowMs: 10 * 60_000,
-    max: 60,
-    keyFn: req => req.user?.user_id ?? ipBucket(req.ip),
-  }),
-  // Searching scans every recipe, so it has its own, lower limit.
-  search: rateLimit({ name: "search", windowMs: 60_000, max: 60 }),
-  upload: rateLimit({
-    name: "upload",
+  // Whole site: just stops floods from one address.
+  global: rateLimit({ name: "global", windowMs: 60_000, max: () => limit("rateGlobalPerMin") }),
+  // Images, CSS and scripts are served before the site-wide limiter so a page
+  // isn't charged for every picture; this separate, higher limit still stops
+  // one address pulling files all day (bandwidth is limited on free hosting).
+  assets: rateLimit({ name: "assets", windowMs: 60_000, max: () => limit("rateAssetsPerMin"), plain: true }),
+  login: rateLimit({ name: "login", windowMs: 15 * 60_000, max: () => limit("rateLoginPer15Min") }),
+  otp: rateLimit({ name: "otp", windowMs: 15 * 60_000, max: () => limit("rateCodePer15Min") }),
+  signup: rateLimit({ name: "signup", windowMs: 60 * 60_000, max: () => limit("rateSignupPerHour") }),
+  // One counter for the whole site, so a spread-out bot can't create
+  // thousands of accounts (each one costs an email and database rows).
+  signupSite: rateLimit({
+    name: "signup-site",
     windowMs: 60 * 60_000,
-    max: 30,
-    keyFn: req => req.user?.user_id ?? ipBucket(req.ip),
+    max: () => limit("rateSignupSiteHour"),
+    keyFn: () => "all",
+    message: "Sign-ups are very busy right now. Please try again in a little while.",
   }),
+  passwordReset: rateLimit({ name: "reset", windowMs: 60 * 60_000, max: () => limit("rateResetPerHour") }),
+  write: rateLimit({ name: "write", windowMs: 10 * 60_000, max: () => limit("rateWritePer10Min"), keyFn: perAccountOrIp }),
+  // Searching scans every recipe, so it has its own, lower limit.
+  search: rateLimit({ name: "search", windowMs: 60_000, max: () => limit("rateSearchPerMin") }),
+  upload: rateLimit({ name: "upload", windowMs: 60 * 60_000, max: () => limit("rateUploadPerHour"), keyFn: perAccountOrIp }),
+  // Each new anonymous visitor on a page with a form gets a session row in
+  // the database, so creating them is limited per address.
+  newSession: rateLimit({ name: "new-session", windowMs: 10 * 60_000, max: () => limit("rateNewSession10Min") }),
 };

@@ -11,6 +11,7 @@
 import crypto from "node:crypto";
 import { safeEqual } from "../utils/crypto.js";
 import { audit } from "../utils/audit.js";
+import { limits } from "./rateLimit.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -37,9 +38,16 @@ export function exposeCsrfToken(req, res, next) {
 const ANONYMOUS_SESSION_MS = 60 * 60 * 1000;
 
 export function withCsrf(req, res, next) {
-  if (!req.session.userId) req.session.cookie.maxAge = ANONYMOUS_SESSION_MS;
-  res.locals.csrfToken = getCsrfToken(req);
-  next();
+  const setUp = () => {
+    if (!req.session.userId) req.session.cookie.maxAge = ANONYMOUS_SESSION_MS;
+    res.locals.csrfToken = getCsrfToken(req);
+    next();
+  };
+  // A brand-new anonymous session costs a database row, and bots can ask
+  // for thousands. Limit how fast one address can start new ones (visitors
+  // who already have a session are not counted).
+  if (!req.session.userId && !req.session.csrfToken) return limits.newSession(req, res, setUp);
+  return setUp();
 }
 
 function reject(req, res, reason) {

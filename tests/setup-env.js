@@ -16,6 +16,9 @@ if (envFile) {
 
 process.env.NODE_ENV = "test";
 process.env.RATE_LIMIT ??= "off";
+// The existing tests exercise the standard limits; the strict free-tier
+// defaults are covered by their own tests (tests/unit/limit-config.test.js).
+process.env.DEPLOY_PROFILE ??= "standard";
 process.env.PWNED_CHECK ??= "off";
 const defaults = {
   DB_USER: "blog_app", DB_PASSWORD: "unused", DB_HOST: "localhost", DB_PORT: "5432", DB_NAME: "foodblog_test",

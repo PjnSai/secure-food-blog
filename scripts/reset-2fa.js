@@ -23,7 +23,7 @@ try {
   if (!user.totp_enabled) {
     console.log(`@${user.handle} doesn't use an authenticator app; nothing to do.`);
   } else {
-    await db.query("UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}' WHERE user_id = $1", [user.user_id]);
+    await db.query("UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}', failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL WHERE user_id = $1", [user.user_id]);
     await revokeSessions(user.user_id);
     await db.query("DELETE FROM trusted_devices WHERE user_id = $1", [user.user_id]);
     await db.query(

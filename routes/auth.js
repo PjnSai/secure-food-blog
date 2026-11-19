@@ -28,14 +28,15 @@ import { trustThisBrowser, useTrustedBrowser, forgetTrustedBrowsers, TRUST_DAYS 
 import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
+import { isOn } from "../utils/settings.js";
 import { noStore } from "../middleware/securityHeaders.js";
 
 const router = express.Router();
 router.use(noStore);
 
 const LOGIN_FAILED = "Incorrect email or password, or sign-in is paused for this account. Try again, or reset your password.";
-const MAX_FAILED = 5;
-const LOCK_MINUTES = 15;
+const MAX_FAILED = config.limits.maxFailedLogins;
+const LOCK_MINUTES = config.limits.lockMinutes;
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -52,6 +53,16 @@ burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 // used to lock anyone out.
 const mailLimiter = new RateLimiter({ windowMs: 60 * 60_000, max: 3 });
 const canEmail = email => mailLimiter.hit(emailIndex(email, config.emailIndexKey)).allowed;
+
+// "Sign-in paused" emails: at most one a day per account and kind. Otherwise
+// someone could keep an account locked (or just keep hitting it) and turn
+// the notice into a stream of email to the owner, using up the daily email
+// budget as well.
+const pauseMailLimiter = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: 1 });
+const canSendPauseMail = (kind, userId) => pauseMailLimiter.hit(`${kind}:${userId}`).allowed;
+
+const pausedMessage = minutes =>
+  `Code entry is paused for this account for about ${minutes} minute${minutes === 1 ? "" : "s"} after too many wrong codes. If that wasn't you, reset your password now.`;
 
 // Pages whose URL contains a secret token: never send the URL to another site.
 // "same-origin" rather than "no-referrer": with no-referrer, browsers send
@@ -74,7 +85,10 @@ router.get("/signup", withCsrf, (req, res) => {
   res.render("signup.ejs", { error: null, values: {} });
 });
 
-router.post("/signup", limits.signup, async (req, res) => {
+router.post("/signup", limits.signup, limits.signupSite, async (req, res) => {
+  if (!isOn("signupsOpen")) {
+    return res.status(503).render("signup.ejs", { error: "New sign-ups are paused for the moment. Please try again later.", values: {} });
+  }
   const values = { firstName: req.body.firstName, lastName: req.body.lastName, email: req.body.email };
   let firstName, lastName, email;
   try {
@@ -217,7 +231,9 @@ router.post("/login", limits.login, async (req, res) => {
     if (rows[0].failed_attempts >= MAX_FAILED) {
       await db.query("UPDATE users SET failed_attempts = 0 WHERE user_id = $1", [user.user_id]);
       await audit(req, "login.locked", { actorId: null, targetId: user.user_id });
-      sendInBackground(() => mail.accountLocked(decryptField(user, "email"), decryptField(user, "firstName"), LOCK_MINUTES));
+      if (canSendPauseMail("password", user.user_id)) {
+        sendInBackground(() => mail.accountLocked(decryptField(user, "email"), decryptField(user, "firstName"), LOCK_MINUTES));
+      }
     } else {
       await audit(req, "login.failed", { actorId: null, targetId: user.user_id });
     }
@@ -233,13 +249,18 @@ router.post("/login", limits.login, async (req, res) => {
   }
 
   if (!user.email_verified) {
-    const token = randomToken();
-    await db.query(
-      "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
-      [hashToken(token), user.user_id],
-    );
-    sendInBackground(() => mail.verifyEmail(decryptField(user, "email"), decryptField(user, "firstName"), `${config.baseUrl}/verify-email/${token}`));
-    return renderLogin(req, res, { error: "Please confirm your email address first. We've sent you a new link.", status: 403 });
+    // Same per-address email limit as sign-up, so repeated sign-in attempts
+    // can't turn into a stream of confirmation emails.
+    if (canEmail(decryptField(user, "email"))) {
+      const token = randomToken();
+      await db.query(
+        "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
+        [hashToken(token), user.user_id],
+      );
+      sendInBackground(() => mail.verifyEmail(decryptField(user, "email"), decryptField(user, "firstName"), `${config.baseUrl}/verify-email/${token}`));
+      return renderLogin(req, res, { error: "Please confirm your email address first. We've sent you a new link.", status: 403 });
+    }
+    return renderLogin(req, res, { error: "Please confirm your email address first. Check your inbox (and spam folder) for the link we sent.", status: 403 });
   }
 
   const suspended = user.status === "suspended" && (!user.suspended_until || user.suspended_until > new Date());
@@ -264,7 +285,13 @@ router.post("/login", limits.login, async (req, res) => {
     return res.redirect(303, returnTo);
   }
 
-  // Second factor.
+  // Second factor. Code entry can be paused for this account after too many
+  // wrong codes (below); the person has proved they know the password, so it
+  // is safe to say so. Trusted browsers (above) are not affected.
+  if (user.twofa_locked_until && user.twofa_locked_until > new Date()) {
+    const minutes = Math.max(1, Math.ceil((user.twofa_locked_until - Date.now()) / 60_000));
+    return renderLogin(req, res, { error: pausedMessage(minutes), status: 429 });
+  }
   const method = user.totp_enabled ? "totp" : "email";
   req.session.pending = {
     userId: user.user_id, method, startedAt: Date.now(), attempts: 0, canTrust: user.role === "member",
@@ -305,6 +332,12 @@ router.post("/login/verify", limits.otp, async (req, res) => {
     delete req.session.pending;
     return res.redirect("/login?restart=1");
   }
+  if (user.twofa_locked_until && user.twofa_locked_until > new Date()) {
+    delete req.session.pending;
+    await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
+    const minutes = Math.max(1, Math.ceil((user.twofa_locked_until - Date.now()) / 60_000));
+    return renderLogin(req, res, { error: pausedMessage(minutes), status: 429 });
+  }
 
   let ok = false;
   let usedRecoveryCode = false;
@@ -342,7 +375,35 @@ router.post("/login/verify", limits.otp, async (req, res) => {
 
   if (!ok) {
     pending.attempts += 1;
+    // Per-ACCOUNT counting. The per-session and per-address limits alone can be
+    // dodged by someone who knows the password (start a new sign-in, ask for a
+    // new code, switch address). After maxFailedCodes wrong codes, code entry
+    // pauses for the account; after maxCodeStreak in a row (NIST allows at most
+    // 100) it pauses for 24 hours, and then every further wrong code restarts
+    // that pause. A correct code, or a password reset, clears the counters.
+    const { rows: [state] } = await db.query(
+      `UPDATE users SET
+         failed_2fa = CASE WHEN failed_2fa + 1 >= $2 THEN 0 ELSE failed_2fa + 1 END,
+         failed_2fa_streak = failed_2fa_streak + 1,
+         twofa_locked_until = CASE
+           WHEN failed_2fa_streak + 1 >= $3 THEN NOW() + INTERVAL '24 hours'
+           WHEN failed_2fa + 1 >= $2 THEN NOW() + make_interval(mins => $4)
+           ELSE twofa_locked_until END
+       WHERE user_id = $1
+       RETURNING (twofa_locked_until > NOW()) AS paused,
+                 CEIL(EXTRACT(EPOCH FROM (twofa_locked_until - NOW())) / 60)::int AS minutes`,
+      [user.user_id, config.limits.maxFailedCodes, config.limits.maxCodeStreak, config.limits.codeLockMinutes],
+    );
     await audit(req, "otp.failed", { actorId: user.user_id, details: { method: pending.method } });
+    if (state?.paused) {
+      delete req.session.pending;
+      await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
+      await audit(req, "2fa.paused", { actorId: user.user_id, targetId: user.user_id, flagged: true, details: { minutes: state.minutes } });
+      if (canSendPauseMail("2fa", user.user_id)) {
+        sendInBackground(() => mail.twoFactorPaused(decryptField(user, "email"), decryptField(user, "firstName"), state.minutes));
+      }
+      return renderLogin(req, res, { error: pausedMessage(state.minutes), status: 429 });
+    }
     if (pending.attempts >= OTP_MAX_ATTEMPTS) {
       delete req.session.pending;
       await db.query("DELETE FROM login_otps WHERE user_id = $1", [user.user_id]);
@@ -355,7 +416,8 @@ router.post("/login/verify", limits.otp, async (req, res) => {
   delete req.session.pending;
   const returnTo = safeNext(req.session.returnTo) ?? "/";
   const { rows: [after] } = await db.query(
-    "UPDATE users SET last_login_at = NOW() WHERE user_id = $1 RETURNING cardinality(recovery_codes) AS codes_left",
+    `UPDATE users SET last_login_at = NOW(), failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL
+     WHERE user_id = $1 RETURNING cardinality(recovery_codes) AS codes_left`,
     [user.user_id],
   );
   await startSession(req, user);
@@ -473,7 +535,8 @@ router.post("/reset-password/:token", limits.passwordReset, async (req, res) => 
   // even if two requests arrive together.
   const { rows } = await db.query(
     `UPDATE users SET password_hash = $1, reset_token_hash = NULL, reset_expires = NULL,
-            failed_attempts = 0, locked_until = NULL, email_verified = TRUE
+            failed_attempts = 0, locked_until = NULL, email_verified = TRUE,
+            failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL
      WHERE reset_token_hash = $2 AND reset_expires > NOW() RETURNING user_id`,
     [passwordHash, hashToken(token)],
   );

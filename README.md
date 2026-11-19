@@ -177,6 +177,10 @@ four secrets and the `SMTP_*` values. In production the app refuses to start
 without HTTPS, database TLS or email settings. `/healthz` reports whether the app
 and database are up. See [`ROADMAP.md`](ROADMAP.md) for what's still to do.
 
+### Limits for free hosting
+
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need `db/migrations/004_abuse_controls.sql` (and the app role re-granted with `db/roles.sql`).
+
 ## Project structure
 
 ```text

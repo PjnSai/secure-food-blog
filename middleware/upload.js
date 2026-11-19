@@ -11,11 +11,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { audit } from "../utils/audit.js";
+import { limit } from "../utils/settings.js";
 import { detectImageType, imageDimensions, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
 
 export { detectImageType, isStoredImageName };
 
 export const UPLOAD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "uploads");
+// Hard ceilings the parser is built with. The limits actually enforced are
+// the (smaller, adjustable) ones from utils/settings.js, checked below.
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_EXTRA_IMAGES = 5;
 export const MAX_IMAGE_SIDE = 12_000;
@@ -39,12 +42,11 @@ const parser = multer({
 // file never touches the disk). Each form can hold up to 6 x 5 MB, so only
 // a few are read at once; the rest are asked to try again shortly. This
 // keeps memory use bounded however many people upload at the same time.
-export const MAX_CONCURRENT_UPLOADS = 4;
 let activeUploads = 0;
 
 // Parses the multipart form into req.body / req.files (memory only).
 export function parseRecipeForm(req, res, next) {
-  if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+  if (activeUploads >= limit("maxConcurrentUploads")) {
     audit(req, "upload.busy", {});
     res.set("Retry-After", "30");
     return res.status(503).render("error.ejs", {
@@ -60,19 +62,32 @@ export function parseRecipeForm(req, res, next) {
   parser(req, res, err => {
     if (!err) return next();
     const tooBig = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
+    const maxMb = Math.round(limit("maxImageKb") / 1024 * 10) / 10;
     audit(req, "upload.rejected", { details: { reason: err.code ?? "parse-error" } });
     return res.status(tooBig ? 413 : 400).render("error.ejs", {
       title: "Upload problem",
       message: tooBig
-        ? "Each image must be 5 MB or smaller."
-        : `Please upload at most ${1 + MAX_EXTRA_IMAGES} images (JPG, PNG, GIF or WebP).`,
+        ? `Each image must be ${maxMb} MB or smaller.`
+        : `Please upload at most ${1 + limit("maxExtraImages")} images (JPG, PNG, GIF or WebP).`,
     });
   });
 }
 
 // Checks every uploaded file's real content. Throws a user-safe error.
 export function checkUploadedImages(files = {}) {
+  if ((files.extra_images?.length ?? 0) > limit("maxExtraImages")) {
+    const error = new Error(`A recipe can have at most ${limit("maxExtraImages")} extra photos.`);
+    error.expose = true;
+    error.uploadRejected = true;
+    throw error;
+  }
   for (const file of Object.values(files).flat()) {
+    if (file.size > limit("maxImageKb") * 1024) {
+      const error = new Error(`Each image must be ${Math.round(limit("maxImageKb") / 1024 * 10) / 10} MB or smaller.`);
+      error.expose = true;
+      error.uploadRejected = true;
+      throw error;
+    }
     const type = detectImageType(file.buffer);
     if (!type) {
       const error = new Error("One of the files is not a JPG, PNG, GIF or WebP image.");

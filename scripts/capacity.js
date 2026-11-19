@@ -1,0 +1,96 @@
+// Rough capacity estimate: how many people the app can serve on the free
+// tiers (Render web service + Neon Postgres + Brevo email) with the limits
+// currently in force.
+//
+//   npm run capacity                          (free-tier profile)
+//   DEPLOY_PROFILE=standard npm run capacity
+//   CAP_HASH_MS=900 CAP_DB_MB=512 npm run capacity
+//
+// It is a back-of-envelope model, not a load test. Every assumption is
+// printed, and the ones that depend on your deployment (CAP_*) can be
+// overridden. Measure real figures (hash time on the host, database size)
+// and replace the defaults.
+import { resolveLimits } from "../utils/limitConfig.js";
+
+const { profile, values: L } = resolveLimits(process.env);
+const num = (name, fallback) => (Number.isFinite(Number(process.env[name])) && process.env[name] ? Number(process.env[name]) : fallback);
+
+// ---- Provider figures (checked against the providers' pages; they change).
+const A = {
+  dbMb: num("CAP_DB_MB", 1024),            // Neon free: 1 GB per project (raised from 0.5 GB in Oct 2026). Use CAP_DB_MB=512 for Supabase or an older Neon project
+  dbUsable: 0.8,                           // keep 20% headroom for indexes, bloat, sessions and audit log
+  ramMb: num("CAP_RAM_MB", 512),           // Render free instance
+  baseRamMb: num("CAP_BASE_RAM_MB", 150),  // Node + Express + pool at rest
+  cuHours: num("CAP_CU_HOURS", 100),       // Neon free: 100 compute-unit-hours a month
+  cu: num("CAP_CU", 0.25),                 // smallest compute size
+  spinDownMin: 15,                         // Render free: sleeps after 15 min without requests
+  visitMin: num("CAP_VISIT_MIN", 5),       // average length of one visit
+  hashMb: 32,                              // scrypt N=2^15, r=8 (utils/passwords.js)
+  hashMs: num("CAP_HASH_MS", 600),         // time of ONE hash on the host: MEASURE THIS
+  diskMb: num("CAP_DISK_MB", 0),           // 0 = Render free has no persistent disk
+};
+// ---- Per-person footprint in the database (bytes).
+const TYPICAL = { recipes: 3, comments: 20, follows: 10 };
+const WORST = { recipes: L.maxRecipesPerUser, comments: L.dailyComments * 365, follows: L.maxFollowing };
+const BYTES = { user: 2500, recipe: 3500, comment: 450, follow: 120, session: 800, auditPerDay: 4 * 350 };
+const dbPerPerson = ({ recipes, comments, follows }) =>
+  BYTES.user + recipes * BYTES.recipe + comments * BYTES.comment + follows * BYTES.follow + BYTES.session
+  + BYTES.auditPerDay * L.auditKeepDays * 0.3; // audit rows exist only while kept; most people create few
+const mb = b => b / 1024 / 1024;
+
+const out = [];
+const row = (label, typical, worst, note = "") => out.push([label, String(typical), String(worst), note]);
+const fmt = n => (Number.isFinite(n) ? Math.floor(n).toLocaleString("en-GB") : "n/a");
+
+// 1. Database storage -> registered accounts
+const usable = A.dbMb * A.dbUsable;
+row("Registered accounts (database size)", fmt(usable / mb(dbPerPerson(TYPICAL))), fmt(usable / mb(dbPerPerson(WORST))),
+  `${usable.toFixed(0)} MB usable; typical ${mb(dbPerPerson(TYPICAL)).toFixed(2)} MB each, worst ${mb(dbPerPerson(WORST)).toFixed(1)} MB`);
+
+// 2. Email -> sign-ups a day and daily sign-ins that need an emailed code
+const ordinary = L.emailDailyBudget - L.emailReserve;
+row("New sign-ups per day (email budget)", fmt(ordinary), fmt(Math.min(ordinary, L.rateSignupSiteHour * 24)),
+  `${ordinary} ordinary emails/day after the ${L.emailReserve} kept back for sign-in codes and security mail`);
+row("Daily active people (email codes)", fmt(L.emailDailyBudget / 0.5), fmt(L.emailDailyBudget / 2),
+  "typical: half sign in by email code, the rest use a trusted browser or an app; worst: 2 codes each");
+
+// 3. Neon compute hours -> visits a day. The 60 s settings refresh keeps the
+// database awake while the app is awake, so database hours ~ app-awake hours.
+const hoursPerDay = A.cuHours / A.cu / 30;
+const awakeFraction = hoursPerDay / 24;
+const tHours = (A.spinDownMin + A.visitMin) / 60;
+const spread = Math.max(0, -Math.log(1 - Math.min(awakeFraction, 0.999)) / tHours) * 24;
+row("Visits per day (Neon compute hours)", fmt(spread * 3), fmt(spread),
+  `app/database may be awake ~${hoursPerDay.toFixed(1)} h/day; typical assumes traffic bunched into a few hours, worst spread evenly all day`);
+const visitsPerPerson = 1.5;
+row("Daily active people (compute hours)", fmt(spread * 3 / visitsPerPerson), fmt(spread / visitsPerPerson),
+  `${visitsPerPerson} visits per active person per day`);
+
+// 4. Memory -> bursts
+const hashPeak = L.hashConcurrency * A.hashMb;
+const uploadPeak = L.maxConcurrentUploads * (1 + L.maxExtraImages) * (L.maxImageKb / 1024);
+const ramPeak = A.baseRamMb + hashPeak + uploadPeak;
+row("Peak memory", `${ramPeak.toFixed(0)} MB of ${A.ramMb} MB`, ramPeak < A.ramMb ? "fits" : "TOO HIGH",
+  `base ${A.baseRamMb} + hashing ${hashPeak} + uploads ${uploadPeak.toFixed(0)} (all slots full)`);
+
+// 5. Sign-in throughput (scrypt is the CPU bottleneck)
+const hashesPerMin = (60_000 / A.hashMs) * L.hashConcurrency;
+row("Sign-ins/sign-ups per minute (hashing)", fmt(hashesPerMin), fmt(hashesPerMin / 2),
+  `${A.hashMs} ms per hash x ${L.hashConcurrency} at once; extra requests queue (max ${L.hashQueueMax}) then get 503`);
+row("Sign-in attempts a single address can make", `${L.rateLoginPer15Min} / 15 min`, `${L.rateLoginPer15Min * 4} / hour`, "per address, on top of the per-account lock");
+
+// 6. Photos
+const photoMb = L.maxImageKb / 1024;
+const perUserImgMb = TYPICAL.recipes * 1.3 * 0.8;
+row("Photo storage", A.diskMb ? `${fmt(A.diskMb / perUserImgMb)} people` : "none persists", A.diskMb ? fmt(A.diskMb / (L.maxRecipesPerUser * (1 + L.maxExtraImages) * photoMb)) : "none persists",
+  A.diskMb ? `${A.diskMb} MB disk` : "Render free web services lose files on restart or redeploy: use object storage (or a paid disk) before relying on uploads");
+
+const width = out.reduce((w, r) => r.map((c, i) => Math.max(w[i] ?? 0, c.length)), []);
+console.log(`\nProfile: ${profile}\n`);
+console.log(["Measure", "Typical", "Worst case"].map((h, i) => h.padEnd(width[i])).join("  ") + "  Notes");
+for (const r of out) console.log(r.slice(0, 3).map((c, i) => c.padEnd(width[i])).join("  ") + "  " + r[3]);
+const bottleneckDaily = Math.min(L.emailDailyBudget / 0.5, spread * 3 / visitsPerPerson);
+console.log(`\nSummary (${profile}): about ${fmt(bottleneckDaily)} active people a day in a typical pattern, `
+  + `${fmt(Math.min(L.emailDailyBudget / 2, spread / visitsPerPerson))} if everything goes wrong at once; `
+  + `up to ~${fmt(usable / mb(dbPerPerson(TYPICAL)))} registered accounts before the database fills.`);
+console.log("These are estimates. Measure hash time and database size on your host and re-run with CAP_* values.\n");

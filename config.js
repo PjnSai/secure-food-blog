@@ -1,6 +1,7 @@
 // Central configuration. The app refuses to start if a secret is missing or
 // too weak (fail closed), so it can never run with an empty key by mistake.
 import "dotenv/config";
+import { resolveLimits } from "./utils/limitConfig.js";
 
 const env = process.env;
 const isProduction = env.NODE_ENV === "production";
@@ -23,6 +24,8 @@ function longSecret(name, min) {
   if (value.length < min) throw new Error(`${name} must be at least ${min} characters long.`);
   return value;
 }
+
+const resolved = resolveLimits(env);
 
 const encryptionKey = hexKey("ENCRYPTION_KEY");
 const emailIndexKey = hexKey("EMAIL_INDEX_KEY");
@@ -80,6 +83,11 @@ export const config = {
     pass: smtpPass,
     from: env.MAIL_FROM || smtpUser,
   },
+  // Limits and abuse controls: see utils/limitConfig.js for what each one
+  // does and its allowed range. `limits` holds the startup values; the live
+  // value (which an admin may have changed) comes from utils/settings.js.
+  deployProfile: resolved.profile,
+  limits: resolved.values,
   // The breached-password check can only be switched off outside production
   // (for offline automated tests). In production it always fails closed.
   pwnedCheck: isProduction ? true : env.PWNED_CHECK !== "off",

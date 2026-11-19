@@ -403,3 +403,13 @@ Node's built-in `crypto` module.
 - Images are checked and metadata-stripped, but not fully re-encoded.
 - Audit log retention needs a scheduled job run by the database owner (the app
   can't delete from the log by design).
+
+## Abuse controls and resource limits
+
+- **Layers.** Per-address rate limits (global, assets, login, code, sign-up, reset, writes, search, uploads, new sessions); per-account lock-outs; per-account caps (recipes a day and in total, comments a day with a cooldown and no repeats, open reports, people followed, photo size and count); site-wide budgets (sign-ups an hour, emails a day).
+- **Two-factor lock-out (NIST SP 800-63B, OWASP ASVS 2.2.1).** Wrong codes are counted per account, across sessions and addresses. After `maxFailedCodes` the account pauses code entry for `codeLockMinutes`; after `maxCodeStreak` consecutive failures (never more than 100) it pauses for 24 hours. A correct code, a password reset, or an admin 2FA reset clears the counters. The owner gets one "sign-in paused" email a day. Trusted browsers skip the code step and are not affected.
+- **Denial of service.** Password hashing (scrypt, 32 MiB each) runs through a small semaphore with a bounded queue; when it is full the request gets 503 with Retry-After, and this is not counted as a wrong password. Uploads are limited by size, count and concurrency. Pagination is capped (`maxBrowsePage`). Database connections, statement time and request timeouts are bounded.
+- **Email budget.** A daily counter in the database stops the app exceeding the email provider's cap. Security-critical mail (sign-in codes, resets, notices) may use the whole budget; ordinary mail stops `emailReserve` short of it.
+- **Adjustability.** `DEPLOY_PROFILE` and `LIMIT_<NAME>` in the environment; admin page for the low-risk ones, each change needs the admin's password, is clamped to a range and is audit-logged. Login, lock-out and hashing limits are environment-only on purpose.
+- **Audit log retention.** The app role cannot delete audit rows. A `SECURITY DEFINER` function removes rows older than the configured age (minimum 30 days, 90 days for flagged rows), run by the hourly maintenance task.
+- **Known limits.** Rate limiters are in memory and per instance (fine for one free instance; use a shared store before scaling out). Render free instances do not keep uploaded photos across restarts. Figures from `npm run capacity` are estimates, not load tests.
