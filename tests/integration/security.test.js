@@ -3,9 +3,6 @@
 // docs/testing/security-test-plan.md.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { UPLOAD_DIR } from "../../middleware/upload.js";
 import { config } from "../../config.js";
 import { hashCode } from "../../utils/passwords.js";
 import {
@@ -374,7 +371,6 @@ test("ST-26 a script disguised as an image is rejected; a real image is accepted
   assert.equal(ok.status, 303);
   const { rows } = await db.query("SELECT main_image FROM recipes WHERE user_id = $1", [user.user_id]);
   assert.match(rows[0].main_image, /^[0-9a-f-]{36}\.png$/, "server chose a random name with the detected extension");
-  await fs.unlink(path.join(UPLOAD_DIR, rows[0].main_image));
 });
 
 test("ST-27 file uploads are refused without a CSRF token", async () => {
@@ -511,6 +507,4 @@ test("ST-35 only 4 uploads are held in memory at once; others are asked to retry
   await c.get("/recipes/new");
   const after = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), { blob: new Blob([PNG], { type: "image/png" }), name: "dish.png" }) });
   assert.equal(after.status, 303);
-  const { rows } = await db.query("SELECT main_image FROM recipes WHERE user_id = $1", [user.user_id]);
-  await fs.unlink(path.join(UPLOAD_DIR, rows[0].main_image));
 });

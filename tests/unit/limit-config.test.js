@@ -59,3 +59,16 @@ test("LC-07 a rate limiter can take its limit from a function, re-read on every 
   max = 5; // an admin raised the limit
   assert.equal(limiter.hit("a").allowed, true);
 });
+
+test("LC-08 photo storage limits: per account fits inside the site cap, both adjustable, within a small free database", () => {
+  for (const profile of ["free-tier", "standard"]) {
+    const { values } = resolveLimits({ DEPLOY_PROFILE: profile });
+    assert.ok(values.maxUserImageMb <= values.maxTotalImageMb, profile);
+    assert.ok(values.maxImageKb / 1024 <= values.maxUserImageMb, "one photo fits in an account's allowance");
+  }
+  const free = resolveLimits({}).values;
+  assert.ok(free.maxTotalImageMb <= 512, "free-tier photo cap leaves room in a 1 GB database for everything else");
+  assert.equal(free.maxImageKb, 1024);
+  assert.ok(ADMIN_EDITABLE.includes("maxUserImageMb") && ADMIN_EDITABLE.includes("maxTotalImageMb"));
+  assert.equal(clampLimit("maxTotalImageMb", 1), resolveLimits({}).defs.maxTotalImageMb.min, "can't be set so low that uploads silently stop");
+});

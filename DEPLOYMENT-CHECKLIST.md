@@ -9,7 +9,7 @@ Only what is needed to set up and run this app on free hosting. Checked against 
 | Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included |
 | Database | **Neon** free Postgres | 1 GB, no expiry, scales to zero. Hours cap is the main limit (see below) |
 | Email | **Brevo** free, sent through its **HTTPS API** | 300 emails a day. Render's free tier blocks SMTP, so the API is required |
-| DNS, CDN, WAF | **Cloudflare** free (optional, later) | DNS, caching, DDoS protection; R2 later for photos |
+| DNS, CDN, WAF | **Cloudflare** free (optional, later) | DNS, caching, DDoS protection |
 
 Run `npm run capacity` for what this supports: about 40–120 daily active people, set by Neon's compute hours.
 
@@ -49,7 +49,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 
 - **Sleeps after 15 minutes** without traffic; the first request afterwards takes about a minute. The database also sleeps (Neon: after 5 minutes idle). Expect slow first loads.
 - **Do not set up an uptime pinger.** Pinging every 14 minutes keeps the app awake, and the app keeps Neon awake, which burns Neon's 100 compute-hours a month in about 17 days at 24/7. Awake all month = out of hours = database suspended until next month.
-- **Uploaded photos are lost** on every restart, redeploy and spin-down (ephemeral disk). Until photos move to object storage (Cloudflare R2 or similar), tell people photos don't persist, or switch uploads off in Admin > Settings.
+- **Photos are stored in the database**, so they survive restarts and redeploys. They share Neon's free 1 GB with everything else, so the app caps them (free-tier profile: 1 MB a photo, 20 MB an account, 400 MB for the whole site; all adjustable in Admin > Settings). Neon free also allows about 5 GB of data transfer a month; browsers keep photos for 7 days, which keeps this low. Run `npm run import-uploads` once if you have photos from local development that you want to keep.
 - **While asleep, Render answers `/robots.txt` itself** with "disallow all". Search engines may treat the site as closed if they arrive then. Not a problem for a portfolio demo.
 - **In-memory rate limits reset** on restart. Account lock-outs, the 2FA pause and the email budget are in the database and survive.
 - **Hitting a Neon limit suspends the database** until the next month (compute hours) or until you free space (storage). Check usage in the Neon dashboard weekly.
@@ -82,7 +82,6 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 
 ## 6. Still open (decide when needed)
 
-- [ ] **Photo storage** (Cloudflare R2 or similar) behind `middleware/upload.js`. Required before photos can be relied on.
 - [ ] **Read and adjust `/privacy`** before going public, and set a contact address.
 - [ ] **Migrations at deploy time**: `npm run migrate` is manual. Render's free tier has no pre-deploy command, so keep running it from your PC before each release.
 - [ ] **Account deletion** is manual (an admin completes it). Fine at small scale.
@@ -93,8 +92,8 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 
 | Option | Verdict for this app |
 |---|---|
-| **Render** (web) | Best fit: runs the app unchanged. Costs: sleeps, no disk, SMTP blocked (solved with the API) |
-| **Google Cloud Run** | Works (2 million requests, 180,000 vCPU-seconds and 360,000 GiB-seconds a month free; scales to zero, usually quicker to wake than Render). Needs a billing card, so set a budget alert and `--max-instances=1`. With default billing the CPU is throttled between requests, so the 60 s settings refresh and hourly clean-up don't run reliably. Photos are lost too. A fair second choice |
+| **Render** (web) | Best fit: runs the app unchanged. Costs: sleeps, no disk (photos are in the database instead), SMTP blocked (solved with the API) |
+| **Google Cloud Run** | Works (2 million requests, 180,000 vCPU-seconds and 360,000 GiB-seconds a month free; scales to zero, usually quicker to wake than Render). Needs a billing card, so set a budget alert and `--max-instances=1`. With default billing the CPU is throttled between requests, so the 60 s settings refresh and hourly clean-up don't run reliably. A fair second choice |
 | **Neon** (database) | Best default: 1 GB, 100 compute-hours a month, no expiry. Limit is the hours |
 | **Aiven** free Postgres | 1 GB, 1 CPU, 1 GB RAM, **no compute-hours cap**, but only 20 connections, may be powered off when idle (you get a notice and switch it back on by hand), and Aiven may change its region. Needs `DB_SSL_CA`. Good if Neon's hours are your limit and traffic is steady |
 | **Supabase** free Postgres | 500 MB, **pauses after 1 week of inactivity**, 2 projects. Too fragile for an app that may sit idle |

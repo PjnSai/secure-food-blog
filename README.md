@@ -38,7 +38,7 @@ and Stephen Oke Mathew.
 | Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Denial of service / brute force / spam | Hand-written rate limiter (per IP or IPv6 network, per account, per email address); daily limits per account; every list paged; request, upload, image-size and memory limits; database and slow-request timeouts ([full list](docs/security.md#limits-and-abuse-controls)) |
-| Malicious uploads | Files checked by content, held in memory until the CSRF check passes, saved under random names, photo metadata removed, served sandboxed |
+| Malicious uploads | Files checked by content, held in memory until the CSRF check passes, stored in the database under random names, photo metadata removed, served sandboxed |
 | Stolen database | Passwords: scrypt with salt and pepper. Names, emails and 2FA secrets: AES-256-GCM. Email lookups: keyed blind index |
 | Admin misuse | Least-privilege roles, two-admin approval for admin changes, password re-entry, audit log the app can't edit |
 
@@ -179,7 +179,7 @@ and database are up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) fo
 
 ### Limits for free hosting
 
-The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need `db/migrations/004_abuse_controls.sql` (and the app role re-granted with `db/roles.sql`).
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need `db/migrations/004_abuse_controls.sql` and `db/migrations/005_images_in_database.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies the migrations). Recipe photos are stored in the database, limited per account and for the whole site; `npm run import-uploads` copies photos from an older `public/uploads/` folder into it.
 
 ## Project structure
 
@@ -191,7 +191,7 @@ middleware/          Sign-in/session checks, CSRF, rate limiting, security heade
 routes/              auth, recipes, users (profiles/follow/block), account, admin
 utils/               Crypto, passwords, TOTP, validation, email, audit log, housekeeping
 views/               EJS templates (no inline scripts or styles)
-public/              CSS, browser JavaScript, images; uploads/ holds recipe photos
+public/              CSS, browser JavaScript, images (recipe photos are stored in the database)
 scripts/             Secret generator and admin recovery script
 tests/               unit/, integration/ and manual/ attack pages
 docs/                Security design, OWASP mapping, test plans

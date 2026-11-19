@@ -41,7 +41,9 @@ const DEFS = {
   codeLockMinutes:     { free: 15,  std: 15,   min: 5,  max: 60,   admin: false, text: "Minutes code entry pauses after too many wrong codes" },
   maxCodeStreak:       { free: 30,  std: 50,   min: 10, max: 100,  admin: false, text: "Consecutive wrong codes before a 24-hour pause (NIST: at most 100)" },
   // ---- Uploads and memory ----
-  maxImageKb:          { free: 2048, std: 5120, min: 256, max: 5120, admin: true, text: "Largest accepted image, in KB" },
+  maxImageKb:          { free: 1024, std: 5120, min: 256, max: 5120, admin: true, text: "Largest accepted image, in KB" },
+  maxUserImageMb:      { free: 20,  std: 100,  min: 1,  max: 500,  admin: true,  text: "Photos one account can store in total, in MB" },
+  maxTotalImageMb:     { free: 400, std: 2000, min: 20, max: 20000, admin: true, text: "Photos the whole site can store in the database, in MB (free database: 1 GB in all)" },
   maxExtraImages:      { free: 3,   std: 5,    min: 0,  max: 5,    admin: true,  text: "Extra photos per recipe (plus one main photo)" },
   maxConcurrentUploads:{ free: 2,   std: 4,    min: 1,  max: 4,    admin: false, text: "Uploads being read at the same time" },
   // ---- CPU / database protection ----

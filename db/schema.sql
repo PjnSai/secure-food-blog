@@ -220,6 +220,19 @@ CREATE TABLE site_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Uploaded photos. Stored in the database because free web hosts lose files
+-- written to disk on every restart. The app caps each photo, each account's
+-- total and the whole site's total (utils/limitConfig.js).
+CREATE TABLE images (
+    name         VARCHAR(60) PRIMARY KEY,                -- "<uuid>.<ext>", chosen by the server
+    content_type VARCHAR(20) NOT NULL,
+    data         BYTEA       NOT NULL,
+    size_bytes   INTEGER     NOT NULL,
+    owner_id     UUID REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX images_owner_idx ON images (owner_id);
+
 -- Session store used by connect-pg-simple.
 CREATE TABLE "session" (
     sid    VARCHAR NOT NULL PRIMARY KEY,

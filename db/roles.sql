@@ -29,6 +29,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     login_otps, admin_requests, trusted_devices, "session", daily_counters, site_settings
 TO blog_app;
 
+-- Photos: stored images are never edited, only added and removed.
+GRANT SELECT, INSERT, DELETE ON images TO blog_app;
+
 -- Lets the app delete OLD audit rows only (hard floor inside the function).
 GRANT EXECUTE ON FUNCTION purge_audit_log(INTEGER, INTEGER) TO blog_app;
 

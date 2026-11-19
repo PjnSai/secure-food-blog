@@ -6,7 +6,7 @@ import { verifyCsrfToken } from "../middleware/csrf.js";
 import { limit, isOn } from "../utils/settings.js";
 import { limits } from "../middleware/rateLimit.js";
 import {
-  parseRecipeForm, checkUploadedImages, saveImage, deleteImages, isStoredImageName, MAX_EXTRA_IMAGES,
+  parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName,
 } from "../middleware/upload.js";
 import {
   validateRecipe, validateComment, validateReason, searchTerm, pageNumber, escapeLike,
@@ -194,6 +194,7 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
   let recipe;
   try {
     checkUploadedImages(files);
+    await checkImageQuota(req.user.user_id, files);
     recipe = validateRecipe(req.body);
     if (!files.main_image?.length) {
       const err = new Error("Add a main photo of the dish.");
@@ -210,9 +211,9 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
 
   const saved = [];
   try {
-    const mainImage = await saveImage(files.main_image[0]);
+    const mainImage = await saveImage(files.main_image[0], req.user.user_id);
     saved.push(mainImage);
-    for (const file of files.extra_images ?? []) saved.push(await saveImage(file));
+    for (const file of files.extra_images ?? []) saved.push(await saveImage(file, req.user.user_id));
 
     const { rows } = await db.query(
       `INSERT INTO recipes (user_id, title, description, ingredients, steps, prep_time, cook_time,
@@ -226,7 +227,7 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
     setFlash(req, "success", "Recipe published.", { clearDrafts: true });
     return res.redirect(303, `/recipes/${rows[0].recipe_id}`);
   } catch (err) {
-    await deleteImages(saved); // don't leave orphaned files behind
+    await deleteImages(saved); // don't leave orphaned images behind
     throw err;
   }
 });
@@ -280,6 +281,7 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
   let recipe;
   try {
     checkUploadedImages(files);
+    await checkImageQuota(req.user.user_id, files);
     recipe = validateRecipe(req.body);
     if (keptExtras.length + (files.extra_images?.length ?? 0) > limit("maxExtraImages")) {
       const err = new Error(`A recipe can have at most ${limit("maxExtraImages")} extra photos. Remove some first.`);
@@ -297,12 +299,12 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
   try {
     let mainImage = current.main_image;
     if (files.main_image?.length) {
-      mainImage = await saveImage(files.main_image[0]);
+      mainImage = await saveImage(files.main_image[0], req.user.user_id);
       saved.push(mainImage);
     }
     const newExtras = [];
     for (const file of files.extra_images ?? []) {
-      const name = await saveImage(file);
+      const name = await saveImage(file, req.user.user_id);
       saved.push(name);
       newExtras.push(name);
     }

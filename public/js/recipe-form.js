@@ -32,24 +32,36 @@ document.addEventListener("click", event => {
 
 // ---------------------------------------------------------------- photos
 // Large phone photos are shrunk in the browser before upload (max 2000px,
-// JPEG). This keeps uploads well under the 5 MB limit, converts iPhone HEIC
-// photos where the browser can read them, and drops location metadata.
+// JPEG, lower quality or size if needed to get under TARGET_BYTES). Photos are
+// stored in a small database, so the free-tier limit is 1 MB each. This also
+// converts iPhone HEIC photos where the browser can read them, and drops
+// location metadata.
+const TARGET_BYTES = 1000 * 1024;
 
 async function shrink(file) {
   if (file.type === "image/gif") return file; // keep animations as they are
-  const small = file.size <= 1.5 * 1024 * 1024 && ALLOWED.includes(file.type);
+  const small = file.size <= TARGET_BYTES && ALLOWED.includes(file.type);
   try {
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
     if (small && scale === 1) return file;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#fff"; // transparent PNGs get a white background
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    // Try full size at good quality first; if the result is still too big,
+    // lower the quality, then the size.
+    let blob = null;
+    for (const factor of [1, 0.75, 0.55]) {
+      canvas.width = Math.round(bitmap.width * scale * factor);
+      canvas.height = Math.round(bitmap.height * scale * factor);
+      ctx.fillStyle = "#fff"; // transparent PNGs get a white background
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.85, 0.7, 0.55]) {
+        blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (!blob || blob.size <= TARGET_BYTES) break;
+      }
+      if (!blob || blob.size <= TARGET_BYTES) break;
+    }
     if (!blob) return file;
     const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
     return new File([blob], name, { type: "image/jpeg" });

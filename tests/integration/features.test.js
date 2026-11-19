@@ -3,12 +3,10 @@
 // docs/testing/functional-test-plan.md.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import {
   db, startServer, resetDb, createUser, createRecipe, Client, waitForMail, linkIn, pathOf,
   signInWithEmailCode,
 } from "./helpers.js";
-import { UPLOAD_DIR } from "../../middleware/upload.js";
 import { hotp, currentStep } from "../../utils/totp.js";
 
 let server;
@@ -35,8 +33,9 @@ function recipeForm(csrf, fields = {}, files = {}) {
   return form;
 }
 
+// Names of the photos currently stored (they live in the database).
 async function uploadedFiles() {
-  return (await fs.readdir(UPLOAD_DIR)).filter(f => f !== ".gitkeep");
+  return (await db.query("SELECT name FROM images ORDER BY name")).rows.map(r => r.name);
 }
 
 // ------------------------------------------------------------ registration & sign-in
@@ -180,7 +179,7 @@ test("FT-07 create, view, edit and delete a recipe with photos", async () => {
   const deleted = await c.post(`/recipes/${recipeId}/delete`, { _csrf: c.csrf() });
   assert.equal(deleted.status, 303);
   assert.equal((await c.get(`/recipes/${recipeId}`)).status, 404);
-  assert.deepEqual((await uploadedFiles()).sort(), before.sort(), "photos removed from disk too");
+  assert.deepEqual((await uploadedFiles()).sort(), before.sort(), "photos removed from the database too");
 });
 
 test("FT-08 recipe form validation keeps what was typed", async () => {
@@ -563,7 +562,6 @@ test("FT-27 uploaded files are served sandboxed; signed-in pages aren't cached",
   assert.match(image.headers.get("content-security-policy"), /sandbox/);
   assert.equal(image.headers.get("x-content-type-options"), "nosniff");
   assert.equal((await c.get("/account")).headers.get("cache-control"), "no-store");
-  await fs.rm(`${UPLOAD_DIR}/${r.main_image}`, { force: true });
 });
 
 test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", async () => {
@@ -921,8 +919,6 @@ test("FT-42 daily limits: 20 recipes and 100 comments per account per day; 20 op
   await c.get("/recipes/new");
   const later = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
   assert.equal(later.status, 303);
-  const { rows: [mine] } = await db.query("SELECT main_image FROM recipes WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1", [user.user_id]);
-  await fs.unlink(`${UPLOAD_DIR}/${mine.main_image}`);
 });
 
 test("FT-43 admin reports list is paged (25 per page)", async () => {

@@ -3,20 +3,18 @@
 // Files are held in memory (never written to disk) until:
 //   the user is signed in -> Origin check passed -> CSRF token valid ->
 //   the file's actual bytes are confirmed to be an allowed image.
-// Only then are they saved, under a random name chosen by the server with
-// an extension that matches the detected type.
+// Only then are they saved, in the database (table "images"), under a random
+// name chosen by the server with an extension that matches the detected
+// type. They are served by the /uploads/:name route in index.js.
 import multer from "multer";
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { db } from "../db/pool.js";
 import { audit } from "../utils/audit.js";
 import { limit } from "../utils/settings.js";
 import { detectImageType, imageDimensions, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
 
 export { detectImageType, isStoredImageName };
 
-export const UPLOAD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "uploads");
 // Hard ceilings the parser is built with. The limits actually enforced are
 // the (smaller, adjustable) ones from utils/settings.js, checked below.
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -109,22 +107,54 @@ export function checkUploadedImages(files = {}) {
   }
 }
 
-// Writes one checked file to disk with a random server-chosen name.
-// flag "wx" refuses to overwrite an existing file.
-export async function saveImage(file) {
+// Refuses an upload that would push this account, or the whole site, over
+// its photo storage allowance (the site-wide cap protects the small free
+// database). Throws a user-safe error. Call after checkUploadedImages().
+export async function checkImageQuota(ownerId, files = {}) {
+  const incoming = Object.values(files).flat().reduce((sum, file) => sum + file.size, 0);
+  if (!incoming) return;
+  const { rows: [used] } = await db.query(
+    `SELECT COALESCE(SUM(size_bytes) FILTER (WHERE owner_id = $1), 0)::float8 AS mine,
+            COALESCE(SUM(size_bytes), 0)::float8 AS total
+       FROM images`,
+    [ownerId],
+  );
+  const MB = 1024 * 1024;
+  const fail = message => {
+    const error = new Error(message);
+    error.expose = true;
+    throw error;
+  };
+  if (used.mine + incoming > limit("maxUserImageMb") * MB) {
+    fail(`Your photo storage is full (${limit("maxUserImageMb")} MB per account). Delete some photos or recipes you no longer need, then try again.`);
+  }
+  if (used.total + incoming > limit("maxTotalImageMb") * MB) {
+    fail("The site has run out of room for new photos right now. Please try again later.");
+  }
+}
+
+// Stores one checked file in the database with a random server-chosen name.
+// The name is a fresh UUID, so it can never overwrite an existing image
+// (and the primary key would refuse it if it somehow did).
+export async function saveImage(file, ownerId) {
   const name = `${crypto.randomUUID()}.${EXTENSIONS[file.detectedType]}`;
   const data = file.detectedType === "image/jpeg" ? stripJpegMetadata(file.buffer) : file.buffer;
-  await fs.writeFile(path.join(UPLOAD_DIR, name), data, { flag: "wx", mode: 0o644 });
+  await db.query(
+    "INSERT INTO images (name, content_type, data, size_bytes, owner_id) VALUES ($1, $2, $3, $4, $5)",
+    [name, file.detectedType, data, data.length, ownerId],
+  );
   return name;
 }
 
+// Removes stored images by name. Anything that isn't a server-made name is
+// ignored. A failure is logged, not thrown: a leftover image is harmless
+// (the hourly clean-up removes unused ones) and must not break the page.
 export async function deleteImages(names) {
-  for (const name of names) {
-    if (!isStoredImageName(name)) continue; // never build a path from anything else
-    try {
-      await fs.unlink(path.join(UPLOAD_DIR, name));
-    } catch {
-      /* already gone */
-    }
+  const valid = [...new Set(names)].filter(isStoredImageName);
+  if (!valid.length) return;
+  try {
+    await db.query("DELETE FROM images WHERE name = ANY($1::text[])", [valid]);
+  } catch (err) {
+    console.error("Could not delete images:", err.message);
   }
 }

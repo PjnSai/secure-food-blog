@@ -27,7 +27,7 @@ const A = {
   visitMin: num("CAP_VISIT_MIN", 5),       // average length of one visit
   hashMb: 32,                              // scrypt N=2^15, r=8 (utils/passwords.js)
   hashMs: num("CAP_HASH_MS", 600),         // time of ONE hash on the host: MEASURE THIS
-  diskMb: num("CAP_DISK_MB", 0),           // 0 = Render free has no persistent disk
+  photoKb: num("CAP_PHOTO_KB", 350),       // a typical phone photo after the 1 MB cap and JPEG metadata removal
 };
 // ---- Per-person footprint in the database (bytes).
 const TYPICAL = { recipes: 3, comments: 20, follows: 10 };
@@ -42,10 +42,12 @@ const out = [];
 const row = (label, typical, worst, note = "") => out.push([label, String(typical), String(worst), note]);
 const fmt = n => (Number.isFinite(n) ? Math.floor(n).toLocaleString("en-GB") : "n/a");
 
-// 1. Database storage -> registered accounts
-const usable = A.dbMb * A.dbUsable;
+// 1. Database storage -> registered accounts. Photos live in the same
+// database, so the site-wide photo cap is set aside first.
+const usableTotal = A.dbMb * A.dbUsable;
+const usable = Math.max(0, usableTotal - L.maxTotalImageMb);
 row("Registered accounts (database size)", fmt(usable / mb(dbPerPerson(TYPICAL))), fmt(usable / mb(dbPerPerson(WORST))),
-  `${usable.toFixed(0)} MB usable; typical ${mb(dbPerPerson(TYPICAL)).toFixed(2)} MB each, worst ${mb(dbPerPerson(WORST)).toFixed(1)} MB`);
+  `${usable.toFixed(0)} MB usable for rows (${usableTotal.toFixed(0)} MB minus ${L.maxTotalImageMb} MB set aside for photos); typical ${mb(dbPerPerson(TYPICAL)).toFixed(2)} MB each, worst ${mb(dbPerPerson(WORST)).toFixed(1)} MB`);
 
 // 2. Email -> sign-ups a day and daily sign-ins that need an emailed code
 const ordinary = L.emailDailyBudget - L.emailReserve;
@@ -79,11 +81,14 @@ row("Sign-ins/sign-ups per minute (hashing)", fmt(hashesPerMin), fmt(hashesPerMi
   `${A.hashMs} ms per hash x ${L.hashConcurrency} at once; extra requests queue (max ${L.hashQueueMax}) then get 503`);
 row("Sign-in attempts a single address can make", `${L.rateLoginPer15Min} / 15 min`, `${L.rateLoginPer15Min * 4} / hour`, "per address, on top of the per-account lock");
 
-// 6. Photos
-const photoMb = L.maxImageKb / 1024;
-const perUserImgMb = TYPICAL.recipes * 1.3 * 0.8;
-row("Photo storage", A.diskMb ? `${fmt(A.diskMb / perUserImgMb)} people` : "none persists", A.diskMb ? fmt(A.diskMb / (L.maxRecipesPerUser * (1 + L.maxExtraImages) * photoMb)) : "none persists",
-  A.diskMb ? `${A.diskMb} MB disk` : "Render free web services lose files on restart or redeploy: use object storage (or a paid disk) before relying on uploads");
+// 6. Photos are stored in the database (table "images"), so they share its
+// size, and every view of a photo that is not cached also counts against the
+// provider's monthly data-transfer allowance (Neon free: 5 GB; browsers keep
+// photos for 7 days, which keeps this low).
+const typicalPersonMb = TYPICAL.recipes * 2 * A.photoKb / 1024; // a main photo and one extra per recipe
+row("Photo storage (people with typical photos)", fmt(L.maxTotalImageMb / typicalPersonMb), fmt(L.maxTotalImageMb / L.maxUserImageMb),
+  `${L.maxTotalImageMb} MB site cap (${L.maxUserImageMb} MB per account); typical ${typicalPersonMb.toFixed(1)} MB each at ${A.photoKb} KB a photo; worst = accounts that fill their allowance`
+  + (L.maxTotalImageMb > usableTotal ? `; TOO HIGH: more than the ${usableTotal.toFixed(0)} MB usable` : ""));
 
 const width = out.reduce((w, r) => r.map((c, i) => Math.max(w[i] ?? 0, c.length)), []);
 console.log(`\nProfile: ${profile}\n`);

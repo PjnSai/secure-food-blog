@@ -29,8 +29,10 @@ See `DEPLOYMENT-CHECKLIST.md` for the step-by-step free-tier setup. Note: Render
    give `blog_app` a strong password; use `blog_app` in `DATABASE_URL`.
 3. **Email.** Move from a Gmail app password to a transactional SMTP provider
    (e.g. Resend, Postmark, Amazon SES) with SPF, DKIM and DMARC set up on your domain.
-4. **Photo storage.** Most hosts wipe local files on redeploy. Move uploads to
-   object storage (e.g. Cloudflare R2, S3) behind `middleware/upload.js`.
+4. **Photo storage.** Photos are stored in the database (table `images`), so they
+   survive redeploys on hosts with no persistent disk. At larger scale, move them
+   to object storage (e.g. Cloudflare R2, S3) behind `middleware/upload.js`, which
+   is the only place that reads or writes them.
 5. **Edge protection.** Put the site behind a CDN/WAF (e.g. Cloudflare) for
    large-scale DDoS protection and caching of static files.
 6. **First admin.** Run `npm run create-admin -- you@example.com` once on the server.

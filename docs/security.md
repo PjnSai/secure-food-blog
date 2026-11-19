@@ -108,7 +108,7 @@ route can skip the check by mistake.
 | Clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
 | Denial of service | Rate limits per address, account and email address; daily limits per account; every list paged; size limits on every input; at most 4 uploads in memory at once; 5-second database timeout; capped limiter memory; slow-request timeouts. Full list in [Limits and abuse controls](#limits-and-abuse-controls) |
 | Brute force | Temporary lockout, per-IP limits on sign-in and code entry, 5 attempts per code, codes expire after 5 minutes |
-| Malicious upload | Type read from the file's first bytes, not the name; random server-chosen names; JPEG metadata removed; sandboxed when served; old files only deleted if the name matches the server's own pattern (no path traversal) |
+| Malicious upload | Type read from the file's first bytes, not the name; random server-chosen names; JPEG metadata removed; stored as database rows (no file paths, so no path traversal); served only for server-made names, with the stored type checked against the four allowed image types, sandboxing CSP and `nosniff` |
 | Broken access control / IDOR | Ownership condition inside every UPDATE/DELETE; role checks on admin routes; random UUIDs; blocked users get the same 404 as a missing page |
 | Privilege misuse | Two-admin rule, password re-entry for admin changes, append-only audit log, the last admin can't be removed |
 | Open redirect | Redirect targets after actions must be same-site paths |
@@ -151,7 +151,7 @@ logged **once per window**, so a flood can't turn into a flood of database write
 | Password re-entry (Account and admin pages) | 10 wrong passwords per 15 minutes **per account** | Someone with a stolen session can't guess the password; counts only wrong guesses, so normal use never hits it |
 | Search | 60 a minute per address | Each search scans titles, descriptions and ingredients |
 | Posting, following, blocking, reporting, deleting, admin actions | 60 per 10 minutes per account | Spam and scripted actions |
-| Uploading recipes | 30 an hour per account | Disk space and processing |
+| Uploading recipes | 30 an hour per account | Database space and processing |
 
 ### Daily limits (stored in the database)
 
@@ -160,7 +160,7 @@ across several servers.
 
 | What | Limit | Why |
 |---|---|---|
-| New recipes | 20 per account per 24 hours | Disk space (up to 6 photos each) |
+| New recipes | 20 per account per 24 hours | Database space (up to 6 photos each) |
 | Comments | 100 per account per 24 hours | Spam |
 | Open reports | 20 per account waiting for review | Flooding the admin queue (duplicates of the same thing are merged) |
 
@@ -169,7 +169,7 @@ across several servers.
 | What | Limit |
 |---|---|
 | Form body | 100 KB, 300 fields |
-| Photos | 5 MB each, 1 main + 5 extra; type read from the file's bytes; at most 12,000 pixels a side and 50 megapixels (stops "pixel flood" images that freeze viewers' browsers) |
+| Photos | 5 MB each (1 MB on the free-tier profile), 1 main + 5 extra; stored in the database, at most 20 MB per account and 400 MB for the whole site on the free-tier profile (100 MB and 2 GB on standard), so uploads can't fill a small database; type read from the file's bytes; at most 12,000 pixels a side and 50 megapixels (stops "pixel flood" images that freeze viewers' browsers) |
 | Uploads in memory | At most 4 upload forms read at once; others get "busy, try again" (503) so memory use stays bounded |
 | Text fields | Title 200, description 2,000, up to 60 ingredients of 300 and 40 steps of 1,500, comment 1,000, report reason 500, search 100 characters |
 | Passwords | 8 to 128 characters (longer input is refused before hashing, so it can't be used to make the server work hard) |
@@ -412,4 +412,4 @@ Node's built-in `crypto` module.
 - **Email budget.** A daily counter in the database stops the app exceeding the email provider's cap. Security-critical mail (sign-in codes, resets, notices) may use the whole budget; ordinary mail stops `emailReserve` short of it.
 - **Adjustability.** `DEPLOY_PROFILE` and `LIMIT_<NAME>` in the environment; admin page for the low-risk ones, each change needs the admin's password, is clamped to a range and is audit-logged. Login, lock-out and hashing limits are environment-only on purpose.
 - **Audit log retention.** The app role cannot delete audit rows. A `SECURITY DEFINER` function removes rows older than the configured age (minimum 30 days, 90 days for flagged rows), run by the hourly maintenance task.
-- **Known limits.** Rate limiters are in memory and per instance (fine for one free instance; use a shared store before scaling out). Render free instances do not keep uploaded photos across restarts. Figures from `npm run capacity` are estimates, not load tests.
+- **Known limits.** Rate limiters are in memory and per instance (fine for one free instance; use a shared store before scaling out). Photos live in the database, so they count against its size (Neon free: 1 GB storage, about 5 GB transfer a month); the per-account and site-wide photo caps protect that. Figures from `npm run capacity` are estimates, not load tests.

@@ -20,6 +20,7 @@
     "capacity": "node scripts/capacity.js",
     "migrate": "node db/migrate.js",
     "backup": "node scripts/backup.js",
+    "import-uploads": "node scripts/import-uploads.js",
     "reset-link": "node scripts/reset-link.js"
   },
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",

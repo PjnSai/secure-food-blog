@@ -1,7 +1,6 @@
 import express from "express";
 import session from "express-session";
 import pgSession from "connect-pg-simple";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,7 +10,7 @@ import { securityHeaders } from "./middleware/securityHeaders.js";
 import { limits } from "./middleware/rateLimit.js";
 import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
 import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
-import { UPLOAD_DIR } from "./middleware/upload.js";
+import { isStoredImageName, EXTENSIONS } from "./utils/images.js";
 import { startSettingsRefresh } from "./utils/settings.js";
 import { flash } from "./utils/flash.js";
 import { scheduleMaintenance } from "./utils/maintenance.js";
@@ -37,8 +36,6 @@ app.locals.formatDate = value =>
 app.locals.formatDateTime = value =>
   value ? new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
 // In production every request must use HTTPS. Plain-HTTP requests are sent
 // to the configured https:// address (never one built from the Host
 // header, which an attacker controls). The health check is answered first,
@@ -53,18 +50,40 @@ app.use(securityHeaders);
 // (plain 429, no page render) stops one client hammering them.
 app.use(limits.assets);
 
+// Uploaded photos live in the database (table "images"). Only server-made
+// names are looked up, and the stored type must be one of the four allowed
+// image types, so nothing else can be served from here. Even if a file
+// somehow contained HTML or script, the browser is told to treat it as an
+// inert, sandboxed resource. Names are random and never reused, so the name
+// is a perfect ETag: a browser that already has the image gets a 304 without
+// any database query.
+app.get("/uploads/:name", async (req, res) => {
+  const { name } = req.params;
+  const notFound = () => res.status(404).type("text/plain").send("Not found");
+  if (!isStoredImageName(name)) return notFound();
+  const etag = `"${name}"`;
+  res.set({
+    ETag: etag,
+    "Cache-Control": "public, max-age=604800",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+  });
+  const sent = (req.get("If-None-Match") ?? "").split(",").map(v => v.trim().replace(/^W\//, ""));
+  if (sent.includes(etag)) return res.status(304).end();
+  const { rows } = await db.query("SELECT content_type, data FROM images WHERE name = $1", [name]);
+  if (!rows.length || !Object.hasOwn(EXTENSIONS, rows[0].content_type)) {
+    res.removeHeader("ETag");
+    res.removeHeader("Cache-Control");
+    return notFound();
+  }
+  return res.type(rows[0].content_type).send(rows[0].data);
+});
+
 app.use(express.static(path.join(__dirname, "public"), {
   dotfiles: "ignore",
   index: false,
   redirect: false,
   maxAge: config.isProduction ? "1d" : 0,
-  setHeaders(res, filePath) {
-    // User uploads: even if a file somehow contained HTML or script, the
-    // browser is told to treat it as an inert, sandboxed resource.
-    if (filePath.startsWith(UPLOAD_DIR)) {
-      res.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
-    }
-  },
 }));
 
 // Health check for hosting platforms. Checks the database is reachable,

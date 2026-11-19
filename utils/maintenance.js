@@ -20,6 +20,11 @@ export async function runMaintenance() {
   // Sign-ups never confirmed within 7 days are removed, so nobody can hold
   // an email address they don't own.
   await run("unconfirmedAccounts", "DELETE FROM users WHERE email_verified = FALSE AND created_at < NOW() - INTERVAL '7 days'");
+  // Photos uploaded but never attached to a recipe (a failed save, an
+  // abandoned form). The 1-day grace period protects uploads in progress.
+  await run("orphanImages", `DELETE FROM images i
+     WHERE i.created_at < NOW() - INTERVAL '1 day'
+       AND NOT EXISTS (SELECT 1 FROM recipes r WHERE r.main_image = i.name OR i.name = ANY(r.extra_images))`);
   await run("oldEmailCounters", "DELETE FROM daily_counters WHERE day < CURRENT_DATE - 7");
   // The app role cannot delete audit rows directly; this database function
   // does it with hard minimum ages (see migration 004). Batched.
