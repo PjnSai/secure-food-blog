@@ -284,6 +284,48 @@ To find an account by email without decrypting every row, an **HMAC-SHA256
 (`EMAIL_INDEX_KEY`). It allows a unique index and one fast lookup, and is useless
 without the key.
 
+### Key rotation
+
+Rotate a key when it may have leaked (a laptop, a backup, a `.env` pasted
+somewhere) or on a schedule you choose. What can and can't be rotated:
+
+| Secret | Protects | Can it be rotated? |
+|---|---|---|
+| `ENCRYPTION_KEY` | emails, names, authenticator secrets | **Yes**: `npm run rotate-keys` decrypts with the old key and re-encrypts with the new one |
+| `EMAIL_INDEX_KEY` | the email blind index (`email_hash`) | **Yes**: the same script recomputes it (it decrypts each email first) |
+| `PEPPER` | password hashes, sign-in code and recovery-code hashes | **Not transparently.** A password hash can't be recomputed without the password. |
+| `SESSION_SECRET` | signs session cookies | Yes, any time: everyone is simply signed out |
+
+**Rotating `ENCRYPTION_KEY` and/or `EMAIL_INDEX_KEY`** (`scripts/rotate-keys.js`,
+logic in `utils/keyRotation.js`):
+
+1. Stop the app, so nobody signs up or signs in while the data changes.
+2. `npm run backup`. Keep the backup **and the old keys** until step 6.
+3. `npm run secrets` prints fresh keys. In the same terminal, set
+   `NEW_ENCRYPTION_KEY` and/or `NEW_EMAIL_INDEX_KEY` (64 hex characters each);
+   the current keys come from the normal environment (`.env`).
+4. `npm run rotate-keys` is a **dry run**: it decrypts every user with the
+   current keys and re-encrypts in memory, proving the old keys are right and
+   the new ones work, and writes nothing. Then `npm run rotate-keys -- --apply`
+   rewrites all users in **one transaction** (all or nothing; one undecryptable
+   row cancels everything) and records a flagged `keys.rotated` audit entry.
+   Keys are never printed.
+5. Put the new key(s) in the app's environment (`.env`, or the host's settings)
+   and start the app. Check you can sign in and that an email lookup (password
+   reset) works.
+6. Destroy the old keys, and old backups that the old keys could open.
+
+A backup taken before rotation can only be read with the keys of that time.
+
+**`PEPPER` cannot be rotated without every person's password.** Changing it
+makes every stored password hash (and recovery code) stop matching. If it must
+be done (the pepper itself leaked), the procedure is: change `PEPPER`, restart,
+and tell everyone to use "Forgot password" (the emailed reset link still works,
+and signing in still needs the email code or authenticator). Recovery codes must be
+generated again from the Account page. A leaked pepper alone is not enough to
+crack passwords (the attacker also needs the database), which is why this is a
+last-resort step and not a routine one.
+
 ### Second factor (additional authentication method)
 
 Every sign-in needs a 6-digit code after the password:

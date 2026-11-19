@@ -21,6 +21,7 @@
     "migrate": "node db/migrate.js",
     "backup": "node scripts/backup.js",
     "import-uploads": "node scripts/import-uploads.js",
+    "rotate-keys": "node scripts/rotate-keys.js",
     "reset-link": "node scripts/reset-link.js"
   },
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",

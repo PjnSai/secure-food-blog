@@ -45,7 +45,7 @@ See `DEPLOYMENT-CHECKLIST.md` for the step-by-step free-tier setup. Note: Render
 - Scheduled audit-log retention job run by the database owner (e.g. keep 1 year,
   remove IP addresses after 90 days)
 - Automatic completion of account-deletion requests after a grace period
-- Key rotation procedure for `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` and `PEPPER`
+- Transparent `PEPPER` rotation (needs a "verify with old pepper, re-hash with new" step at sign-in; `ENCRYPTION_KEY` and `EMAIL_INDEX_KEY` rotation is done: `npm run rotate-keys`)
 - Passkeys (WebAuthn) as a sign-in option
 - Moderator role (between member and admin) if the community grows
 

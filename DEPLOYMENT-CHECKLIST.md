@@ -86,8 +86,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 - [ ] **Migrations at deploy time**: `npm run migrate` is manual. Render's free tier has no pre-deploy command, so keep running it from your PC before each release.
 - [ ] **Account deletion** is manual (an admin completes it). Fine at small scale.
 - [ ] **Shared rate-limit store** only if you ever run more than one instance (see Redis below).
-- [x] **CSP reporting** (`/csp-report`, see `docs/security.md`) is built.
-- [ ] **Key rotation procedure** (already in `ROADMAP.md`).
+- [x] **CSP reporting** (`/csp-report`, see `docs/security.md`) and **key rotation** (`npm run rotate-keys`, procedure in `docs/security.md`) are built. `PEPPER` cannot be rotated without forcing password resets.
 
 ## 7. Other hosts considered
 
