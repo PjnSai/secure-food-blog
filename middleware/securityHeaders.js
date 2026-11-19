@@ -13,6 +13,7 @@ const CSP = [
   "base-uri 'none'",              // stops <base> tag hijacking of links
   "form-action 'self'",           // forms can only post back to this site
   "frame-ancestors 'none'",       // nobody may frame this site (clickjacking)
+  "report-uri /csp-report",       // browsers report blocked content here (routes/csp.js)
   ...(config.isProduction ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 

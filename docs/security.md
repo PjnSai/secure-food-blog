@@ -374,6 +374,29 @@ emailed (at most once an hour). The app's database role only has `INSERT` and
 `SELECT` on this table, so entries can't be changed or deleted through the app,
 even by an admin.
 
+### CSP violation reports
+
+The site's Content-Security-Policy ends with `report-uri /csp-report`. If a browser
+blocks something (injected script, a resource from another site, a page that now
+needs a policy change), it posts a short report to `POST /csp-report`
+(`routes/csp.js`), recorded as a `csp.violation` audit entry (not flagged, so reports
+can't trigger the admin alert email). Anyone can post to that address, so it is
+defensive:
+
+- it runs before sessions and the CSRF checks (browsers send reports with no
+  cookie and no token); it reads nothing sensitive and writes only a short
+  sanitised row;
+- only the two report content types are read (`application/csp-report` and
+  `application/reports+json`), body limit 8 KB, 20 requests a minute per address;
+- only the directive name, the blocked **site** (or keyword like `inline`) and the
+  **first path segment** of the page are kept: never a full address or query
+  string, because page addresses can contain sign-in or reset tokens;
+- the same report is recorded once an hour, and the whole site records at most 50
+  rows an hour, so a flood can't fill the audit log (30-day retention).
+
+They appear in Admin > Audit log as `csp.violation` rows. The counters are in memory
+and reset on restart.
+
 ## Libraries and how they provide security
 
 | Library | What it does here |

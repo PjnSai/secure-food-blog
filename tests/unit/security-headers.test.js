@@ -33,3 +33,7 @@ test("MIME sniffing is disabled and referrers are limited", () => {
   assert.equal(h["X-Content-Type-Options"], "nosniff");
   assert.equal(h["Referrer-Policy"], "strict-origin-when-cross-origin");
 });
+
+test("CSP asks browsers to report violations to the site's own report address", () => {
+  assert.match(collect()["Content-Security-Policy"], /report-uri \/csp-report(;|$)/);
+});

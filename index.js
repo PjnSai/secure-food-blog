@@ -19,6 +19,7 @@ import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
 import accountRoutes from "./routes/account.js";
 import adminRoutes from "./routes/admin.js";
+import cspRoutes from "./routes/csp.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -117,6 +118,11 @@ app.get("/.well-known/security.txt", (req, res) => {
 });
 
 app.use(limits.global);
+
+// CSP violation reports. Placed before the session and CSRF layers on
+// purpose: browsers send these without cookies or a CSRF token, so this
+// route must not depend on either (see routes/csp.js for how it is kept safe).
+app.use(cspRoutes);
 
 // Small body limits: forms here are short text. Uploads use multer limits.
 app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 300 }));

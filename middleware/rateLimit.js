@@ -49,6 +49,9 @@ export const limits = {
   // isn't charged for every picture; this separate, higher limit still stops
   // one address pulling files all day (bandwidth is limited on free hosting).
   assets: rateLimit({ name: "assets", windowMs: 60_000, max: () => limit("rateAssetsPerMin"), plain: true }),
+  // Browsers post CSP violation reports here without signing in; a page with
+  // a problem can send a burst, so the limit is small and the answer plain.
+  cspReport: rateLimit({ name: "csp-report", windowMs: 60_000, max: 20, plain: true }),
   login: rateLimit({ name: "login", windowMs: 15 * 60_000, max: () => limit("rateLoginPer15Min") }),
   otp: rateLimit({ name: "otp", windowMs: 15 * 60_000, max: () => limit("rateCodePer15Min") }),
   signup: rateLimit({ name: "signup", windowMs: 60 * 60_000, max: () => limit("rateSignupPerHour") }),

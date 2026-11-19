@@ -47,7 +47,6 @@ See `DEPLOYMENT-CHECKLIST.md` for the step-by-step free-tier setup. Note: Render
 - Automatic completion of account-deletion requests after a grace period
 - Key rotation procedure for `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` and `PEPPER`
 - Passkeys (WebAuthn) as a sign-in option
-- Content Security Policy violation reporting endpoint
 - Moderator role (between member and admin) if the community grows
 
 ## Later: features
