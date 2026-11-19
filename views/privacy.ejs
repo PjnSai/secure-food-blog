@@ -1,0 +1,44 @@
+<%- include("partials/header", { title: "Privacy and terms" }) %>
+<div class="medium stack">
+  <h1>Privacy and terms</h1>
+  <p class="muted">Last updated 18 November 2026. This is a plain-language summary of what the site does with your data.</p>
+
+  <section class="card">
+    <h2>What we keep, and why</h2>
+    <ul>
+      <li><strong>Account details:</strong> your name and email address (encrypted), a keyed fingerprint of your email so we can find your account, a slow salted hash of your password (never the password), and your public handle. Needed to run your account and sign you in.</li>
+      <li><strong>Two-factor details:</strong> your authenticator secret (encrypted) and hashed recovery codes, if you use an app; short-lived sign-in codes, if you use email codes.</li>
+      <li><strong>What you post:</strong> recipes, photos, comments, who you follow or block, and reports you make. Recipes and comments are public to signed-in and signed-out visitors; blocks and reports are not.</li>
+      <li><strong>Security records:</strong> a log of important events (sign-ins locked, password changes, admin actions) with your IP address. Ordinary entries are removed after <%= auditDays %> days and flagged security events after <%= auditFlaggedDays %> days.</li>
+      <li><strong>Session data:</strong> a cookie that keeps you signed in, and for "trusted browsers" a second cookie for 14 days. Both are strictly necessary. We use no advertising or analytics cookies.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Who else handles it</h2>
+    <ul>
+      <li>An email provider sends our messages (sign-in codes, confirmation and security notices). It sees your address and the message.</li>
+      <li>The site and its database run on third-party hosting. Data is encrypted in transit.</li>
+      <li>Recipes can embed YouTube videos (via youtube-nocookie.com). If you play one, YouTube handles that request.</li>
+      <li>We don't sell your data or share it for advertising.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Your rights</h2>
+    <p>Under UK data protection law you can ask to see, correct or delete your data, and to object to how it is used. You can change your password and manage two-factor sign-in, and request deletion, from your Account page; for anything else, contact us. An administrator completes a deletion request, which removes your account and recipes. You can also complain to the Information Commissioner's Office (ico.org.uk).</p>
+    <% if (contact) { %><p>Questions or requests: <a href="mailto:<%= contact %>"><%= contact %></a></p><% } %>
+  </section>
+
+  <section class="card">
+    <h2>Using the site</h2>
+    <ul>
+      <li>Post only recipes, photos and comments you have the right to share, and keep them lawful and respectful.</li>
+      <li>Don't try to break, overload or probe the site, or other people's accounts. Rate limits and daily limits apply.</li>
+      <li>Admins may hide content and suspend or remove accounts that break these rules. Reports go to admins.</li>
+      <li>The site is provided as it is, with no guarantee it will always be available. Photos may be lost if the host is restarted.</li>
+      <li>Found a security problem? See <a href="/.well-known/security.txt">security.txt</a> and report it privately.</li>
+    </ul>
+  </section>
+</div>
+<%- include("partials/footer") %>

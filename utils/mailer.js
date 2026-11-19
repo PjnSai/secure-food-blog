@@ -8,7 +8,7 @@ import nodemailer from "nodemailer";
 import { config } from "../config.js";
 import { db } from "../db/pool.js";
 
-const transporter = config.mail.configured
+const transporter = config.mail.configured && !config.mail.useApi
   ? nodemailer.createTransport({
       host: config.mail.host,
       port: config.mail.port,
@@ -20,6 +20,37 @@ const transporter = config.mail.configured
   : null;
 
 export const outbox = [];
+
+// "Name <me@example.com>" or "me@example.com" -> { name?, email }.
+export function parseSender(from) {
+  const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(from ?? "");
+  if (match) return { ...(match[1] && { name: match[1] }), email: match[2].trim() };
+  return { email: String(from ?? "").trim() };
+}
+
+// Brevo's transactional email API (plain text only, like every message here).
+// Pure function so it can be tested without a network.
+export function brevoRequest({ apiKey, from, to, subject, text }) {
+  return {
+    url: "https://api.brevo.com/v3/smtp/email",
+    init: {
+      method: "POST",
+      headers: { "api-key": apiKey, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: parseSender(from), to: [{ email: to }], subject, textContent: text }),
+    },
+  };
+}
+
+async function sendViaApi(to, subject, text) {
+  const { url, init } = brevoRequest({ apiKey: config.mail.apiKey, from: config.mail.from, to, subject, text });
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) {
+    // Never log the response body or request: they hold the address and the code.
+    const err = new Error(`Email API answered ${res.status}`);
+    err.code = `api-${res.status}`;
+    throw err;
+  }
+}
 
 // Daily email budget. Free email plans have a hard daily cap (for example
 // 300 a day). If bots could use it all up (by signing up with other people's
@@ -61,11 +92,12 @@ async function send(to, subject, text, { critical = false } = {}) {
     outbox.push({ to, subject, text, at: Date.now() });
     return;
   }
-  if (!transporter) {
+  if (!config.mail.configured) {
     console.log(`\n----- DEV EMAIL (not sent) -----\nTo: ${to}\nSubject: ${subject}\n\n${text}\n--------------------------------\n`);
     return;
   }
   if (!(await withinBudget(critical))) return;
+  if (config.mail.useApi) return sendViaApi(to, subject, text);
   await transporter.sendMail({ from: config.mail.from, to, subject, text });
 }
 

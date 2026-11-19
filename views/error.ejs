@@ -2,6 +2,11 @@
 <section class="card narrow">
   <h1><%= title %></h1>
   <p><%= message %></p>
-  <p class="actions"><a class="btn btn-secondary" href="/">Go to the home page</a></p>
+  <p class="actions">
+    <a class="btn btn-secondary" href="/">Go to the home page</a>
+    <a class="btn btn-secondary" href="/browse">Browse recipes</a>
+    <% if (!user) { %><a class="btn btn-secondary" href="/login">Sign in</a><% } %>
+  </p>
+  <% if (typeof retryAfter !== "undefined" && retryAfter) { %><p class="muted small">You can try again in about <%= retryAfter %> seconds.</p><% } %>
 </section>
 <%- include("partials/footer") %>

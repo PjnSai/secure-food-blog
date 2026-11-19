@@ -20,6 +20,8 @@ Where the project is and what comes next.
 
 ## Next: deploy
 
+See `DEPLOYMENT-CHECKLIST.md` for the step-by-step free-tier setup. Note: Render's free web services block SMTP, so set `BREVO_API_KEY` there.
+
 1. **Hosting.** Pick a Node host (e.g. Render, Railway, Fly.io) and a managed
    PostgreSQL (e.g. Neon, Supabase, the host's own). Set the environment variables
    from `.env.example` with `NODE_ENV=production`, `TRUST_PROXY=1`, `DB_SSL=require`.

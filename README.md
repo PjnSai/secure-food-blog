@@ -175,7 +175,7 @@ database and an SMTP provider. Set `NODE_ENV=production`, `APP_BASE_URL` (https)
 `TRUST_PROXY=1`, `DATABASE_URL` (or the `DB_*` values) with `DB_SSL=require`, the
 four secrets and the `SMTP_*` values. In production the app refuses to start
 without HTTPS, database TLS or email settings. `/healthz` reports whether the app
-and database are up. See [`ROADMAP.md`](ROADMAP.md) for what's still to do.
+and database are up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for the free-hosting steps and [`ROADMAP.md`](ROADMAP.md) for what's still to do.
 
 ### Limits for free hosting
 

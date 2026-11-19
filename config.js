@@ -38,7 +38,17 @@ if (encryptionKey.equals(emailIndexKey)) throw new Error("ENCRYPTION_KEY and EMA
 const dbHost = env.DATABASE_URL ? new URL(env.DATABASE_URL).hostname : env.DB_HOST ?? "";
 const dbIsLocal = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/.test(dbHost);
 const sslMode = env.DB_SSL ?? (isProduction && !dbIsLocal ? "require" : "off");
-const ssl = sslMode === "require" ? { rejectUnauthorized: true } : sslMode === "no-verify" ? { rejectUnauthorized: false } : false;
+// Some providers (Aiven, Supabase) sign their database certificate with their
+// own authority. DB_SSL_CA takes that authority's certificate (PEM text, with
+// real line breaks, "\\n" for line breaks, or base64) so the connection is
+// still fully verified instead of switching verification off.
+const caText = (env.DB_SSL_CA ?? "").trim();
+const dbCa = !caText ? undefined
+  : caText.includes("BEGIN CERTIFICATE") ? caText.replace(/\\n/g, "\n")
+  : Buffer.from(caText, "base64").toString("utf8");
+if (caText && !dbCa.includes("BEGIN CERTIFICATE")) throw new Error("DB_SSL_CA must be a PEM certificate (or the same, base64-encoded).");
+const ssl = sslMode === "require" ? { rejectUnauthorized: true, ...(dbCa && { ca: dbCa }) }
+  : sslMode === "no-verify" ? { rejectUnauthorized: false } : false;
 if (isProduction && ssl === false && !dbIsLocal) {
   throw new Error("In production the database connection must use TLS (DB_SSL=require).");
 }
@@ -56,8 +66,13 @@ const db = env.DATABASE_URL
 // Email: any SMTP provider. Defaults suit Gmail with an app password.
 const smtpUser = env.SMTP_USER || env.EMAIL_USER; // EMAIL_* kept for older .env files
 const smtpPass = env.SMTP_PASS || env.EMAIL_PASS;
-const mailConfigured = Boolean(smtpUser && smtpPass);
-if (isProduction && !mailConfigured) throw new Error("SMTP_USER and SMTP_PASS are required in production.");
+// BREVO_API_KEY sends over HTTPS (port 443) instead of SMTP. Some free hosts
+// (Render's free web services, since September 2025) block every SMTP port,
+// so on those the API key is the only way mail can leave.
+const brevoApiKey = env.BREVO_API_KEY || "";
+const mailConfigured = Boolean((smtpUser && smtpPass) || brevoApiKey);
+if (isProduction && !mailConfigured) throw new Error("Email is required in production: set BREVO_API_KEY (works on hosts that block SMTP) or SMTP_USER and SMTP_PASS.");
+if (isProduction && brevoApiKey && !env.MAIL_FROM) throw new Error("MAIL_FROM (a sender address verified with your email provider) is required with BREVO_API_KEY.");
 
 const baseUrl = (env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 if (isProduction && !baseUrl.startsWith("https://")) throw new Error("APP_BASE_URL must use https:// in production.");
@@ -77,6 +92,8 @@ export const config = {
   emailIndexKey,
   mail: {
     configured: mailConfigured,
+    apiKey: brevoApiKey,
+    useApi: Boolean(brevoApiKey),
     host: env.SMTP_HOST || "smtp.gmail.com",
     port: Number(env.SMTP_PORT) || 465,
     user: smtpUser,

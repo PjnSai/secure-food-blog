@@ -1,0 +1,37 @@
+# Render Blueprint: creates the free web service from this repository.
+# Secrets are not stored here: Render asks you for each "sync: false" value.
+services:
+  - type: web
+    name: secure-food-blog
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DEPLOY_PROFILE
+        value: free-tier
+      - key: DB_SSL
+        value: require
+      - key: APP_BASE_URL        # https://<service>.onrender.com, no trailing slash
+        sync: false
+      - key: DATABASE_URL        # the blog_app login, direct (not -pooler) host
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: EMAIL_INDEX_KEY
+        sync: false
+      - key: PEPPER
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: BREVO_API_KEY       # Render's free tier blocks SMTP
+        sync: false
+      - key: MAIL_FROM           # sender verified in Brevo
+        sync: false

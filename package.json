@@ -18,6 +18,8 @@
     "test:integration": "node --import ./tests/setup-env.js --test --test-concurrency=1 \"tests/integration/*.test.js\"",
     "reset-2fa": "node scripts/reset-2fa.js",
     "capacity": "node scripts/capacity.js",
+    "migrate": "node db/migrate.js",
+    "backup": "node scripts/backup.js",
     "reset-link": "node scripts/reset-link.js"
   },
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",

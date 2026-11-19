@@ -1,0 +1,122 @@
+# Free-tier deployment checklist
+
+Only what is needed to set up and run this app on free hosting. Checked against provider pages on 18 Nov 2026; free plans change often, so re-check the limits before you rely on them.
+
+## Recommended stack
+
+| Part | Choice | Why |
+|---|---|---|
+| Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included |
+| Database | **Neon** free Postgres | 1 GB, no expiry, scales to zero. Hours cap is the main limit (see below) |
+| Email | **Brevo** free, sent through its **HTTPS API** | 300 emails a day. Render's free tier blocks SMTP, so the API is required |
+| DNS, CDN, WAF | **Cloudflare** free (optional, later) | DNS, caching, DDoS protection; R2 later for photos |
+
+Run `npm run capacity` for what this supports: about 40–120 daily active people, set by Neon's compute hours.
+
+## 1. Before you deploy (one-off)
+
+- [ ] **Push the code to GitHub** (private or public). Check `.env` and `.env.test` are not tracked (`git ls-files | grep env` shows only `.env.example`).
+- [ ] **Generate production secrets** on your PC with `npm run secrets`. Save all four values in a password manager. Losing `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` or `PEPPER` makes existing data unreadable and passwords invalid.
+- [ ] **Create a Neon project** and copy the **direct** connection string (host without `-pooler`). Reason: the app sets `statement_timeout` as a connection startup setting, which poolers can reject. I have not tested the pooled string.
+- [ ] **Create the schema** on Neon with the owner login: run `db/schema.sql`, then `db/roles.sql`, then `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (records the migrations, so later ones are picked up automatically). Set a strong password for the `blog_app` role (`ALTER ROLE blog_app PASSWORD '...'`).
+- [ ] **Use `blog_app` in the app's `DATABASE_URL`**, not the owner login.
+- [ ] **Brevo**: create an account, verify a sender address (ideally a domain with SPF and DKIM), and create an API key. Without a verified sender, mail goes to spam or is refused.
+- [ ] **Create the Render web service** from the repo. The simplest way is "New > Blueprint" using `render.yaml` (free plan, build, start, health check and the fixed settings are filled in; it asks you for the secrets). Or by hand: build `npm ci`, start `npm start`, health check path `/healthz`, Free. Pick the region nearest the Neon region.
+- [ ] **Set these environment variables on Render**:
+  - `NODE_ENV=production`
+  - `APP_BASE_URL=https://<your-service>.onrender.com` (https, no trailing slash)
+  - `TRUST_PROXY=1`
+  - `DATABASE_URL=...` (the `blog_app` string) and `DB_SSL=require`
+  - the four secrets from `npm run secrets`
+  - `BREVO_API_KEY` and `MAIL_FROM` (the verified sender)
+  - `DEPLOY_PROFILE=free-tier`
+  - `LIMIT_DB_POOL_MAX=5` (the free-tier default already)
+- [ ] **Create the first admin from your PC**, not Render: Render's free tier has no shell. Run `npm run create-admin -- you@example.com` locally with a `.env.production` (kept outside the repo, never committed) that holds the same secrets and the production `DATABASE_URL`. Do the same for `npm run reset-2fa` and `npm run reset-link` if you ever need them.
+- [ ] **Turn on 2FA for that admin** straight away and save the recovery codes.
+
+## 2. First checks on the live site
+
+- [ ] `https://<site>/healthz` shows `ok`.
+- [ ] Sign up with a real address: the confirmation email arrives (not in spam).
+- [ ] Sign in: the emailed code arrives and works.
+- [ ] **Admin > Settings**: "Your address as the app sees it" shows your real public IP, not a Render address. If it is wrong, change `TRUST_PROXY` (1 behind Render only; 2 if you add Cloudflare in front) until it is right. Wrong value = every visitor shares one rate limit, or the limit can be dodged.
+- [ ] Response headers: HSTS, CSP and `__Host-` cookie present (browser dev tools, Network tab).
+- [ ] Try five wrong 2FA codes on a test account: it pauses.
+- [ ] Open a missing page: the custom 404 shows.
+- [ ] Run `npm run capacity` with your measured hash time (time one sign-in in the logs) as `CAP_HASH_MS`.
+
+## 3. Things the free tier will do to you (know them, plan around them)
+
+- **Sleeps after 15 minutes** without traffic; the first request afterwards takes about a minute. The database also sleeps (Neon: after 5 minutes idle). Expect slow first loads.
+- **Do not set up an uptime pinger.** Pinging every 14 minutes keeps the app awake, and the app keeps Neon awake, which burns Neon's 100 compute-hours a month in about 17 days at 24/7. Awake all month = out of hours = database suspended until next month.
+- **Uploaded photos are lost** on every restart, redeploy and spin-down (ephemeral disk). Until photos move to object storage (Cloudflare R2 or similar), tell people photos don't persist, or switch uploads off in Admin > Settings.
+- **While asleep, Render answers `/robots.txt` itself** with "disallow all". Search engines may treat the site as closed if they arrive then. Not a problem for a portfolio demo.
+- **In-memory rate limits reset** on restart. Account lock-outs, the 2FA pause and the email budget are in the database and survive.
+- **Hitting a Neon limit suspends the database** until the next month (compute hours) or until you free space (storage). Check usage in the Neon dashboard weekly.
+- **Render free Postgres expires** (30 days, per Render's docs as I read them). Don't use it; use Neon.
+- **Render may suspend a free service** that sends an unusually large amount of data out.
+- **No SSH, no persistent disk, no private network** on the free web service.
+
+## 4. Ongoing (monthly or per release)
+
+- [ ] **Back up the database**. Neon free keeps only a short history (6 hours at the time of writing). Run `BACKUP_DATABASE_URL=<owner string> npm run backup` (needs the PostgreSQL client tools; writes to `backups/`, which git ignores) regularly and keep the file somewhere private. Also keep the four secrets backed up separately: a database backup is useless without them.
+- [ ] **Apply new migrations before deploying code that needs them**: `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (add `-- --list` to preview). Re-run `db/roles.sql` if a migration adds a table. Make migrations backward compatible so the old code still works for the minutes between steps. Use the owner login only on your PC; never put it in Render.
+- [ ] **Read Dependabot pull requests**; merge only when CI is green.
+- [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").
+- [ ] **Check Brevo's daily count** is well under 300 (the app stops at 250).
+- [ ] **Check Neon compute hours and storage**; lower the limits in Admin > Settings if you are near a cap.
+
+## 5. Gaps found and fixed in this pass
+
+- Render's free tier blocks all outbound SMTP: added Brevo HTTPS API sending (`BREVO_API_KEY`).
+- Providers with their own database certificate authority (Aiven, Supabase) failed verification: added `DB_SSL_CA`. Verification stays on.
+- Error page only had a "Home" button: now also "Browse recipes" and "Sign in" (when signed out).
+- No `robots.txt`: added, keeps sign-in, account and admin pages out of search results.
+- CI ran one Node version and could hang: now runs Node 20 and 22, has a timeout, and cancels superseded runs.
+- Capacity default for Neon storage updated to 1 GB (Neon raised it in October 2026).
+- No migration runner: added `npm run migrate` (records applied migrations, one transaction each, `--list` to preview) and a CI check for it.
+- No privacy notice: added `/privacy` (what is kept, retention periods read from the live settings, who else handles data, your rights, basic site rules), linked from the footer. It is a plain-language summary, not legal advice: check it says what you want, and add a contact address (`SECURITY_CONTACT` or `MAIL_FROM`).
+- No backup routine: added `npm run backup` (pg_dump wrapper, password kept out of the process list).
+- Render setup by hand was error-prone: added `render.yaml` (blueprint).
+- New tests: migration file selection, privacy page, robots.txt, 404 page links.
+
+## 6. Still open (decide when needed)
+
+- [ ] **Photo storage** (Cloudflare R2 or similar) behind `middleware/upload.js`. Required before photos can be relied on.
+- [ ] **Read and adjust `/privacy`** before going public, and set a contact address.
+- [ ] **Migrations at deploy time**: `npm run migrate` is manual. Render's free tier has no pre-deploy command, so keep running it from your PC before each release.
+- [ ] **Account deletion** is manual (an admin completes it). Fine at small scale.
+- [ ] **Shared rate-limit store** only if you ever run more than one instance (see Redis below).
+- [ ] **Content Security Policy reporting** and **key rotation procedure** (already in `ROADMAP.md`).
+
+## 7. Other hosts considered
+
+| Option | Verdict for this app |
+|---|---|
+| **Render** (web) | Best fit: runs the app unchanged. Costs: sleeps, no disk, SMTP blocked (solved with the API) |
+| **Google Cloud Run** | Works (2 million requests, 180,000 vCPU-seconds and 360,000 GiB-seconds a month free; scales to zero, usually quicker to wake than Render). Needs a billing card, so set a budget alert and `--max-instances=1`. With default billing the CPU is throttled between requests, so the 60 s settings refresh and hourly clean-up don't run reliably. Photos are lost too. A fair second choice |
+| **Neon** (database) | Best default: 1 GB, 100 compute-hours a month, no expiry. Limit is the hours |
+| **Aiven** free Postgres | 1 GB, 1 CPU, 1 GB RAM, **no compute-hours cap**, but only 20 connections, may be powered off when idle (you get a notice and switch it back on by hand), and Aiven may change its region. Needs `DB_SSL_CA`. Good if Neon's hours are your limit and traffic is steady |
+| **Supabase** free Postgres | 500 MB, **pauses after 1 week of inactivity**, 2 projects. Too fragile for an app that may sit idle |
+| **Cloudflare Pages / Workers** | **Not suitable** for this app: the free Workers CPU limit is 10 ms per request and the runtime is not Node, so Express and scrypt hashing can't run. Use Cloudflare for DNS, caching and R2 only |
+| **Upstash Redis** | **Not needed now.** Free: 256 MB, 500,000 commands a month. Only worth it for a shared rate-limit store across several instances |
+| **Docker** | **Not needed now.** Render and Cloud Run (source deploy) both build Node apps without a Dockerfile. Add one only if you want identical local, CI and production environments or move to a host that needs an image |
+
+## 8. CI/CD (already set up in `.github/workflows/ci.yml`)
+
+- Runs on every push to `main` and every pull request: `npm ci`, `npm audit` (production dependencies, high severity), builds a PostgreSQL 16 test database from `db/schema.sql` and `db/roles.sql`, then `npm test` (unit, functional, security and production-mode tests) on Node 20 and 22.
+- **To make it protect `main`**: GitHub > Settings > Branches > require the CI check to pass before merging.
+- **To deploy only after CI passes**: in Render, set Auto-Deploy to wait for CI (or use a deploy hook called from a final workflow job).
+- **Known gap**: CI builds the database fresh from `schema.sql`, so it doesn't prove a migration applies to an older database. Until a migration test exists, apply each migration to a copy of your real database first.
+- Tests worth adding with each new feature: an unlimited-use check (a new route has a rate limit), an access-control check (members and visitors refused), and a limit/kill-switch check like those in `tests/integration/abuse.test.js`.
+
+## Sources
+
+- Render free tier: https://render.com/docs/free
+- Render SMTP block: https://render.com/changelog/free-web-services-will-no-longer-allow-outbound-traffic-to-smtp-ports
+- Neon free plan: https://neon.com/faqs/free-plan-limits-and-quotas
+- Aiven free PostgreSQL: https://aiven.io/docs/products/postgresql/concepts/pg-free-tier
+- Supabase pricing: https://supabase.com/pricing
+- Cloud Run pricing: https://cloud.google.com/run/pricing
+- Upstash Redis pricing: https://upstash.com/pricing/redis
+- Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/

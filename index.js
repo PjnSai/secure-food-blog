@@ -157,6 +157,13 @@ app.use("/account", accountRoutes);
 app.use("/admin", adminRoutes);
 
 app.get("/about", (req, res) => res.render("about.ejs"));
+// Privacy notice. The retention figures come from the live configuration, so
+// the page can't drift from what the app really does.
+app.get("/privacy", (req, res) => res.render("privacy.ejs", {
+  contact: (process.env.SECURITY_CONTACT || config.mail.from || "").replace(/^.*<|>.*$/g, ""),
+  auditDays: config.limits.auditKeepDays,
+  auditFlaggedDays: config.limits.auditKeepFlaggedDays,
+}));
 
 app.use((req, res) => {
   res.status(404).render("error.ejs", { title: "Page not found", message: "We couldn't find that page." });
