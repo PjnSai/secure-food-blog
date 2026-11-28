@@ -35,9 +35,68 @@ export function stripJpegMetadata(buffer) {
     }
     const length = buffer.readUInt16BE(i + 2);
     if (length < 2 || i + 2 + length > buffer.length) return buffer;
-    if (marker !== 0xe1) parts.push(buffer.subarray(i, i + 2 + length)); // drop APP1 only
+    if (!JPEG_DROP.has(marker)) parts.push(buffer.subarray(i, i + 2 + length)); // drop metadata segments
     i += 2 + length;
   }
+  return buffer;
+}
+
+// JPEG segments removed besides APP1 (EXIF/XMP): APP13 (Photoshop/IPTC:
+// captions, names, places) and COM (free-text comments).
+const JPEG_DROP = new Set([0xe1, 0xed, 0xfe]);
+
+// PNG: the image is a list of chunks (length, type, data, CRC). Text and
+// EXIF chunks (eXIf can hold GPS; tEXt/zTXt/iTXt hold captions, software,
+// authors) and the timestamp are removed; everything needed to draw the
+// image is kept. Returns the original buffer if the file isn't well formed.
+const PNG_DROP = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+export function stripPngMetadata(buffer) {
+  if (detectImageType(buffer) !== "image/png") return buffer;
+  const parts = [buffer.subarray(0, 8)];
+  let i = 8;
+  while (i + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(i);
+    const end = i + 12 + length;
+    if (end > buffer.length) return buffer;
+    const type = buffer.subarray(i + 4, i + 8).toString("latin1");
+    if (!PNG_DROP.has(type)) parts.push(buffer.subarray(i, end));
+    i = end;
+    if (type === "IEND") return Buffer.concat(parts);
+  }
+  return buffer;
+}
+
+// WebP: a RIFF file of chunks (fourCC, little-endian size, data padded to
+// an even length). The EXIF and XMP chunks are removed, the matching flags
+// in the VP8X header are cleared and the RIFF size is corrected.
+export function stripWebpMetadata(buffer) {
+  if (detectImageType(buffer) !== "image/webp") return buffer;
+  const parts = [];
+  let i = 12;
+  while (i + 8 <= buffer.length) {
+    const fourcc = buffer.subarray(i, i + 4).toString("latin1");
+    const size = buffer.readUInt32LE(i + 4);
+    const end = i + 8 + size + (size % 2);
+    if (end > buffer.length + (size % 2)) return buffer;
+    if (fourcc !== "EXIF" && fourcc !== "XMP ") {
+      const chunk = Buffer.from(buffer.subarray(i, Math.min(end, buffer.length)));
+      if (fourcc === "VP8X" && chunk.length > 8) chunk[8] &= ~0x0c; // clear the EXIF (0x08) and XMP (0x04) flags
+      parts.push(chunk);
+    }
+    i = end;
+  }
+  const body = Buffer.concat(parts);
+  const header = Buffer.from(buffer.subarray(0, 12));
+  header.writeUInt32LE(body.length + 4, 4);
+  return Buffer.concat([header, body]);
+}
+
+// One entry point for every type. GIF has no standard place for location
+// data, so it is stored as it is.
+export function stripMetadata(buffer, type) {
+  if (type === "image/jpeg") return stripJpegMetadata(buffer);
+  if (type === "image/png") return stripPngMetadata(buffer);
+  if (type === "image/webp") return stripWebpMetadata(buffer);
   return buffer;
 }
 

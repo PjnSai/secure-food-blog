@@ -12,6 +12,9 @@ import { config } from "../config.js";
 import { ADMIN_EDITABLE, SWITCH_KEYS, clampLimit } from "./limitConfig.js";
 
 let overrides = new Map();
+let refreshedAt = 0;       // when the settings were last read (0 = never)
+let attemptedAt = 0;       // when a read was last tried (successful or not)
+let refreshing = null;     // the refresh in progress, if any
 
 // Current value of a limit.
 export function limit(key) {
@@ -36,15 +39,26 @@ export async function refreshSettings() {
       }
     }
     overrides = next;
+    refreshedAt = Date.now();
   } catch (err) {
     // Keep the last known values (a database blip must not change limits).
     console.error("Could not refresh site settings:", err.message);
   }
 }
 
-export function startSettingsRefresh() {
-  refreshSettings();
-  return setInterval(refreshSettings, 60_000).unref();
+// Settings are re-read on real requests, not on a timer, so a free database
+// that scales to zero when idle is never woken just to re-read them. The
+// very first request waits for the read, so an admin's kill switch (for
+// example "sign-ups paused") applies from the first request after a
+// restart; later refreshes happen in the background.
+// If the database is down, a failed read is not retried on every request
+// (each try could take seconds); it is retried after the same interval.
+export async function refreshSettingsIfStale() {
+  if (attemptedAt && Date.now() - attemptedAt < config.limits.settingsRefreshSec * 1000) return;
+  const firstEver = !attemptedAt;
+  attemptedAt = Date.now();
+  refreshing ??= refreshSettings().finally(() => { refreshing = null; });
+  if (firstEver) await refreshing;
 }
 
 // Saves one setting. Returns the stored value, or null if the key isn't one

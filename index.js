@@ -7,13 +7,15 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { db } from "./db/pool.js";
 import { securityHeaders } from "./middleware/securityHeaders.js";
-import { limits } from "./middleware/rateLimit.js";
+import { limits, ipBucket } from "./middleware/rateLimit.js";
 import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
 import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
 import { isStoredImageName, EXTENSIONS } from "./utils/images.js";
-import { startSettingsRefresh } from "./utils/settings.js";
+import { refreshSettingsIfStale } from "./utils/settings.js";
 import { flash } from "./utils/flash.js";
-import { scheduleMaintenance } from "./utils/maintenance.js";
+import { runMaintenanceIfDue } from "./utils/maintenance.js";
+import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
+import { audit } from "./utils/audit.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -58,26 +60,42 @@ app.use(limits.assets);
 // inert, sandboxed resource. Names are random and never reused, so the name
 // is a perfect ETag: a browser that already has the image gets a 304 without
 // any database query.
-app.get("/uploads/:name", async (req, res) => {
+//
+// Free-tier protection (every photo read from the database counts against
+// its monthly transfer): recently viewed photos come from a small memory
+// cache; reads from the database have a daily byte budget for the whole
+// site and for each address (utils/imageCache.js). Over budget, a small
+// placeholder is shown until midnight UTC.
+app.get("/uploads/:name", limits.photos, async (req, res) => {
   const { name } = req.params;
   const notFound = () => res.status(404).type("text/plain").send("Not found");
   if (!isStoredImageName(name)) return notFound();
   const etag = `"${name}"`;
   res.set({
-    ETag: etag,
-    "Cache-Control": "public, max-age=604800",
     "Content-Security-Policy": "default-src 'none'; img-src 'self'; sandbox",
     "X-Content-Type-Options": "nosniff",
   });
   const sent = (req.get("If-None-Match") ?? "").split(",").map(v => v.trim().replace(/^W\//, ""));
-  if (sent.includes(etag)) return res.status(304).end();
-  const { rows } = await db.query("SELECT content_type, data FROM images WHERE name = $1", [name]);
-  if (!rows.length || !Object.hasOwn(EXTENSIONS, rows[0].content_type)) {
-    res.removeHeader("ETag");
-    res.removeHeader("Cache-Control");
-    return notFound();
+  if (sent.includes(etag)) return res.set({ ETag: etag, "Cache-Control": "public, max-age=604800" }).status(304).end();
+
+  const send = photo => res.set({ ETag: etag, "Cache-Control": "public, max-age=604800" }).type(photo.type).send(photo.data);
+  const cached = cacheGet(name);
+  if (cached) return send(cached);
+
+  const address = ipBucket(req.ip);
+  const refusal = await budgetRefusal(address);
+  if (refusal) {
+    res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
+    return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
   }
-  return res.type(rows[0].content_type).send(rows[0].data);
+  const { rows } = await db.query("SELECT content_type, data FROM images WHERE name = $1", [name]);
+  if (!rows.length || !Object.hasOwn(EXTENSIONS, rows[0].content_type)) return notFound();
+  const photo = { type: rows[0].content_type, data: rows[0].data };
+  if (await recordRead(address, photo.data.length)) {
+    audit(req, "photos.budget_reached", { actorId: null, flagged: true, details: { mbPerDay: config.limits.photoDbMbPerDay } });
+  }
+  cachePut(name, photo.type, photo.data);
+  return send(photo);
 });
 
 app.use(express.static(path.join(__dirname, "public"), {
@@ -87,10 +105,14 @@ app.use(express.static(path.join(__dirname, "public"), {
   maxAge: config.isProduction ? "1d" : 0,
 }));
 
-// Health check for hosting platforms. Checks the database is reachable,
-// reveals nothing else. It runs before the rate limiter (platforms call it
-// often from internal addresses), so the database check is reused for 5
-// seconds: flooding /healthz can't turn into a flood of database queries.
+// Health check for hosting platforms. Reveals nothing but "ok". It runs
+// before the rate limiter (platforms call it often from internal
+// addresses), so the database check is reused (healthCheckCacheSec):
+// flooding /healthz can't turn into a flood of database queries. When no
+// real visitor has been seen for 5 minutes it doesn't touch the database at
+// all, so the platform's own checks never keep a free database awake.
+let lastVisitAt = 0;
+const QUIET_MS = 5 * 60_000;
 let health = { ok: false, checkedAt: 0, pending: null };
 async function databaseIsUp() {
   if (Date.now() - health.checkedAt < config.limits.healthCheckCacheSec * 1000) return health.ok;
@@ -102,6 +124,7 @@ async function databaseIsUp() {
 }
 app.get("/healthz", async (req, res) => {
   res.set("Cache-Control", "no-store").type("text/plain");
+  if (Date.now() - lastVisitAt > QUIET_MS) return res.send("ok");
   if (await databaseIsUp()) return res.send("ok");
   return res.status(503).send("unavailable");
 });
@@ -117,6 +140,16 @@ app.get("/.well-known/security.txt", (req, res) => {
   );
 });
 
+// Housekeeping and settings are driven by real visits, not timers, so an
+// idle free database can scale to zero (see utils/settings.js and
+// utils/maintenance.js).
+app.use(async (req, res, next) => {
+  lastVisitAt = Date.now();
+  runMaintenanceIfDue();
+  await refreshSettingsIfStale();
+  next();
+});
+
 app.use(limits.global);
 
 // CSP violation reports. Placed before the session and CSRF layers on
@@ -125,7 +158,7 @@ app.use(limits.global);
 app.use(cspRoutes);
 
 // Small body limits: forms here are short text. Uploads use multer limits.
-app.use(express.urlencoded({ extended: true, limit: "100kb", parameterLimit: 300 }));
+app.use(express.urlencoded({ extended: true, limit: `${config.limits.formKb}kb`, parameterLimit: 300 }));
 
 // __Host- cookie prefix (production, HTTPS): the browser only accepts the
 // cookie if it is Secure, has no Domain and Path=/, so a subdomain cannot
@@ -137,7 +170,9 @@ app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProd
 
 const PgStore = pgSession(session);
 app.use(session({
-  store: new PgStore({ pool: db, tableName: "session", createTableIfMissing: false, pruneSessionInterval: config.limits.sessionPruneMin * 60 }),
+  // Expired sessions are removed by housekeeping (utils/maintenance.js), not
+  // by the store's own timer, which would wake an idle database.
+  store: new PgStore({ pool: db, tableName: "session", createTableIfMissing: false, pruneSessionInterval: false }),
   name: cookieName,
   secret: config.sessionSecret,
   resave: false,
@@ -196,10 +231,21 @@ app.use((req, res) => {
 
 // Errors: details go to the server log, users only see a generic message
 // unless the error was created specifically to be shown (err.expose).
-app.use((err, req, res, next) => {
+export function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
   if (err.type === "entity.too.large") {
     return res.status(413).render("error.ejs", { title: "Too large", message: "That form was too large." });
+  }
+  // Database unreachable, suspended (free quota used up) or out of
+  // connections: a calm "back soon" page instead of a generic error.
+  if (isDatabaseDown(err)) {
+    console.error(`Database unavailable on ${req.method} ${req.path}:`, err.code ?? "", err.message);
+    res.set("Retry-After", "60");
+    return res.status(503).render("error.ejs", {
+      title: "Back soon",
+      message: "The site is having a short break. Nothing you've saved is lost. Please try again in a minute or two.",
+      retryAfter: 60,
+    });
   }
   if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
   // "Busy" answers are expected under load: not logged, so a flood cannot fill the log.
@@ -208,7 +254,17 @@ app.use((err, req, res, next) => {
     title: "Something went wrong",
     message: err.expose ? err.message : "Sorry, something went wrong on our side. Please try again.",
   });
-});
+}
+app.use(errorHandler);
+
+// Connection-level and "server not available" errors from PostgreSQL / pg.
+const DB_DOWN_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+  "57P01", "57P02", "57P03", "53300", "08000", "08001", "08003", "08004", "08006"]);
+export function isDatabaseDown(err) {
+  if (!err) return false;
+  if (DB_DOWN_CODES.has(err.code)) return true;
+  return /Connection terminated|timeout exceeded when trying to connect|exceeded the compute time quota|data transfer quota/i.test(err.message ?? "");
+}
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
@@ -216,10 +272,8 @@ if (isMain) {
     console.warn("Warning: TRUST_PROXY is 0. Behind a hosting platform's proxy, secure cookies and client IPs need TRUST_PROXY=1.");
   }
   const server = app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
-  scheduleMaintenance();
-  startSettingsRefresh();
-  server.headersTimeout = 20_000;  // slow-request (Slowloris) protection
-  server.requestTimeout = 60_000;
+  server.headersTimeout = config.limits.headersTimeoutSec * 1000; // slow-request (Slowloris) protection
+  server.requestTimeout = config.limits.requestTimeoutSec * 1000;
 
   // Shut down cleanly (finish requests, close database connections) when
   // the host stops or restarts the app.

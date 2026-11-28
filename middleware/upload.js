@@ -11,30 +11,36 @@ import crypto from "node:crypto";
 import { db } from "../db/pool.js";
 import { audit } from "../utils/audit.js";
 import { limit } from "../utils/settings.js";
-import { detectImageType, imageDimensions, isStoredImageName, stripJpegMetadata, EXTENSIONS } from "../utils/images.js";
+import { detectImageType, imageDimensions, isStoredImageName, stripMetadata, EXTENSIONS } from "../utils/images.js";
+import { cacheDelete } from "../utils/imageCache.js";
 
 export { detectImageType, isStoredImageName };
 
-// Hard ceilings the parser is built with. The limits actually enforced are
-// the (smaller, adjustable) ones from utils/settings.js, checked below.
+// Hard ceilings. The parser is built for each request with the CURRENT
+// limits (utils/settings.js), so it stops reading a file as soon as it is
+// over the size limit instead of buffering up to the ceiling first: on a
+// 512 MB server that keeps uploads to a few MB of memory.
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_EXTRA_IMAGES = 5;
 export const MAX_IMAGE_SIDE = 12_000;
 export const MAX_IMAGE_PIXELS = 50_000_000;
-const parser = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: MAX_FILE_BYTES,
-    files: 1 + MAX_EXTRA_IMAGES,
-    fields: 250,
-    fieldSize: 20 * 1024,
-    parts: 260,
-  },
-  fileFilter: (req, file, cb) => cb(null, Object.hasOwn(EXTENSIONS, file.mimetype)),
-}).fields([
-  { name: "main_image", maxCount: 1 },
-  { name: "extra_images", maxCount: MAX_EXTRA_IMAGES },
-]);
+function buildParser() {
+  const extras = Math.min(MAX_EXTRA_IMAGES, limit("maxExtraImages"));
+  return multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: Math.min(MAX_FILE_BYTES, limit("maxImageKb") * 1024),
+      files: 1 + extras,
+      fields: 250,
+      fieldSize: 20 * 1024,
+      parts: 260,
+    },
+    fileFilter: (req, file, cb) => cb(null, Object.hasOwn(EXTENSIONS, file.mimetype)),
+  }).fields([
+    { name: "main_image", maxCount: 1 },
+    { name: "extra_images", maxCount: extras },
+  ]);
+}
 
 // Uploads are held in memory until they've been checked (so a rejected
 // file never touches the disk). Each form can hold up to 6 x 5 MB, so only
@@ -57,7 +63,7 @@ export function parseRecipeForm(req, res, next) {
   const release = () => { if (!released) { released = true; activeUploads -= 1; } };
   res.once("finish", release);
   res.once("close", release);
-  parser(req, res, err => {
+  buildParser()(req, res, err => {
     if (!err) return next();
     const tooBig = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
     const maxMb = Math.round(limit("maxImageKb") / 1024 * 10) / 10;
@@ -138,7 +144,7 @@ export async function checkImageQuota(ownerId, files = {}) {
 // (and the primary key would refuse it if it somehow did).
 export async function saveImage(file, ownerId) {
   const name = `${crypto.randomUUID()}.${EXTENSIONS[file.detectedType]}`;
-  const data = file.detectedType === "image/jpeg" ? stripJpegMetadata(file.buffer) : file.buffer;
+  const data = stripMetadata(file.buffer, file.detectedType);
   await db.query(
     "INSERT INTO images (name, content_type, data, size_bytes, owner_id) VALUES ($1, $2, $3, $4, $5)",
     [name, file.detectedType, data, data.length, ownerId],
@@ -152,6 +158,7 @@ export async function saveImage(file, ownerId) {
 export async function deleteImages(names) {
   const valid = [...new Set(names)].filter(isStoredImageName);
   if (!valid.length) return;
+  cacheDelete(valid);
   try {
     await db.query("DELETE FROM images WHERE name = ANY($1::text[])", [valid]);
   } catch (err) {
