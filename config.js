@@ -74,12 +74,21 @@ const mailConfigured = Boolean((smtpUser && smtpPass) || brevoApiKey);
 if (isProduction && !mailConfigured) throw new Error("Email is required in production: set BREVO_API_KEY (works on hosts that block SMTP) or SMTP_USER and SMTP_PASS.");
 if (isProduction && brevoApiKey && !env.MAIL_FROM) throw new Error("MAIL_FROM (a sender address verified with your email provider) is required with BREVO_API_KEY.");
 
+// The privacy notice must say who is responsible for the data and how to
+// reach them (UK GDPR Article 13), so production won't start without both.
+const operatorName = (env.OPERATOR_NAME || "").trim();
+const contactEmail = (env.SECURITY_CONTACT || env.MAIL_FROM || smtpUser || "").replace(/^.*<|>.*$/g, "").trim();
+if (isProduction && !operatorName) throw new Error("OPERATOR_NAME (the person or organisation running the site, shown in the privacy notice) is required in production.");
+if (isProduction && !contactEmail) throw new Error("SECURITY_CONTACT or MAIL_FROM (a contact address shown in the privacy notice) is required in production.");
+
 const baseUrl = (env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 if (isProduction && !baseUrl.startsWith("https://")) throw new Error("APP_BASE_URL must use https:// in production.");
 
 export const config = {
   isProduction,
   isTest,
+  operator: operatorName || "the site operator",
+  contactEmail,
   port: Number(env.PORT) || 3000,
   baseUrl,
   // Number of reverse proxies in front of the app (0 when run directly).

@@ -5,6 +5,7 @@ services:
     name: secure-food-blog
     runtime: node
     plan: free
+    region: frankfurt          # EU hosting, as stated in the privacy notice
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /healthz
@@ -34,4 +35,8 @@ services:
       - key: BREVO_API_KEY       # Render's free tier blocks SMTP
         sync: false
       - key: MAIL_FROM           # sender verified in Brevo
+        sync: false
+      - key: OPERATOR_NAME       # your name, shown in the privacy notice and terms
+        sync: false
+      - key: SECURITY_CONTACT    # contact address for privacy requests, complaints and security reports
         sync: false

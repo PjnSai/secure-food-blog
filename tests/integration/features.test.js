@@ -46,7 +46,7 @@ test("FT-01 sign up, confirm email, sign in with an emailed code", async () => {
   const email = "new.cook@example.test";
   await c.get("/signup");
   const signup = await c.post("/signup", {
-    _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD,
+    _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD, agree: "on",
   });
   assert.equal(signup.status, 200);
   assert.match(signup.text, /Check your email/);
@@ -156,7 +156,10 @@ test("FT-07 create, view, edit and delete a recipe with photos", async () => {
   assert.equal(view.status, 200);
   assert.match(view.text, /Chickpea curry/);
   assert.match(view.text, /1 tin chickpeas/);
-  assert.match(view.text, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+  // Only the video id is on the page, and nothing loads from YouTube until
+  // the visitor presses play (public/js/site.js builds the player then).
+  assert.match(view.text, /data-video="dQw4w9WgXcQ"/);
+  assert.doesNotMatch(view.text, /<iframe/, "no third-party request before the visitor asks for the video");
   assert.match(view.text, /Recipe published/);
 
   const { rows: [stored] } = await db.query("SELECT * FROM recipes WHERE recipe_id = $1", [recipeId]);
@@ -600,7 +603,7 @@ test("FT-29 an 8-character password is accepted (NIST minimum with two-factor si
   const c = client();
   await c.get("/signup");
   const res = await c.post("/signup", {
-    _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password: "tide-owl", passwordConfirm: "tide-owl",
+    _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password: "tide-owl", passwordConfirm: "tide-owl", agree: "on",
   });
   assert.match(res.text, /Check your email/);
 });

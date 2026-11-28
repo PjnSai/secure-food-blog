@@ -30,6 +30,8 @@ function productionEnv(extra = {}) {
     TRUST_PROXY: "1",
     SMTP_USER: "test@example.test",
     SMTP_PASS: "not-used-in-this-test",
+    OPERATOR_NAME: "Test Operator",
+    SECURITY_CONTACT: "privacy@blog.example.test",
     RATE_LIMIT: "",
     ...extra,
   };
@@ -124,6 +126,10 @@ test("PT-06 production refuses to start without HTTPS, email or strong secrets (
   r = await startExpectingFailure({ DB_SSL_CA: "not a certificate" });
   assert.ok(r.failed);
   assert.match(r.stderr, /DB_SSL_CA/);
+  // The privacy notice must name who runs the site and how to contact them.
+  r = await startExpectingFailure({ OPERATOR_NAME: "" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /OPERATOR_NAME/);
 });
 
 test("PT-07 searches are limited per address per minute, and a flood is logged once, not per request", async () => {

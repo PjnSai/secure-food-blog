@@ -1,0 +1,60 @@
+<%- include("partials/header", { title: "Terms of use" }) %>
+<div class="medium stack">
+  <h1>Terms of use</h1>
+  <p class="muted">Version <%= version %>. By creating an account you agree to these terms. They are governed by the law of England and Wales, and nothing in them affects your statutory rights as a consumer.</p>
+
+  <section class="card">
+    <h2>About the service</h2>
+    <p>Secure Food Blog is a free recipe-sharing community run by <strong><%= operator %></strong>, an individual in the UK<% if (contact) { %> (<a href="mailto:<%= contact %>"><%= contact %></a>)<% } %>. There is no charge and no advertising. How we use your data is in the <a href="/privacy">Privacy notice</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Your account</h2>
+    <ul>
+      <li>You must be 13 or older, give your real email address, and keep only one account.</li>
+      <li>Keep your password and sign-in codes to yourself. Tell us straight away if you think someone else has used your account.</li>
+      <li>You can ask for your account to be deleted at any time from the Account page.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>What you post</h2>
+    <ul>
+      <li>You keep ownership of your recipes, photos and comments. By posting them you give us a free, non-exclusive permission to store and show them on the site, and to make the copies needed to run it, for as long as they're on the site.</li>
+      <li>Only post photos and text you took, wrote or have permission to share. Don't copy recipes word for word from books or other websites.</li>
+      <li>Recipes are shared by members, not checked by us. Use your own judgement about ingredients, allergies and food safety.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Rules</h2>
+    <p>Don't post or send anything that is illegal or harmful, including:</p>
+    <ul>
+      <li>threats, harassment, stalking, hate based on protected characteristics, or encouraging violence or self-harm;</li>
+      <li>terrorist content, child sexual abuse material, or intimate images shared without consent;</li>
+      <li>fraud, scams, fake offers, or selling illegal goods (including drugs or weapons);</li>
+      <li>spam, misleading links, other people's personal information, or content that infringes copyright.</li>
+    </ul>
+    <p>Don't try to break, overload or probe the site, get into other people's accounts, or get around limits and bans. Automatic limits apply to sign-ins, posting, searching and uploads so the free service stays available for everyone.</p>
+  </section>
+
+  <section class="card">
+    <h2>Reporting and how we handle it</h2>
+    <p>Use the <strong>Report</strong> button on any recipe, comment or profile. Reports go privately to the site's admins. We aim to review every report within 7 days, sooner for anything that looks illegal. We may hide or remove content, suspend an account (1 to 30 days) or close it. Illegal content is removed as soon as we're aware of it, and where the law requires it we report it to the relevant authority.</p>
+  </section>
+
+  <section class="card">
+    <h2>Complaints and appeals</h2>
+    <p>You can complain about content you think breaks these rules, about how we handled a report, or about action we took on your content or account (for example a removal or a suspension). Email <% if (contact) { %><a href="mailto:<%= contact %>"><%= contact %></a><% } else { %>the site's contact address<% } %> with a link to what you're complaining about and why. We'll acknowledge it within 7 days and give you a decision with reasons within 30 days. If we got it wrong, we'll restore the content or account.</p>
+  </section>
+
+  <section class="card">
+    <h2>Availability and responsibility</h2>
+    <ul>
+      <li>The service runs on free hosting and may sometimes be slow to wake up, limited or unavailable. Keep your own copy of anything you can't lose.</li>
+      <li>We aren't responsible for what members post, or for losses we couldn't reasonably foresee. Nothing here limits responsibility for death or personal injury caused by negligence, for fraud, or for anything else the law doesn't allow us to limit.</li>
+      <li>We may change these terms. If a change matters, we'll show a notice on the site first; if you don't agree, you can delete your account.</li>
+    </ul>
+  </section>
+</div>
+<%- include("partials/footer") %>

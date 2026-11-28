@@ -1,7 +1,7 @@
 {
   "name": "secure-food-blog",
   "version": "2.0.0",
-  "description": "Secure Food Blog Platform - CMP-6045B Developing Secure Software (extended after submission)",
+  "description": "Secure Food Blog: a free, security-focused recipe-sharing community (Node.js, Express, PostgreSQL)",
   "main": "index.js",
   "type": "module",
   "engines": {

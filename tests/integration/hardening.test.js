@@ -428,3 +428,39 @@ test("HD-21 path traversal can't reach source or secret files", async () => {
     assert.doesNotMatch(text, /"dependencies"|import express|ENCRYPTION_KEY|\[core\]/, path);
   }
 });
+
+// ------------------------------------------------------------ legal requirements
+
+test("HD-22 sign-up needs the age and terms agreement (checked on the server), and records which version was accepted", async () => {
+  const c = client();
+  await c.get("/signup");
+  const fields = { _csrf: c.csrf(), firstName: "Ada", lastName: "Byron", email: "ada@example.test", password: "violin river teapot", passwordConfirm: "violin river teapot" };
+  const refused = await c.post("/signup", fields);
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /13 or older and agree to the terms/);
+  assert.equal((await db.query("SELECT 1 FROM users")).rows.length, 0, "no account without agreement");
+  const { TERMS_VERSION } = await import("../../utils/legal.js");
+  const ok = await c.post("/signup", { ...fields, agree: "on" });
+  assert.equal(ok.status, 200);
+  const { rows: [u] } = await db.query("SELECT terms_version, terms_accepted_at FROM users");
+  assert.equal(u.terms_version, TERMS_VERSION);
+  assert.ok(u.terms_accepted_at instanceof Date);
+});
+
+test("HD-23 the privacy notice and terms are public, linked from every page, and state the facts the law requires", async () => {
+  const privacy = await client().get("/privacy");
+  assert.equal(privacy.status, 200);
+  for (const required of [/data controller/, /Lawful basis/, /Contract/, /Legitimate interests/, /Kept for/,
+    new RegExp(`${config.limits.auditKeepDays} days`), /ico\.org\.uk/, /13 or older/, /strictly necessary/, /Brevo/, /Neon/, /Render/]) {
+    assert.match(privacy.text, required, `privacy notice states ${required}`);
+  }
+  const terms = await client().get("/terms");
+  assert.equal(terms.status, 200);
+  for (const required of [/Report/, /Complaints and appeals/, /within 30 days/, /England and Wales/, /statutory rights/, /13 or older/]) {
+    assert.match(terms.text, required, `terms state ${required}`);
+  }
+  const home = await client().get("/");
+  assert.match(home.text, /href="\/privacy"/);
+  assert.match(home.text, /href="\/terms"/);
+  assert.doesNotMatch(home.text, /CMP-6045B/, "the footer describes the live site, not the assessment");
+});

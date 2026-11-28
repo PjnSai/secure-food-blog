@@ -40,6 +40,8 @@ CREATE TABLE users (
     twofa_locked_until TIMESTAMPTZ,                         -- code entry paused until then
     recovery_codes     TEXT[]      NOT NULL DEFAULT '{}',   -- keyed hashes, one use each
     deletion_requested_at TIMESTAMPTZ,
+    terms_accepted_at  TIMESTAMPTZ,                         -- when the terms and privacy notice were accepted
+    terms_version      VARCHAR(20),                         -- which version (utils/legal.js)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_login_at      TIMESTAMPTZ
 );

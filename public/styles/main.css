@@ -196,6 +196,7 @@ legend { font-weight: 600; padding: 0 6px; }
 .gallery img { aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); width: 100%; }
 .video { position: relative; aspect-ratio: 16 / 9; }
 .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: var(--radius-sm); }
+.video:has([data-play-video]) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #f6f1ef; border: 1px solid var(--line); border-radius: var(--radius-sm); text-align: center; padding: 16px; }
 .comment { border-top: 1px solid var(--line); padding: 14px 0; }
 .comment:first-child { border-top: 0; }
 .comment p { white-space: pre-line; margin: 4px 0 8px; }

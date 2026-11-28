@@ -58,6 +58,25 @@ for (const input of document.querySelectorAll('input[type="password"]')) {
   wrap.appendChild(button);
 }
 
+// Recipe videos load only when asked for. The id is checked again here (the
+// server stores only 11-character YouTube ids), and the player is built with
+// DOM calls, never by inserting HTML.
+for (const box of document.querySelectorAll("[data-video]")) {
+  const id = box.dataset.video;
+  const button = box.querySelector("[data-play-video]");
+  if (!button || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
+  button.addEventListener("click", () => {
+    const frame = document.createElement("iframe");
+    frame.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`;
+    frame.title = "Recipe video";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
+    frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+    frame.allowFullscreen = true;
+    box.replaceChildren(frame);
+  });
+}
+
 // Print button (recovery codes).
 for (const button of document.querySelectorAll("[data-print]")) {
   button.addEventListener("click", () => window.print());

@@ -75,7 +75,7 @@ test("ST-04 login: response time does not reveal whether an account exists", asy
 
 test("ST-05 sign-up: existing and new emails give the same response", async () => {
   const user = await createUser();
-  const form = email => ({ firstName: "Sam", lastName: "Cook", email, password: "purple tomato river cloud", passwordConfirm: "purple tomato river cloud" });
+  const form = email => ({ firstName: "Sam", lastName: "Cook", email, password: "purple tomato river cloud", passwordConfirm: "purple tomato river cloud", agree: "on" });
   const a = client();
   await a.get("/signup");
   const existing = await a.post("/signup", { _csrf: a.csrf(), ...form(user.email) });

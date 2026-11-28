@@ -1,44 +1,69 @@
-<%- include("partials/header", { title: "Privacy and terms" }) %>
+<%- include("partials/header", { title: "Privacy notice" }) %>
 <div class="medium stack">
-  <h1>Privacy and terms</h1>
-  <p class="muted">Last updated 18 November 2026. This is a plain-language summary of what the site does with your data.</p>
+  <h1>Privacy notice</h1>
+  <p class="muted">Version <%= version %>. This explains what Secure Food Blog does with your personal data, why, and your rights under UK data protection law (UK GDPR and the Data Protection Act 2018).</p>
 
   <section class="card">
-    <h2>What we keep, and why</h2>
+    <h2>Who is responsible</h2>
+    <p>Secure Food Blog is run by <strong><%= operator %></strong>, an individual based in the UK, who is the data controller for this site.
+      <% if (contact) { %>Contact: <a href="mailto:<%= contact %>"><%= contact %></a>.<% } %></p>
+  </section>
+
+  <section class="card">
+    <h2>What we keep, why, and for how long</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Data</th><th>Why</th><th>Lawful basis</th><th>Kept for</th></tr></thead>
+      <tbody>
+        <tr><td>Name, email address (both encrypted), a keyed fingerprint of your email, your public handle</td><td>To run your account, sign you in and send account emails</td><td>Contract (the service you asked for)</td><td>Until your account is deleted. Sign-ups never confirmed are removed after 7 days</td></tr>
+        <tr><td>Password hash (never the password itself)</td><td>To check your password</td><td>Contract</td><td>Until your account is deleted</td></tr>
+        <tr><td>Two-factor details: authenticator secret (encrypted), hashed recovery codes, short-lived email codes</td><td>Second step of sign-in</td><td>Contract</td><td>Email codes: 5 minutes. The rest until you turn the app off or delete your account</td></tr>
+        <tr><td>Recipes, photos, comments, follows, blocks, reports you make</td><td>To publish what you share and run the community features</td><td>Contract</td><td>Until you or an admin delete them, or your account is deleted. Photo location data is removed when you upload</td></tr>
+        <tr><td>Security log: important events (sign-ins, lockouts, password changes, admin actions) with the IP address</td><td>To protect accounts and the site, investigate abuse and meet our duties under the Online Safety Act</td><td>Legitimate interests (security) and legal obligation</td><td>Ordinary entries <%= auditDays %> days, flagged security events <%= auditFlaggedDays %> days</td></tr>
+        <tr><td>Your IP address, held briefly in memory</td><td>Rate limits that stop password guessing, spam and overload</td><td>Legitimate interests (security)</td><td>Up to 24 hours, never written to disk except in the security log</td></tr>
+        <tr><td>Reports and moderation decisions about content or accounts</td><td>To keep the site safe and handle complaints</td><td>Legal obligation (Online Safety Act) and legitimate interests</td><td>While the account exists, and in the security log as above</td></tr>
+      </tbody>
+    </table></div>
+    <p>We don't use your data for advertising, profiling or automated decisions with legal or similar effects. Automatic limits (for example "too many attempts, try again in 15 minutes") only pause an action briefly.</p>
+  </section>
+
+  <section class="card">
+    <h2>Cookies and storage on your device</h2>
+    <p>We only use what is strictly necessary for the service you ask for, so no cookie banner is needed. There are no analytics, advertising or tracking cookies.</p>
     <ul>
-      <li><strong>Account details:</strong> your name and email address (encrypted), a keyed fingerprint of your email so we can find your account, a slow salted hash of your password (never the password), and your public handle. Needed to run your account and sign you in.</li>
-      <li><strong>Two-factor details:</strong> your authenticator secret (encrypted) and hashed recovery codes, if you use an app; short-lived sign-in codes, if you use email codes.</li>
-      <li><strong>What you post:</strong> recipes, photos, comments, who you follow or block, and reports you make. Recipes and comments are public to signed-in and signed-out visitors; blocks and reports are not.</li>
-      <li><strong>Security records:</strong> a log of important events (sign-ins locked, password changes, admin actions) with your IP address. Ordinary entries are removed after <%= auditDays %> days and flagged security events after <%= auditFlaggedDays %> days.</li>
-      <li><strong>Session data:</strong> a cookie that keeps you signed in, and for "trusted browsers" a second cookie for 14 days. Both are strictly necessary. We use no advertising or analytics cookies.</li>
+      <li><strong>Session cookie</strong> (<code>__Host-foodblog</code>): keeps you signed in and protects forms. Up to 8 hours when signed in, 1 hour otherwise.</li>
+      <li><strong>Trusted-browser cookie</strong> (<code>__Host-foodblog-trust</code>): only if you tick "trust this browser"; lets you skip the code for 14 days.</li>
+      <li><strong>Recipe drafts</strong>: an unfinished recipe form is kept in your own browser's storage until you publish it or sign out. It never leaves your device.</li>
+      <li><strong>YouTube</strong>: videos only load when you press "Play video" (from youtube-nocookie.com). Until then nothing is sent to YouTube. Once loaded, Google's own privacy policy applies.</li>
     </ul>
   </section>
 
   <section class="card">
-    <h2>Who else handles it</h2>
+    <h2>Who else handles your data</h2>
+    <p>These providers process data for us under their data processing terms. We don't sell your data or share it with anyone else, except where the law requires it (for example a valid request from the police).</p>
     <ul>
-      <li>An email provider sends our messages (sign-in codes, confirmation and security notices). It sees your address and the message.</li>
-      <li>The site and its database run on third-party hosting. Data is encrypted in transit.</li>
-      <li>Recipes can embed YouTube videos (via youtube-nocookie.com). If you play one, YouTube handles that request.</li>
-      <li>We don't sell your data or share it for advertising.</li>
+      <li><strong>Render</strong> (web hosting): runs the site, in the EU (Frankfurt).</li>
+      <li><strong>Neon</strong> (database hosting): stores the data above, in the UK (London) region.</li>
+      <li><strong>Brevo</strong> (email, France): sends sign-in codes, confirmation links and security notices, so it sees your email address and those messages.</li>
+      <li><strong>Have I Been Pwned</strong>: when you choose a password, only the first 5 characters of its SHA-1 hash are sent, which can't identify you or your password.</li>
     </ul>
+    <p>Where a provider is outside the UK, the transfer relies on UK adequacy regulations (EU countries) or the provider's UK transfer safeguards.</p>
   </section>
 
   <section class="card">
     <h2>Your rights</h2>
-    <p>Under UK data protection law you can ask to see, correct or delete your data, and to object to how it is used. You can change your password and manage two-factor sign-in, and request deletion, from your Account page; for anything else, contact us. An administrator completes a deletion request, which removes your account and recipes. You can also complain to the Information Commissioner's Office (ico.org.uk).</p>
-    <% if (contact) { %><p>Questions or requests: <a href="mailto:<%= contact %>"><%= contact %></a></p><% } %>
+    <p>You can ask to see a copy of your data, correct it, delete it, restrict or object to how it's used, or receive it in a portable format. You can change your password and two-factor settings and ask for your account to be deleted on your Account page; for anything else, email us. We reply within one month. Deleting your account removes your profile, recipes, photos and comments; security log entries stay until they expire (see above).</p>
+    <p>If you're unhappy with how we handle your data, you can complain to the Information Commissioner's Office: <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk/make-a-complaint</a>, 0303 123 1113.</p>
   </section>
 
   <section class="card">
-    <h2>Using the site</h2>
-    <ul>
-      <li>Post only recipes, photos and comments you have the right to share, and keep them lawful and respectful.</li>
-      <li>Don't try to break, overload or probe the site, or other people's accounts. Rate limits and daily limits apply.</li>
-      <li>Admins may hide content and suspend or remove accounts that break these rules. Reports go to admins.</li>
-      <li>The site is provided as it is, with no guarantee it will always be available. Keep your own copy of anything you want to keep.</li>
-      <li>Found a security problem? See <a href="/.well-known/security.txt">security.txt</a> and report it privately.</li>
-    </ul>
+    <h2>Children</h2>
+    <p>You must be 13 or older to create an account. If you think a child under 13 has an account, tell us and we'll delete it.</p>
+  </section>
+
+  <section class="card">
+    <h2>Security and changes</h2>
+    <p>How we protect your data is described on the <a href="/about">About</a> page. If a breach puts your rights at risk, we'll tell you and, where required, the ICO within 72 hours. If this notice changes in a way that matters, we'll show a notice on the site first. Found a security problem? See <a href="/.well-known/security.txt">security.txt</a>.</p>
+    <p>See also the <a href="/terms">Terms of use</a>.</p>
   </section>
 </div>
 <%- include("partials/footer") %>

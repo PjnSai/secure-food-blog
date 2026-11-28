@@ -29,6 +29,7 @@ import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
 import { isOn } from "../utils/settings.js";
+import { TERMS_VERSION, MIN_AGE } from "../utils/legal.js";
 import { noStore } from "../middleware/securityHeaders.js";
 
 const router = express.Router();
@@ -130,6 +131,11 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     const problem = passwordProblem(password, { email, firstName, lastName });
     if (problem) throw new ValidationError(problem);
     if (password !== passwordConfirm) throw new ValidationError("The two passwords don't match.");
+    // Agreement to the terms and privacy notice, and the minimum age, are
+    // required (checked on the server: the browser's "required" is only a hint).
+    if (req.body.agree !== "on") {
+      throw new ValidationError(`To create an account, confirm you're ${MIN_AGE} or older and agree to the terms of use and privacy notice.`);
+    }
     if (await isPwned(password, { enabled: config.pwnedCheck })) {
       throw new ValidationError("This password has appeared in a data breach, so it isn't safe to use. Please choose another.");
     }
@@ -162,11 +168,11 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     try {
       const { rows } = await db.query(
         `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc,
-                            password_hash, verify_token_hash, verify_expires)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + INTERVAL '24 hours')
+                            password_hash, verify_token_hash, verify_expires, terms_accepted_at, terms_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + INTERVAL '24 hours', NOW(), $8)
          RETURNING user_id`,
         [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
-          passwordHash, hashToken(verifyToken)],
+          passwordHash, hashToken(verifyToken), TERMS_VERSION],
       );
       sendInBackground(() => mail.verifyEmail(email, firstName, `${config.baseUrl}/verify-email/${verifyToken}`));
       await audit(req, "signup.created", { actorId: rows[0].user_id, targetId: rows[0].user_id });

@@ -41,10 +41,12 @@
   <% if (recipe.video_id) { %>
     <section class="card">
       <h2>Video</h2>
-      <div class="video">
-        <iframe src="https://www.youtube-nocookie.com/embed/<%= recipe.video_id %>" title="Recipe video" loading="lazy"
-          sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="strict-origin-when-cross-origin"
-          allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      <%# Nothing is loaded from YouTube until the visitor asks for it (privacy:
+          no third-party request or storage before then). public/js/site.js
+          swaps the button for the player. %>
+      <div class="video" data-video="<%= recipe.video_id %>">
+        <button class="btn btn-secondary" type="button" data-play-video>Play video</button>
+        <p class="hint">The video is hosted by YouTube. Pressing play loads it from youtube-nocookie.com.</p>
       </div>
     </section>
   <% } %>
