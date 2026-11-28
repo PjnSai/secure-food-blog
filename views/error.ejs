@@ -1,4 +1,4 @@
-<%- include("partials/header", { title }) %>
+<%- include("partials/header", { title, refreshSeconds: typeof autoRetry !== "undefined" ? autoRetry : undefined }) %>
 <section class="card narrow">
   <h1><%= title %></h1>
   <p><%= message %></p>
@@ -7,6 +7,6 @@
     <a class="btn btn-secondary" href="/browse">Browse recipes</a>
     <% if (!user) { %><a class="btn btn-secondary" href="/login">Sign in</a><% } %>
   </p>
-  <% if (typeof retryAfter !== "undefined" && retryAfter) { %><p class="muted small">You can try again in about <%= retryAfter %> seconds.</p><% } %>
+  <% if (typeof autoRetry !== "undefined" && autoRetry) { %><p class="muted small">This page will try again by itself in <%= autoRetry %> seconds.</p><% } else if (typeof retryAfter !== "undefined" && retryAfter) { %><p class="muted small">You can try again in about <%= retryAfter %> seconds.</p><% } %>
 </section>
 <%- include("partials/footer") %>

@@ -15,6 +15,46 @@ export const db = new pg.Pool({
 
 db.on("error", err => console.error("Unexpected database pool error:", err.message));
 
+// Waking up. A free database that has scaled to zero (Neon) takes a moment
+// to start, and the first connection attempts can be refused or time out.
+// Those attempts are retried after 1 s and 3 s. Only failures to CONNECT
+// are retried: the SQL was never sent, so a write can never run twice.
+// Errors after a query was sent (or any SQL error) are never retried.
+const CONNECT_ERRORS = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND", "57P03"]);
+export function isConnectFailure(err) {
+  if (!err || err.sqlSent) return false;
+  return CONNECT_ERRORS.has(err.code) || /timeout exceeded when trying to connect|Connection terminated due to connection timeout/i.test(err.message ?? "");
+}
+
+export async function withConnectRetry(task, { delays = [1000, 3000], sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await task();
+    } catch (err) {
+      if (attempt >= delays.length || !isConnectFailure(err)) throw err;
+      await sleep(delays[attempt]);
+    }
+  }
+}
+
+// Every pool query goes through the retry. The connection is taken first
+// (retried), then the query runs once on it.
+const rawConnect = db.connect.bind(db);
+const rawQuery = db.query.bind(db);
+db.connect = (...args) => (args.length ? rawConnect(...args) : withConnectRetry(() => rawConnect()));
+db.query = (...args) => (typeof args.at(-1) === "function" ? rawQuery(...args) : retryingQuery(...args));
+async function retryingQuery(...args) {
+  const client = await db.connect();
+  try {
+    return await client.query(...args);
+  } catch (err) {
+    err.sqlSent = true;
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 // Runs fn inside a transaction and always releases the client.
 export async function withTransaction(fn) {
   const client = await db.connect();

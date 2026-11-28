@@ -200,3 +200,31 @@ test("IV-01 hidden control and right-to-left override characters are removed fro
   const r = validateRecipe({ title: "Ca⁦ke⁩", description: "Ten words of description here.", ingredients: "1 egg", steps: "Mix.", prep_time: "1", cook_time: "1", servings: "1" });
   assert.equal(r.title, "Cake");
 });
+
+// ------------------------------------------------------------ database wake-up
+
+test("WK-01 a database that is waking up is retried (1 s, then 3 s), but a query that reached the database is never repeated", async () => {
+  const { withConnectRetry, isConnectFailure } = await import("../../db/pool.js");
+  const waits = [];
+  const sleep = async ms => { waits.push(ms); };
+  let calls = 0;
+  const wakes = await withConnectRetry(async () => {
+    calls += 1;
+    if (calls < 3) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    return "ok";
+  }, { sleep });
+  assert.equal(wakes, "ok");
+  assert.deepEqual(waits, [1000, 3000]);
+
+  calls = 0;
+  await assert.rejects(withConnectRetry(async () => { calls += 1; throw new Error("timeout exceeded when trying to connect"); }, { sleep }), /timeout exceeded/);
+  assert.equal(calls, 3, "gives up after two retries");
+
+  for (const err of [Object.assign(new Error("duplicate key"), { code: "23505" }),
+    Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET", sqlSent: true })]) {
+    calls = 0;
+    await assert.rejects(withConnectRetry(async () => { calls += 1; throw err; }, { sleep }));
+    assert.equal(calls, 1, `not retried: ${err.message}`);
+    assert.equal(isConnectFailure(err), false);
+  }
+});

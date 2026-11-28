@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><%= typeof title !== "undefined" && title ? title + " · " : "" %>Secure Food Blog</title>
+  <% if (typeof refreshSeconds !== "undefined" && Number.isInteger(refreshSeconds) && refreshSeconds > 0) { %><meta http-equiv="refresh" content="<%= refreshSeconds %>"><% } %>
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+  <link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles/main.css">
   <script src="/js/site.js" defer></script>
 </head>

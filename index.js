@@ -16,6 +16,7 @@ import { flash } from "./utils/flash.js";
 import { runMaintenanceIfDue } from "./utils/maintenance.js";
 import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
 import { audit } from "./utils/audit.js";
+import { TERMS_VERSION } from "./utils/legal.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -220,9 +221,14 @@ app.get("/about", (req, res) => res.render("about.ejs"));
 // Privacy notice. The retention figures come from the live configuration, so
 // the page can't drift from what the app really does.
 app.get("/privacy", (req, res) => res.render("privacy.ejs", {
-  contact: (process.env.SECURITY_CONTACT || config.mail.from || "").replace(/^.*<|>.*$/g, ""),
+  operator: config.operator,
+  contact: config.contactEmail,
+  version: TERMS_VERSION,
   auditDays: config.limits.auditKeepDays,
   auditFlaggedDays: config.limits.auditKeepFlaggedDays,
+}));
+app.get("/terms", (req, res) => res.render("terms.ejs", {
+  operator: config.operator, contact: config.contactEmail, version: TERMS_VERSION,
 }));
 
 app.use((req, res) => {
@@ -243,8 +249,8 @@ export function errorHandler(err, req, res, next) {
     res.set("Retry-After", "60");
     return res.status(503).render("error.ejs", {
       title: "Back soon",
-      message: "The site is having a short break. Nothing you've saved is lost. Please try again in a minute or two.",
-      retryAfter: 60,
+      message: "The site is waking up or having a short break. Nothing you've saved is lost.",
+      autoRetry: 20,
     });
   }
   if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
@@ -272,6 +278,9 @@ if (isMain) {
     console.warn("Warning: TRUST_PROXY is 0. Behind a hosting platform's proxy, secure cookies and client IPs need TRUST_PROXY=1.");
   }
   const server = app.listen(config.port, () => console.log(`Secure Food Blog running at ${config.baseUrl}`));
+  // Start waking the database straight away, alongside the host starting the
+  // app, so the first visitor isn't also the one who waits for the database.
+  db.query("SELECT 1").then(() => console.log("Database ready."), err => console.error("Database not reachable yet:", err.code ?? err.message));
   server.headersTimeout = config.limits.headersTimeoutSec * 1000; // slow-request (Slowloris) protection
   server.requestTimeout = config.limits.requestTimeoutSec * 1000;
 
