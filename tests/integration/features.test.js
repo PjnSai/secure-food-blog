@@ -8,6 +8,7 @@ import {
   signInWithEmailCode,
 } from "./helpers.js";
 import { hotp, currentStep } from "../../utils/totp.js";
+import { config } from "../../config.js";
 
 let server;
 before(async () => { server = await startServer(); });
@@ -368,17 +369,24 @@ test("FT-18 set up, use and turn off an authenticator app", async () => {
   const c = client();
   await signInWithEmailCode(c, user.email, user.password);
   await c.get("/account");
-  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf() });
+  // Setting up an app needs the password (a stolen session can't add one).
+  const noPassword = await c.post("/account/2fa/start", { _csrf: c.csrf() });
+  assert.equal(noPassword.status, 303);
+  assert.doesNotMatch((await c.get("/account")).text, /class="secret"/, "no setup started without the password");
+  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf(), currentPassword: user.password });
   const secret = setup.text.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
   c.lastHtml = setup.text;
   const wrong = await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: "000000" });
   assert.equal(wrong.status, 303);
+  assert.equal((await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [user.user_id])).rows[0].totp_enabled, false, "a wrong code doesn't turn it on");
   const step = currentStep();
-  await c.post("/account/2fa/start", { _csrf: c.csrf() }).then(r => { c.lastHtml = r.text; });
+  await c.get("/account");
+  await c.post("/account/2fa/start", { _csrf: c.csrf(), currentPassword: user.password }).then(r => { c.lastHtml = r.text; });
   const secret2 = c.lastHtml.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
   assert.notEqual(secret2, secret, "a new secret each time setup starts");
   await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: hotp(secret2, step) });
   assert.equal((await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [user.user_id])).rows[0].totp_enabled, true);
+  await waitForMail(user.email, /authenticator app was added/);
 
   // Next sign-in asks for the app code, not an email code.
   const d = client();
@@ -468,6 +476,16 @@ test("FT-22 admin can't suspend, ban or delete another admin directly", async ()
   await c.get(`/admin/users/${a2.user_id}`);
   await c.post(`/admin/users/${a2.user_id}/ban`, { _csrf: c.csrf(), reason: "Trying it" });
   assert.equal((await db.query("SELECT status FROM users WHERE user_id = $1", [a2.user_id])).rows[0].status, "active");
+  await c.get(`/admin/users/${a2.user_id}`);
+  await c.post(`/admin/users/${a2.user_id}/suspend`, { _csrf: c.csrf(), reason: "Trying it", days: "3" });
+  await c.get(`/admin/users/${a2.user_id}`);
+  await c.post(`/admin/users/${a2.user_id}/reset-2fa`, { _csrf: c.csrf(), reason: "Trying it" });
+  await c.get(`/admin/users/${a2.user_id}`);
+  await c.post(`/admin/users/${a2.user_id}/delete`, { _csrf: c.csrf(), reason: "Trying it", confirmHandle: a2.handle, currentPassword: a1.password });
+  const { rows: [after] } = await db.query("SELECT status, role, totp_enabled FROM users WHERE user_id = $1", [a2.user_id]);
+  assert.deepEqual(after, { status: "active", role: "admin", totp_enabled: true }, "suspend, 2FA reset and delete did nothing directly");
+  const { rows: [request] } = await db.query("SELECT action, status FROM admin_requests WHERE target_user_id = $1", [a2.user_id]);
+  assert.deepEqual(request, { action: "delete_admin", status: "pending" }, "deleting an admin only creates a request for another admin");
 });
 
 test("FT-23 the only admin can make another admin straight away; then major changes need two", async () => {
@@ -592,7 +610,7 @@ test("FT-30 lost phone: sign in with a one-time recovery code, then move the app
   const c = client();
   await signInWithEmailCode(c, user.email, user.password);
   await c.get("/account");
-  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf() });
+  const setup = await c.post("/account/2fa/start", { _csrf: c.csrf(), currentPassword: user.password });
   const secret = setup.text.match(/class="secret">([A-Z2-7 ]+)</)[1].replace(/ /g, "");
   c.lastHtml = setup.text;
   const done = await c.post("/account/2fa/confirm", { _csrf: c.csrf(), code: hotp(secret, currentStep()) });
@@ -679,6 +697,15 @@ test("FT-33 inactivity limit: 30 minutes for members, 15 for admins", async () =
   const adminRes = await a.get("/admin");
   assert.equal(adminRes.status, 302);
   assert.match(adminRes.location, /notice=timeout/);
+
+  // Past the member limit (30 minutes), the member is signed out too.
+  await db.query(
+    `UPDATE "session" SET sess = jsonb_set(sess::jsonb, '{lastSeen}', to_jsonb($1::bigint))::json WHERE sess->>'userId' = $2`,
+    [Date.now() - (config.limits.idleMinutesMember + 1) * 60 * 1000, member.user_id],
+  );
+  const memberRes = await m.get("/account");
+  assert.equal(memberRes.status, 302);
+  assert.match(memberRes.location, /notice=timeout/);
 });
 
 test("FT-34 an admin's password reset alerts the other admins and is flagged", async () => {
@@ -844,7 +871,7 @@ test("ST-30 trusted browsers don't change sign-in responses for wrong passwords 
   assert.equal(strip(wrong.text), strip(unknown.text));
 });
 
-test("FT-40 security.txt tells researchers how to report vulnerabilities", async () => {
+test("FT-40 security.txt, when a contact is configured in this environment (always checked in HD-20)", async () => {
   const res = await client().get("/.well-known/security.txt");
   if (res.status === 404) return; // no contact address configured in this environment
   assert.match(res.text, /^Contact: mailto:/m);
@@ -882,37 +909,39 @@ test("FT-41 comments are shown 50 per page; a new comment opens the last page", 
   assert.match(last.text, /The newest comment\./);
 });
 
-test("FT-42 daily limits: 20 recipes and 100 comments per account per day; 20 open reports", async () => {
+test("FT-42 daily limits per account: recipes, comments and open reports (deployed profile)", async () => {
+  const { dailyRecipes, dailyComments, maxOpenReports } = config.limits;
   const user = await createUser();
   const other = await createUser();
   const target = await createRecipe(other.user_id);
-  for (let i = 0; i < 20; i++) await createRecipe(user.user_id, { title: `Recipe ${i}` });
+  for (let i = 0; i < dailyRecipes; i++) await createRecipe(user.user_id, { title: `Recipe ${i}` });
   const c = client();
   await c.login(user);
-  await c.get("/recipes/new");
+  const form = await c.get("/recipes/new");
+  assert.match(form.text, /You can share 0 more recipes today/, "the form shows what's left today");
   const recipe = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
   assert.equal(recipe.status, 429);
-  assert.match(recipe.text, /limit of 20 recipes/);
+  assert.match(recipe.text, new RegExp(`limit of ${dailyRecipes} recipes`));
 
   await db.query(
-    "INSERT INTO comments (recipe_id, user_id, body) SELECT $1, $2, 'filler' FROM generate_series(1, 100)",
-    [target.recipe_id, user.user_id],
+    "INSERT INTO comments (recipe_id, user_id, body) SELECT $1, $2, 'filler' FROM generate_series(1, $3)",
+    [target.recipe_id, user.user_id, dailyComments],
   );
   await c.get(`/recipes/${target.recipe_id}`);
   const comment = await c.post(`/recipes/${target.recipe_id}/comments`, { _csrf: c.csrf(), body: "One more" });
   assert.equal(comment.status, 429);
   const { rows: [cm] } = await db.query("SELECT COUNT(*)::int AS n FROM comments WHERE user_id = $1", [user.user_id]);
-  assert.equal(cm.n, 100);
+  assert.equal(cm.n, dailyComments);
 
-  // 20 open reports already waiting: the 21st is refused.
-  for (let i = 0; i < 20; i++) {
+  // A full set of open reports already waiting: one more is refused.
+  for (let i = 0; i < maxOpenReports; i++) {
     const r = await createRecipe(other.user_id, { title: `Reported ${i}` });
     await db.query("INSERT INTO reports (reporter_id, target_type, target_id, reason) VALUES ($1, 'recipe', $2, 'spam spam')", [user.user_id, r.recipe_id]);
   }
   await c.get(`/recipes/${target.recipe_id}`);
   await c.post("/report", { _csrf: c.csrf(), target_type: "recipe", target_id: target.recipe_id, reason: "Another report", back: "/" });
   const { rows: [rp] } = await db.query("SELECT COUNT(*)::int AS n FROM reports WHERE reporter_id = $1", [user.user_id]);
-  assert.equal(rp.n, 20);
+  assert.equal(rp.n, maxOpenReports);
 
   // Recipes made more than a day ago don't count.
   await db.query("UPDATE recipes SET created_at = NOW() - INTERVAL '25 hours' WHERE user_id = $1", [user.user_id]);

@@ -130,7 +130,7 @@ test("AB-07 only admins can see or change the settings page", async () => {
   const member = await createUser();
   const c = client();
   await c.login(member);
-  assert.ok([403, 404].includes((await c.get("/admin/settings")).status));
+  assert.equal((await c.get("/admin/settings")).status, 403);
   const admin = await createUser({ role: "admin" });
   const a = client();
   await a.login(admin);
@@ -145,6 +145,12 @@ test("AB-07 only admins can see or change the settings page", async () => {
   await a.post("/admin/settings", { _csrf: a.csrf(), key: "dailyRecipes", value: "100000", currentPassword: admin.password });
   const { rows: [saved] } = await db.query("SELECT value FROM site_settings WHERE key = 'dailyRecipes'");
   assert.ok(saved.value <= 20);
+  const { rows: [logged] } = await db.query(
+    "SELECT details, flagged FROM audit_log WHERE action = 'settings.changed' AND actor_id = $1 ORDER BY created_at DESC LIMIT 1", [admin.user_id],
+  );
+  assert.equal(logged.flagged, true, "every settings change is flagged for other admins");
+  assert.equal(logged.details.key, "dailyRecipes");
+  assert.equal(logged.details.to, saved.value);
   await clearSetting("dailyRecipes");
   // Environment-only keys are refused.
   await a.get("/admin/settings");

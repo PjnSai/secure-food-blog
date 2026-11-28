@@ -60,13 +60,17 @@ test("ST-04 login: response time does not reveal whether an account exists", asy
     return performance.now() - start;
   };
   const known = [], unknown = [];
-  for (let i = 0; i < 3; i++) {
+  // Interleaved samples, compared by median (robust to one slow outlier).
+  // The account isn't paused during the test: 8 wrong passwords would pause
+  // it after maxFailedLogins, so the counter is cleared between samples.
+  for (let i = 0; i < 8; i++) {
+    await db.query("UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE user_id = $1", [user.user_id]);
     known.push(await time(user.email));
     unknown.push(await time(`missing${i}@example.test`));
   }
-  const avg = list => list.reduce((a, b) => a + b) / list.length;
-  const ratio = avg(known) / avg(unknown);
-  assert.ok(ratio > 0.5 && ratio < 2, `timing ratio ${ratio.toFixed(2)} should be close to 1`);
+  const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  const ratio = median(known) / median(unknown);
+  assert.ok(ratio > 0.67 && ratio < 1.5, `timing ratio ${ratio.toFixed(2)} should be close to 1`);
 });
 
 test("ST-05 sign-up: existing and new emails give the same response", async () => {
@@ -235,9 +239,22 @@ test("ST-16 stored script in a recipe or comment is shown as text, not run", asy
   assert.ok(page.text.includes("&lt;script&gt;"));
 });
 
-test("ST-17 reflected script in the search box is escaped", async () => {
-  const res = await client().get(`/browse?q=${encodeURIComponent(`"><script>alert(1)</script>`)}`);
-  assert.ok(!res.text.includes("<script>alert(1)"));
+test("ST-17 reflected script in the search box is escaped, in text and in the search field's value", async () => {
+  const payloads = [
+    `"><script>alert(1)</script>`,
+    `" autofocus onfocus="alert(1)`,
+    `</title><svg onload=alert(1)>`,
+    `'><img src=x onerror=alert(1)>`,
+  ];
+  for (const payload of payloads) {
+    const res = await client().get(`/browse?q=${encodeURIComponent(payload)}`);
+    assert.equal(res.status, 200, payload);
+    for (const raw of ["<script>alert", "<svg onload", "<img src=x", `" autofocus onfocus="`]) {
+      assert.ok(!res.text.includes(raw), `${payload} must not appear raw (${raw})`);
+    }
+  }
+  const res = await client().get(`/browse?q=${encodeURIComponent(payloads[0])}`);
+  assert.match(res.text, /&#34;&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;/, "the text is shown, escaped");
 });
 
 // ------------------------------------------------------------ CSRF
@@ -431,11 +448,11 @@ test("ST-32 a 'pixel flood' image (small file, enormous size) is rejected", asyn
   assert.equal(rows[0].n, 0);
 });
 
-test("ST-33 password re-entry: 10 wrong guesses per account, then even the right password is refused", async () => {
+test("ST-33 password re-entry: stepUpMaxWrong wrong guesses per account, then even the right password is refused", async () => {
   const user = await createUser();
   const c = client();
   await c.login(user);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < config.limits.stepUpMaxWrong; i++) {
     await c.get("/account");
     const wrong = await c.post("/account/delete-request", { _csrf: c.csrf(), currentPassword: `wrong guess ${i}` });
     assert.equal(wrong.status, 303, `guess ${i + 1} is just refused`);
@@ -472,15 +489,15 @@ test("ST-34 signed-out sessions last 1 hour; signing in starts a normal 8-hour s
   assert.ok(Math.abs(lifetime(signedIn.headers) - 8) < 0.05, "signed-in session about 8 hours");
 });
 
-test("ST-35 only 4 uploads are held in memory at once; others are asked to retry", async () => {
+test("ST-35 only maxConcurrentUploads uploads are held in memory at once; others are asked to retry", async () => {
   const user = await createUser();
   const c = client();
   await c.login(user);
   const { default: http } = await import("node:http");
   const url = new URL(server.base);
-  // Four uploads that start sending and then stall half way.
+  // As many uploads as are allowed at once start sending, then stall half way.
   const stalled = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < config.limits.maxConcurrentUploads; i++) {
     const req = http.request({
       host: url.hostname, port: url.port, path: "/recipes", method: "POST",
       headers: {

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import net from "node:net";
 import { db } from "../../db/pool.js";
+import { config } from "../../config.js";
 
 const BASE = "https://blog.example.test";
 let child;
@@ -79,7 +80,7 @@ test("PT-03 session cookie uses the __Host- prefix and is Secure, HttpOnly, Same
   assert.doesNotMatch(cookie, /Domain=/i);
 });
 
-test("PT-04 errors don't reveal details in production", async () => {
+test("PT-04 a malformed id gets a plain 404 in production, with no stack or error details (the 500 page is checked in EH-01)", async () => {
   const res = await viaProxy(`/recipes/${"x".repeat(5000)}`, "https");
   const body = await res.text();
   assert.equal(res.status, 404);
@@ -111,14 +112,27 @@ test("PT-06 production refuses to start without HTTPS, email or strong secrets (
   r = await startExpectingFailure({ DB_HOST: "db.example.test", DB_SSL: "off" });
   assert.ok(r.failed);
   assert.match(r.stderr, /TLS/);
+  r = await startExpectingFailure({ ENCRYPTION_KEY: "" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /ENCRYPTION_KEY/);
+  r = await startExpectingFailure({ EMAIL_INDEX_KEY: process.env.ENCRYPTION_KEY });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /must be different keys/);
+  r = await startExpectingFailure({ SMTP_USER: "", SMTP_PASS: "", BREVO_API_KEY: "xkeysib-test", MAIL_FROM: "" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /MAIL_FROM/);
+  r = await startExpectingFailure({ DB_SSL_CA: "not a certificate" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /DB_SSL_CA/);
 });
 
-test("PT-07 searches are limited to 60 a minute, and a flood is logged once, not per request", async () => {
+test("PT-07 searches are limited per address per minute, and a flood is logged once, not per request", async () => {
   const started = new Date();
+  const allowed = config.limits.rateSearchPerMin;
   const statuses = [];
-  for (let i = 0; i < 80; i++) statuses.push((await viaProxy(`/browse?q=soup${i}`, "https")).status);
-  assert.deepEqual(statuses.slice(0, 60), Array(60).fill(200));
-  assert.deepEqual(statuses.slice(60), Array(20).fill(429));
+  for (let i = 0; i < allowed + 20; i++) statuses.push((await viaProxy(`/browse?q=soup${i}`, "https")).status);
+  assert.deepEqual(statuses.slice(0, allowed), Array(allowed).fill(200));
+  assert.deepEqual(statuses.slice(allowed), Array(20).fill(429));
   assert.equal((await viaProxy("/browse", "https")).status, 200, "browsing without a search still works");
   let logged = 0;
   for (let i = 0; i < 40 && logged === 0; i++) {
