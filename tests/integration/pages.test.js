@@ -18,10 +18,11 @@ test("PG-01 the privacy notice is public and states the real retention periods",
   assert.match(res.text, /\/privacy/, "linked from the footer");
 });
 
-test("PG-02 robots.txt keeps sign-in, account and admin pages out of search", async () => {
+test("PG-02 robots.txt asks every crawler to stay away while indexing is off", async () => {
   const res = await client().get("/robots.txt");
   assert.equal(res.status, 200);
-  for (const path of ["/admin", "/login", "/account"]) assert.match(res.text, new RegExp(`Disallow: ${path}`));
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  assert.match(res.text, /^User-agent: \*\nDisallow: \/\n$/);
 });
 
 test("PG-03 the 404 page explains and offers ways onward", async () => {

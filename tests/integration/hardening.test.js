@@ -341,18 +341,21 @@ test("HD-15 audit rows from signed-out visitors are capped per address; the rest
 });
 
 test("HD-16 the database refuses to purge audit rows younger than its floors (30 days, 90 flagged), and purges older ones", async () => {
+  // The audit log is append-only, so rows from an earlier run stay. Every run
+  // therefore marks its own rows and looks only at those.
+  const run = Date.now().toString(36);
   const insert = (action, days, flagged) => db.query(
     "INSERT INTO audit_log (action, details, flagged, created_at) VALUES ($1, '{}', $2, NOW() - make_interval(days => $3))",
-    [action, flagged, days],
+    [`test.purge.${action}.${run}`, flagged, days],
   );
-  await insert("test.purge.recent", 10, false);
-  await insert("test.purge.old", 40, false);
-  await insert("test.purge.flagged_recent", 40, true);
-  await insert("test.purge.flagged_old", 100, true);
+  await insert("recent", 10, false);
+  await insert("old", 40, false);
+  await insert("flagged_recent", 40, true);
+  await insert("flagged_old", 100, true);
   await assert.rejects(db.query("SELECT purge_audit_log(1, 1)"), /below the minimum/);
   await db.query("SELECT purge_audit_log(30, 90)");
-  const { rows } = await db.query("SELECT action FROM audit_log WHERE action LIKE 'test.purge.%' ORDER BY action");
-  assert.deepEqual(rows.map(r => r.action), ["test.purge.flagged_recent", "test.purge.recent"]);
+  const { rows } = await db.query("SELECT action FROM audit_log WHERE action LIKE $1 ORDER BY action", [`test.purge.%.${run}`]);
+  assert.deepEqual(rows.map(r => r.action), [`test.purge.flagged_recent.${run}`, `test.purge.recent.${run}`]);
 });
 
 test("HD-17 the daily email budget keeps a reserve for sign-in codes and security mail", async () => {

@@ -28,6 +28,8 @@ export function securityHeaders(req, res, next) {
     "Cross-Origin-Resource-Policy": "same-origin",
     "X-DNS-Prefetch-Control": "off",
   });
+  // Ask search engines not to index or archive pages (unless ALLOW_INDEXING=1).
+  if (!config.allowIndexing) res.set("X-Robots-Tag", "noindex, nofollow, noarchive, noimageindex");
   if (config.isProduction) {
     res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }

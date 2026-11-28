@@ -76,6 +76,11 @@ const DEFS = {
   photoCacheMb:        { free: 64,  std: 128,  min: 0,  max: 512,  admin: false, text: "Recently viewed photos kept in memory, in MB (served without the database)" },
   photoDbMbPerDay:     { free: 120, std: 2000, min: 10, max: 100000, admin: true, text: "Photo data read from the database per day for the whole site, in MB" },
   photoDbMbPerAddressDay: { free: 15, std: 100, min: 2, max: 2000, admin: false, text: "Photo data read from the database per day for one address, in MB" },
+  // ---- Bots and signed-out traffic (Neon free: 100 compute-hours a month; the database stays awake ~5 min after each query) ----
+  pageCacheSec:        { free: 900, std: 900,  min: 0,  max: 3600, admin: false, text: "Seconds a signed-out visitor's page (home, browse, one recipe) is reused from memory (0 = off)" },
+  pageCacheEntries:    { free: 150, std: 500,  min: 20, max: 2000, admin: false, text: "Pages kept in the signed-out page cache" },
+  anonPagesPerDay:     { free: 3000, std: 30000, min: 200, max: 200000, admin: true, text: "Signed-out page views built from the database per day for the WHOLE site (cached pages are free)" },
+  anonAwakeMinutesPerDay: { free: 240, std: 1440, min: 30, max: 1440, admin: true, text: "Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake" },
   // ---- CPU / database protection ----
   hashConcurrency:     { free: 1,   std: 4,    min: 1,  max: 4,    admin: false, text: "Password hashes computed at the same time (0.1 CPU: one at a time)" },
   hashQueueMax:        { free: 6,   std: 40,   min: 2,  max: 100,  admin: false, text: "Hashes allowed to wait before the site answers 'busy'" },

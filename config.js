@@ -87,6 +87,8 @@ if (isProduction && !baseUrl.startsWith("https://")) throw new Error("APP_BASE_U
 export const config = {
   isProduction,
   isTest,
+  // Search engines are kept out unless ALLOW_INDEXING=1 (see middleware/botControl.js).
+  allowIndexing: env.ALLOW_INDEXING === "1",
   operator: operatorName || "the site operator",
   contactEmail,
   port: Number(env.PORT) || 3000,

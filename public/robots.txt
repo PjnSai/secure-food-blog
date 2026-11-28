@@ -1,7 +1,0 @@
-User-agent: *
-Disallow: /admin
-Disallow: /login
-Disallow: /signup
-Disallow: /account
-Disallow: /forgot-password
-Disallow: /reset-password

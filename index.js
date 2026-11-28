@@ -17,6 +17,8 @@ import { runMaintenanceIfDue } from "./utils/maintenance.js";
 import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
 import { audit } from "./utils/audit.js";
 import { TERMS_VERSION } from "./utils/legal.js";
+import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
+import { anonymousPageCache } from "./middleware/pageCache.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -29,6 +31,8 @@ const app = express();
 
 // Only trust X-Forwarded-* headers when actually behind a reverse proxy,
 // otherwise anyone could fake their IP address to dodge rate limits.
+// __Host- cookie prefix (production, HTTPS): see the session setup below.
+const cookieName = config.isProduction ? "__Host-foodblog" : "foodblog.sid";
 app.set("trust proxy", config.trustProxy || false);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
@@ -50,9 +54,14 @@ app.use((req, res, next) => {
 });
 
 app.use(securityHeaders);
+// Crawlers that name themselves (AI and SEO scrapers, and search engines while
+// indexing is off) get a plain 403 before any other work, including the
+// database. robots.txt, security.txt and /healthz stay readable.
+app.use(blockCrawlers);
 // Static files are cheap but not free: a generous separate per-address cap
 // (plain 429, no page render) stops one client hammering them.
 app.use(limits.assets);
+app.get("/robots.txt", robotsTxt);
 
 // Uploaded photos live in the database (table "images"). Only server-made
 // names are looked up, and the stored type must be one of the four allowed
@@ -141,6 +150,12 @@ app.get("/.well-known/security.txt", (req, res) => {
   );
 });
 
+// Signed-out visitors' public pages come from a memory cache when possible.
+// This sits BEFORE the visit tracking, settings refresh and session, so a
+// cached page never touches the database or counts as a visit that keeps
+// /healthz checking it (middleware/pageCache.js).
+app.use(anonymousPageCache(cookieName));
+
 // Housekeeping and settings are driven by real visits, not timers, so an
 // idle free database can scale to zero (see utils/settings.js and
 // utils/maintenance.js).
@@ -164,7 +179,6 @@ app.use(express.urlencoded({ extended: true, limit: `${config.limits.formKb}kb`,
 // __Host- cookie prefix (production, HTTPS): the browser only accepts the
 // cookie if it is Secure, has no Domain and Path=/, so a subdomain cannot
 // overwrite it.
-const cookieName = config.isProduction ? "__Host-foodblog" : "foodblog.sid";
 app.set("sessionCookieName", cookieName);
 // Same attributes as the cookie itself; browsers ignore a clear that differs.
 app.set("sessionCookieClear", { path: "/", httpOnly: true, secure: config.isProduction, sameSite: "lax" });
@@ -193,6 +207,10 @@ app.use(session({
 app.use(loadUser);
 app.use(flash);
 app.use(exposeCsrfToken);
+
+// Signed-out page views that need the database have a daily budget
+// (middleware/botControl.js). Placed after loadUser so members are never counted.
+app.use(anonymousCeiling);
 
 // CSRF layer 2: reject cross-site state-changing requests early, before any
 // body parsing or file handling.
