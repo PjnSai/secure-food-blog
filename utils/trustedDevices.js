@@ -1,4 +1,5 @@
-// "Trust this browser for 14 days" for members.
+// "Trust this browser" for members, for up to 14 days; an admin can lower the
+// number of days or set it to 0 to turn the feature off.
 //
 // After the password AND a second-factor code, a member can choose to trust
 // the browser. It then gets its own cookie (separate from the session) with
@@ -15,8 +16,10 @@ import crypto from "node:crypto";
 import { db } from "../db/pool.js";
 import { config } from "../config.js";
 import { hashToken } from "./crypto.js";
+import { limit } from "./settings.js";
 
-export const TRUST_DAYS = 14;
+// How long a browser stays trusted, set by an admin (0 = feature off, 14 = longest).
+export const trustDays = () => limit("trustedBrowserDays");
 const MAX_PER_USER = 10;
 export const TRUST_COOKIE = config.isProduction ? "__Host-foodblog-trust" : "foodblog.trust";
 
@@ -58,12 +61,13 @@ export function browserLabel(userAgent = "") {
 const newToken = () => crypto.randomBytes(32).toString("base64url");
 
 export async function trustThisBrowser(req, res, user) {
-  if (user.role !== "member") return false;
+  const days = trustDays();
+  if (user.role !== "member" || days < 1) return false;
   const token = newToken();
   await db.query(
     `INSERT INTO trusted_devices (user_id, token_hash, label, expires_at)
      VALUES ($1, $2, $3, NOW() + make_interval(days => $4))`,
-    [user.user_id, hashToken(token), browserLabel(req.get("User-Agent")), TRUST_DAYS],
+    [user.user_id, hashToken(token), browserLabel(req.get("User-Agent")), days],
   );
   // Keep only the newest few per account.
   await db.query(
@@ -71,7 +75,7 @@ export async function trustThisBrowser(req, res, user) {
        SELECT device_id FROM trusted_devices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2)`,
     [user.user_id, MAX_PER_USER],
   );
-  res.cookie(TRUST_COOKIE, token, cookieOptions(TRUST_DAYS * 24 * 60 * 60 * 1000));
+  res.cookie(TRUST_COOKIE, token, cookieOptions(days * 24 * 60 * 60 * 1000));
   return true;
 }
 
@@ -79,13 +83,15 @@ export async function trustThisBrowser(req, res, user) {
 // trusted for this user, and replaces the token with a fresh one.
 export async function useTrustedBrowser(req, res, user) {
   const token = readCookie(req, TRUST_COOKIE);
-  if (!token || user.role !== "member" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  const days = trustDays();
+  if (!token || user.role !== "member" || days < 1 || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
   const fresh = newToken();
   const { rows } = await db.query(
     `UPDATE trusted_devices SET token_hash = $1, last_used_at = NOW()
      WHERE token_hash = $2 AND user_id = $3 AND expires_at > NOW()
+       AND created_at > NOW() - make_interval(days => $4)
      RETURNING EXTRACT(EPOCH FROM (expires_at - NOW())) * 1000 AS remaining_ms`,
-    [hashToken(fresh), hashToken(token), user.user_id],
+    [hashToken(fresh), hashToken(token), user.user_id, days],
   );
   if (!rows.length) {
     res.clearCookie(TRUST_COOKIE, cookieOptions(0));
@@ -99,10 +105,12 @@ export async function useTrustedBrowser(req, res, user) {
 // (the token is not rotated), so it can be checked before the password.
 export async function isTrustedBrowser(req, user) {
   const token = readCookie(req, TRUST_COOKIE);
-  if (!token || user.role !== "member" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  const days = trustDays();
+  if (!token || user.role !== "member" || days < 1 || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
   const { rows } = await db.query(
-    "SELECT 1 FROM trusted_devices WHERE token_hash = $1 AND user_id = $2 AND expires_at > NOW()",
-    [hashToken(token), user.user_id],
+    `SELECT 1 FROM trusted_devices WHERE token_hash = $1 AND user_id = $2 AND expires_at > NOW()
+       AND created_at > NOW() - make_interval(days => $3)`,
+    [hashToken(token), user.user_id, days],
   );
   return rows.length === 1;
 }
@@ -112,8 +120,9 @@ export async function listTrustedBrowsers(req, userId) {
   const currentHash = token ? hashToken(token) : null;
   const { rows } = await db.query(
     `SELECT device_id, label, created_at, last_used_at, expires_at, token_hash = $2 AS current
-     FROM trusted_devices WHERE user_id = $1 AND expires_at > NOW() ORDER BY last_used_at DESC`,
-    [userId, currentHash],
+     FROM trusted_devices WHERE user_id = $1 AND expires_at > NOW()
+       AND created_at > NOW() - make_interval(days => $3) ORDER BY last_used_at DESC`,
+    [userId, currentHash, trustDays()],
   );
   return rows;
 }

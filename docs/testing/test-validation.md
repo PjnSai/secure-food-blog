@@ -134,6 +134,10 @@ Every change was caught by at least one test.
 | N21 | Sign-in code email states a fixed 5 minutes | ST-37 |
 | N22 | Per-address table has no size cap | BC-21 |
 | N23 | Sign-up drops its per-address limiter | RT-03, RT-12 |
+| N24 | Trusted-browser sign-in does not check for 0 days in code | Equivalent break, not caught: the age check in the same SQL statement already refuses everything at 0 days, so the explicit check is a second layer |
+| N25 | Lowering the days no longer applies to browsers already trusted | FT-47 |
+| N26 | New trust still issued when the setting is 0 | FT-46 |
+| N27 | Checkbox still shown when the setting is 0 | FT-46 |
 
 ## Problems found by this validation, and fixed
 

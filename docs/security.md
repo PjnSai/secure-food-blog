@@ -360,10 +360,14 @@ Every sign-in needs a 6-digit code after the password:
   5 attempts, resend at most once a minute.
 - **Recovery codes** for app users who lose their phone (see *Account recovery*).
 
-### Trusted browsers (members only, 14 days)
+### Trusted browsers (members only, up to 14 days, set by an admin)
 
-After the password **and** a code, a member can tick "Trust this browser for 14
+After the password **and** a code, a member can tick "Trust this browser for N
 days". Later sign-ins on that browser still need the password but skip the code.
+An admin sets N in Admin > Settings (`trustedBrowserDays`, 0 to 14, with the
+admin's password). **0 turns the feature off:** no checkbox, no new trust, and
+browsers trusted earlier need a code again at once. Lowering N also applies at
+once to browsers already trusted (their age is checked against the current N).
 
 | Property | How |
 |---|---|
@@ -371,7 +375,7 @@ days". Later sign-ins on that browser still need the password but skip the code.
 | Only after the password | Checked after a correct password, so enumeration responses and lockouts are unchanged. |
 | Copies stop working | The token is replaced every time it's used; a copied cookie dies at the owner's next sign-in. |
 | Never for admins | Not offered to admins and ignored if a member is made admin (trust is also deleted on promotion). |
-| Cancelled | After 14 days; on password change or reset; on any 2FA change (including admin removal); on "sign out everywhere else"; individually or all at once from the Account page; when the account is deleted. |
+| Cancelled | After the set number of days (at most 14); on password change or reset; on any 2FA change (including admin removal); on "sign out everywhere else"; individually or all at once from the Account page; when the account is deleted. |
 | Survives restarts | Stored in PostgreSQL, so restarting the app doesn't sign anyone out of trust; resetting the database simply asks for codes again. |
 | Trade-off | On a trusted browser, someone who has that browser *and* the password can sign in. That's why it's opt-in, members only, short and revocable, with a warning not to use it on shared computers. |
 - **Authenticator app** (optional): TOTP written from scratch to RFC 6238

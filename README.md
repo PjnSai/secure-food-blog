@@ -34,7 +34,8 @@ Full comparison: [`docs/comparison-with-original.md`](docs/comparison-with-origi
 - **Account settings:** change password, set up an authenticator app with
   recovery codes, sign out other devices, request account deletion
 - **Trusted browsers:** members can skip the sign-in code on their own browser
-  for 14 days (password still required; never for admins)
+  for up to 14 days (password still required; never for admins; an admin can
+  shorten it or set it to 0 to switch it off)
 - **Recovery:** password reset by email, one-time recovery codes for a lost
   phone, admin-assisted 2FA removal, server-side break-glass scripts
 - **Usability:** password rules from NIST and NCSC ("three random words"), show

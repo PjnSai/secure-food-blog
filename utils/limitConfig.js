@@ -19,6 +19,7 @@ const DEFS = {
   dailyRecipes:        { free: 5,   std: 20,   min: 1,  max: 20,   admin: true,  text: "New recipes per account per 24 hours" },
   dailyComments:       { free: 20,  std: 100,  min: 5,  max: 100,  admin: true,  text: "Comments per account per 24 hours" },
   maxRecipesPerUser:   { free: 40,  std: 200,  min: 5,  max: 200,  admin: true,  text: "Recipes one account can own in total" },
+  trustedBrowserDays:  { free: 14, std: 14,   min: 0,  max: 14,   admin: true,  text: "Days a member can trust a browser to skip the sign-in code (0 turns the feature off)" },
   maxOpenReports:      { free: 5,  std: 20,   min: 3,  max: 20,   admin: false, text: "Unreviewed reports one account can have open" },
   maxFollowing:        { free: 200, std: 1000, min: 20, max: 1000, admin: true,  text: "People one account can follow" },
   maxBlocked:          { free: 100, std: 1000, min: 20, max: 2000, admin: false, text: "People one account can block" },

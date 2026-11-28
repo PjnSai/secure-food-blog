@@ -110,7 +110,9 @@
   <% if (role === "member") { %>
     <section class="card">
       <h2>Trusted browsers</h2>
-      <% if (trustedBrowsers.length) { %>
+      <% if (trustDays < 1) { %>
+        <p class="muted">Trusting a browser is switched off on this site, so a sign-in code is needed every time.</p>
+      <% } else if (trustedBrowsers.length) { %>
         <p class="small muted">These browsers skip the sign-in code (your password is still needed) until the date shown.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Browser</th><th>Last used</th><th>Trusted until</th><th></th></tr></thead>
@@ -135,7 +137,7 @@
           <button class="btn btn-secondary btn-small" type="submit">Remove all</button>
         </form>
       <% } else { %>
-        <p class="muted">No trusted browsers. When you sign in, you can tick "Trust this browser" to skip the code for 14 days on a computer only you use.</p>
+        <p class="muted">No trusted browsers. When you sign in, you can tick "Trust this browser" to skip the code for up to <%= trustDays %> days on a computer only you use.</p>
       <% } %>
     </section>
   <% } %>

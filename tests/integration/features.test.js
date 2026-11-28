@@ -8,6 +8,7 @@ import {
   signInWithEmailCode,
 } from "./helpers.js";
 import { hotp, currentStep } from "../../utils/totp.js";
+import { saveSetting, clearSetting } from "../../utils/settings.js";
 import { config } from "../../config.js";
 
 let server;
@@ -983,4 +984,97 @@ test("FT-43 admin reports list is paged (25 per page)", async () => {
   assert.match(page1.text, /status=open&amp;page=2/);
   const page2 = await c.get("/admin/reports?status=open&page=2");
   assert.equal(count(page2.text), 5);
+});
+
+// ---------------------------------- trusted browser: the admin-set number of days
+
+test("FT-44 an admin can set the trusted-browser days from 0 to 14; the setting clamps and is audited", async () => {
+  const admin = await createUser({ role: "admin" });
+  const a = client();
+  await a.login(admin);
+  await a.get("/admin/settings");
+  assert.match((await a.get("/admin/settings")).text, /trustedBrowserDays/);
+  for (const [sent, stored] of [["7", 7], ["0", 0], ["99", 14], ["-3", 0]]) {
+    await a.get("/admin/settings");
+    await a.post("/admin/settings", { _csrf: a.csrf(), key: "trustedBrowserDays", value: sent, currentPassword: admin.password });
+    const { rows: [saved] } = await db.query("SELECT value FROM site_settings WHERE key = 'trustedBrowserDays'");
+    assert.equal(saved.value, stored, `${sent} is stored as ${stored}`);
+  }
+  const { rows: [logged] } = await db.query(
+    "SELECT details, flagged FROM audit_log WHERE action = 'settings.changed' AND actor_id = $1 ORDER BY created_at DESC LIMIT 1", [admin.user_id]);
+  assert.equal(logged.details.key, "trustedBrowserDays");
+  assert.equal(logged.flagged, true);
+  // A member can't change it.
+  const member = await createUser();
+  const m = client();
+  await m.login(member);
+  assert.equal((await m.post("/admin/settings", { _csrf: m.csrf(), key: "trustedBrowserDays", value: "14", currentPassword: member.password })).status, 403);
+  await clearSetting("trustedBrowserDays");
+});
+
+test("FT-45 fewer days: the checkbox, the cookie lifetime and the stored expiry all follow the setting", async () => {
+  await saveSetting("trustedBrowserDays", 7, null);
+  try {
+    const user = await createUser();
+    const c = client();
+    await c.get("/login");
+    await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+    assert.match((await c.get("/login")).text, /Trust this browser for 7 days/);
+    const res = await signInTrusting(c, user);
+    const cookieLine = res.headers.getSetCookie().find(l => l.startsWith("foodblog.trust="));
+    assert.match(cookieLine, /Max-Age=604800/, "7 days");
+    const { rows: [row] } = await db.query("SELECT EXTRACT(EPOCH FROM (expires_at - created_at)) / 86400 AS days FROM trusted_devices WHERE user_id = $1", [user.user_id]);
+    assert.ok(Math.abs(Number(row.days) - 7) < 0.01, "expiry stored as 7 days");
+  } finally {
+    await clearSetting("trustedBrowserDays");
+  }
+});
+
+test("FT-46 zero days turns the feature off: no checkbox, nothing stored, and browsers trusted earlier need a code again", async () => {
+  const user = await createUser();
+  const c = client();
+  await signInTrusting(c, user);                       // trusted while the default (14) applies
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  assert.equal((await passwordOnly(c, user)).status, 303);
+  assert.equal((await c.get("/account")).status, 200, "trusted before the change");
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+
+  await saveSetting("trustedBrowserDays", 0, null);
+  try {
+    await passwordOnly(c, user);
+    assert.notEqual((await c.get("/account")).status, 200, "a code is needed now");
+    const page = await c.get("/login");
+    assert.doesNotMatch(page.text, /Trust this browser/, "no checkbox is offered");
+    const other = client();
+    const res = await signInTrusting(other, user);   // the form still carries trust=on
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.getSetCookie().some(l => l.startsWith("foodblog.trust=")), false, "no trust cookie is issued");
+    const { rows } = await db.query("SELECT 1 FROM trusted_devices WHERE user_id = $1", [user.user_id]);
+    assert.equal(rows.length, 1, "only the earlier device exists; nothing new was stored");
+    assert.doesNotMatch((await other.get("/account")).text, /skip the sign-in code/, "the account page does not offer it");
+  } finally {
+    await clearSetting("trustedBrowserDays");
+  }
+});
+
+test("FT-47 lowering the days takes effect at once for browsers already trusted", async () => {
+  const user = await createUser();
+  const c = client();
+  await signInTrusting(c, user);
+  await db.query("UPDATE trusted_devices SET created_at = NOW() - INTERVAL '10 days' WHERE user_id = $1", [user.user_id]);
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  await passwordOnly(c, user);
+  assert.equal((await c.get("/account")).status, 200, "10 days old, limit 14: still trusted");
+  await c.get("/");
+  await c.post("/logout", { _csrf: c.csrf() });
+  await saveSetting("trustedBrowserDays", 7, null);
+  try {
+    await passwordOnly(c, user);
+    assert.notEqual((await c.get("/account")).status, 200, "10 days old, limit now 7: a code is needed");
+  } finally {
+    await clearSetting("trustedBrowserDays");
+  }
 });

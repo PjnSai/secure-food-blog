@@ -24,7 +24,7 @@ import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
-import { trustThisBrowser, useTrustedBrowser, isTrustedBrowser, forgetTrustedBrowsers, TRUST_DAYS } from "../utils/trustedDevices.js";
+import { trustThisBrowser, useTrustedBrowser, isTrustedBrowser, forgetTrustedBrowsers, trustDays } from "../utils/trustedDevices.js";
 import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
@@ -221,8 +221,9 @@ function renderLogin(req, res, { error = null, status = 200, step = "password" }
     notice,
     step: pending && step !== "password" ? "code" : "password",
     method: pending?.method ?? null,
-    canTrust: Boolean(pending?.canTrust),
-    trustDays: TRUST_DAYS,
+    canTrust: Boolean(pending?.canTrust) && trustDays() > 0,
+    trustDays: trustDays(),
+    codeLifetimeMin: config.limits.codeLifetimeMin,
   });
 }
 

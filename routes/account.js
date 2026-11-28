@@ -15,7 +15,7 @@ import { generateRecoveryCodes, hashRecoveryCode, normaliseRecoveryCode } from "
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
-import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser } from "../utils/trustedDevices.js";
+import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser, trustDays } from "../utils/trustedDevices.js";
 import { isUuid } from "../utils/validation.js";
 import { confirmCurrentPassword, countWrongFactor } from "../utils/stepUp.js";
 import { RateLimiter } from "../utils/rateLimiter.js";
@@ -52,7 +52,8 @@ async function renderAccount(req, res, { setup = null, recoveryCodes = null } = 
     sessionCount: rows[0].n,
     recoveryCodesLeft: codes.n,
     photoStorage: { usedMb: Math.round(photos.bytes / 1024 / 1024 * 10) / 10, maxMb: limit("maxUserImageMb") },
-    trustedBrowsers: req.user.role === "member" ? await listTrustedBrowsers(req, req.user.user_id) : [],
+    trustDays: trustDays(),
+    trustedBrowsers: req.user.role === "member" && trustDays() > 0 ? await listTrustedBrowsers(req, req.user.user_id) : [],
     deletionRequestedAt: req.user.deletion_requested_at,
     role: req.user.role,
     setup,

@@ -9,7 +9,7 @@
       <p class="muted">Open your authenticator app and enter the 6-digit code for Secure Food Blog.
         Lost your phone? Enter one of your recovery codes instead (like <span class="mono">K7QM-2XWD</span>).</p>
     <% } else { %>
-      <p class="muted">We've emailed you a 6-digit code. It expires in 5 minutes.</p>
+      <p class="muted">We've emailed you a 6-digit code. It expires in <%= codeLifetimeMin %> minutes.</p>
     <% } %>
     <form action="/login/verify" method="POST">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">

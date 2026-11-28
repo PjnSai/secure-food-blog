@@ -26,6 +26,7 @@ message, so they don't help an attacker.
 | `dailyRecipes` | New recipes per account per 24 hours | **5** | 20 | 1-20 | yes | A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage. |
 | `dailyComments` | Comments per account per 24 hours | **20** | 100 | 5-100 | yes | 20 comments a day is far above normal use but stops comment spam (API6). |
 | `maxRecipesPerUser` | Recipes one account can own in total | **40** | 200 | 5-200 | yes | 40 recipes with photos fits inside one account's 20 MB photo allowance. |
+| `trustedBrowserDays` | Days a member can trust a browser to skip the sign-in code (0 turns the feature off) | **14** | 14 | 0-14 | yes | NIST SP 800-63B-4 allows remembering a second factor on a browser for a limited time. 14 days is the longest allowed; an admin can lower it, or set 0 to switch the feature off for everyone. Lowering it applies at once to browsers already trusted, and 0 makes every sign-in need a code. Members only; admins never get it. |
 | `maxOpenReports` | Unreviewed reports one account can have open | **5** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
 | `maxFollowing` | People one account can follow | **200** | 1000 | 20-1000 | yes | Caps feed query cost and follow-spam. |
 | `maxBlocked` | People one account can block | **100** | 1000 | 20-2000 | no | Blocks are cheap rows, but without a cap one account could add thousands a day. |
