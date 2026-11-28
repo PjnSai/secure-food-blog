@@ -54,6 +54,7 @@ Full comparison: [`docs/comparison-with-original.md`](docs/comparison-with-origi
 | Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Denial of service / brute force / spam | Hand-written rate limiter (per IP or IPv6 network, per account, per email address); daily limits per account; every list paged; request, upload, image-size and memory limits; database and slow-request timeouts ([full list](docs/security.md#limits-and-abuse-controls)) |
+| Bots and scrapers using up free quotas | `robots.txt` disallows everything and every response says `noindex`; crawlers that name themselves (AI and SEO scrapers) get a plain 403 before any database work; signed-out pages are served from a memory cache (so the database can sleep); a daily budget of database-built signed-out pages and database-awake time, after which signed-out visitors see a calm "busy today" page while members, sign-in and cached pages carry on ([details](docs/security.md#bots-and-signed-out-traffic)) |
 | Malicious uploads | Files checked by content, held in memory until the CSRF check passes, stored in the database under random names, photo metadata removed, served sandboxed |
 | Stolen database | Passwords: scrypt with salt and pepper. Names, emails and 2FA secrets: AES-256-GCM. Email lookups: keyed blind index |
 | Admin misuse | Least-privilege roles, two-admin approval for admin changes, password re-entry, audit log the app can't edit |

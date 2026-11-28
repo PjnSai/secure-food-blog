@@ -52,6 +52,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 - **Photos are stored in the database**, so they survive restarts and redeploys. They share Neon's free 1 GB with everything else, so the app caps them (free-tier profile: 1 MB a photo, 20 MB an account, 400 MB for the whole site; all adjustable in Admin > Settings). Neon free also allows about 5 GB of data transfer a month; browsers keep photos for 7 days, which keeps this low. Run `npm run import-uploads` once if you have photos from local development that you want to keep.
 - **While asleep, Render answers `/robots.txt` itself** with "disallow all". Search engines may treat the site as closed if they arrive then. Not a problem for a portfolio demo.
 - **In-memory rate limits reset** on restart. Account lock-outs, the 2FA pause and the email budget are in the database and survive.
+- **Bots.** On a public site, bots can use up compute hours without ever signing in. The app keeps search engines out (`robots.txt`, `noindex`, 403 for known crawlers), serves signed-out pages from a 15-minute memory cache so the database can sleep, and stops building signed-out pages from the database after 3,000 a day or 4 hours of database-awake time a day (then visitors see a "busy today" page until midnight UTC; members and sign-in are unaffected). If you share the link widely (a job application round, say) and see the "busy" page, raise `anonPagesPerDay` / `anonAwakeMinutesPerDay` for the day in Admin > Settings. Set `ALLOW_INDEXING=1` only if you want search engines to list the site.
 - **Hitting a Neon limit suspends the database** until the next month (compute hours) or until you free space (storage). Check usage in the Neon dashboard weekly.
 - **Render free Postgres expires** (30 days, per Render's docs as I read them). Don't use it; use Neon.
 - **Render may suspend a free service** that sends an unusually large amount of data out.
@@ -83,6 +84,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 - No privacy notice: added `/privacy` (what is kept, retention periods read from the live settings, who else handles data, your rights, basic site rules), linked from the footer. It is a plain-language summary, not legal advice: check it says what you want, and add a contact address (`SECURITY_CONTACT` or `MAIL_FROM`).
 - No backup routine: added `npm run backup` (pg_dump wrapper, password kept out of the process list).
 - Render setup by hand was error-prone: added `render.yaml` (blueprint).
+- Bots could use up the free database's compute hours with signed-out page views: added `robots.txt` disallow-all and `noindex`, a 403 for named AI/SEO crawlers (search engines too unless `ALLOW_INDEXING=1`), a memory cache for signed-out pages (home, browse, recipe) that costs the database nothing, and a daily budget (views and awake-time) for signed-out database-built pages. 35 tests (`tests/unit/bot-control.test.js`, `tests/integration/bots.test.js`).
 - New tests: migration file selection, privacy page, robots.txt, 404 page links.
 
 ## 6. Still open (decide when needed)

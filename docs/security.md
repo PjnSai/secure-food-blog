@@ -153,6 +153,32 @@ logged **once per window**, so a flood can't turn into a flood of database write
 | Posting, following, blocking, reporting, deleting, admin actions | 60 per 10 minutes per account | Spam and scripted actions |
 | Uploading recipes | 30 an hour per account | Database space and processing |
 
+The values in the table above are the **standard** profile. The strict values
+deployed on the free tier (the default) are in [limits.md](limits.md), which is
+generated from the code.
+
+### Bots and signed-out traffic
+
+Free hosting has quotas, not a bill: nothing here can cost money, but a crawler
+that never signs in could still use up a month of database compute hours
+(Neon keeps the database awake for about 5 minutes after every query). Four
+layers, each cheaper than the one after it:
+
+| Layer | What it does | Where |
+|---|---|---|
+| Ask nicely | `robots.txt` is `Disallow: /` and every response (pages, files, errors) carries `X-Robots-Tag: noindex, nofollow, noarchive, noimageindex`. `ALLOW_INDEXING=1` reverses both. | `middleware/botControl.js`, `middleware/securityHeaders.js` |
+| Refuse the honest bots | A plain 403, before sessions, limits or the database, for crawlers that name themselves: AI-training and AI-search crawlers, SEO crawlers, scraping libraries, and search engines while indexing is off. Link-preview fetchers (LinkedIn, Slack, WhatsApp) are not listed. `/robots.txt`, `/healthz` and `security.txt` stay readable. The lists are in `utils/crawlers.js`. | `middleware/botControl.js` |
+| Serve from memory | Home, browse (without a search) and recipe pages for visitors with no cookie from this site are kept for 15 minutes (`pageCacheSec`) and served without a database query, session lookup or settings read, so repeat visits and bots re-reading pages let the database sleep. The cache key is built from validated values only (a bot can't create endless variants), holds at most `pageCacheEntries` pages, and is emptied whenever a signed-in person successfully changes something. Only signed-in requests can empty it. | `middleware/pageCache.js` |
+| Daily budget | Signed-out visits to the public pages that must be built from the database count against `anonPagesPerDay` and `anonAwakeMinutesPerDay` (5-minute slots in which the database was needed). When either is used up, those visitors get a calm 503 "Busy today" page with `Retry-After` until midnight UTC. Members, sign-in and sign-up pages, and cached pages are never refused, so an admin can always get in. The first refusal each day is written once to the audit log (flagged). | `utils/anonymousBudget.js`, `middleware/botControl.js` |
+
+What this does not do. A User-Agent is typed by the client, so a hostile bot can
+claim to be a browser; the cache and the daily budget are what protect the quota
+from it. A bot can use the day's budget and so show "busy today" to other
+signed-out visitors (members and the owner are unaffected; the owner can raise the
+budget in Admin > Settings). The counters are in memory, so a restart gives a
+little extra room. Photos read from the database are limited separately by the
+daily byte budget (`photoDbMbPerDay`).
+
 ### Daily limits (stored in the database)
 
 These are counted in the database, so they survive a restart and would work
@@ -469,9 +495,11 @@ Node's built-in `crypto` module.
   PNG text/EXIF/time chunks, WebP EXIF/XMP), but not fully re-encoded.
 - Free tiers: photos are served from a 64 MB memory cache and a daily byte
   budget protects the database's monthly transfer; when it is used up a
-  placeholder is shown until midnight UTC. A site visited around the clock will
-  still use up a free database's monthly compute hours; put a CDN in front to
-  cache photos and static files.
+  placeholder is shown until midnight UTC. Signed-out pages are cached in memory
+  and have a daily budget (see "Bots and signed-out traffic"), so bots alone
+  cannot keep the database awake; a site with real visitors around the clock
+  could still use up a free database's monthly compute hours. A CDN in front
+  (which needs a domain name) would cache pages and photos.
 
 ## Abuse controls and resource limits
 

@@ -98,6 +98,27 @@ layer is tested on its own too:
 | N11 | Admin reports on one long page | FT-43 | 1 of 1 failed | Caught |
 | N12 | Rate limiter keyed by single IPv6 address | unit: "whole IPv6 /64" | 1 of 1 failed | Caught |
 
+## Bot controls (28 November)
+
+Each protection was removed in turn, and the tests that should notice were run.
+Every change was caught by at least one test.
+
+| # | Change made to the code | Tests that failed |
+|---|---|---|
+| B01 | Crawler middleware not mounted | BT-03, BT-04, BT-05 |
+| B02 | `X-Robots-Tag` header removed | BT-01 |
+| B03 | Page cache ignores the site cookie | BC-15, BT-08, BT-09, BT-11 |
+| B04 | Any POST (not only a signed-in success) empties the cache | BC-18, BT-12, BT-15 |
+| B05 | A rejected signed-in POST empties the cache | BC-18 |
+| B06 | Signed-in pages stored in the shared cache | BC-14 |
+| B07 | Searches cached | BC-12, BC-16, BT-10 |
+| B08 | Daily ceiling counts signed-in members | BT-15 |
+| B09 | Daily ceiling also covers sign-in and sign-up pages | BT-15 |
+| B10 | Awake-time budget counts repeat visits in a slot, not distinct slots | BC-08 |
+| B11 | Budget refusal reported to the audit log every time, not once a day | BC-07, BT-14 |
+| B12 | Cache hits skip the per-address rate limit | BT-13 |
+| B13 | Cache mounted after the settings and visit middleware (a hit would query the database) | BT-17 |
+
 ## Problems found by this validation, and fixed
 
 Validating the tests also found real issues, which were fixed before the
@@ -112,6 +133,7 @@ results above were recorded:
 | Production-only settings (secure cookies, HTTPS redirect, HSTS, start-up checks) had no automated tests | Added `tests/integration/production.test.js` (PT-01 to PT-06), which starts the app in production mode |
 | The IPv6 grouping was only tested as a function, not through the rate limiter, so N12 first went unnoticed | Added a unit test that sends requests from two addresses in one /64 through the real middleware |
 | ST-35 left its stalled connections open when it failed, so a failing run hung instead of reporting | The connections are now always closed, even when the test fails |
+| HD-16 passed on a fresh database but failed on the second run, because the append-only audit log keeps the rows an earlier run inserted | The test now marks its own rows with a per-run suffix and checks only those |
 
 ## How to repeat it
 
