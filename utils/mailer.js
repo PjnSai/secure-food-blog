@@ -62,7 +62,7 @@ async function sendViaApi(to, subject, text) {
 // availability: the provider's own cap is then the limit).
 let warnedOn = "";
 
-async function withinBudget(critical) {
+export async function withinBudget(critical) {
   const budget = config.limits.emailDailyBudget;
   const cap = critical ? budget : budget - config.limits.emailReserve;
   try {
@@ -135,6 +135,9 @@ export const mail = {
 
   passwordChanged: (to, name) =>
     send(to, "Your password was changed", `Hello ${name},\n\nYour Secure Food Blog password was just changed and you were signed out everywhere else.\n\nIf this wasn't you, reset your password straight away.`, { critical: true }),
+
+  twoFactorEnabled: (to, name) =>
+    send(to, "An authenticator app was added to your account", `Hello ${name},\n\nAn authenticator app was just set up on your Secure Food Blog account. From now on, signing in needs a code from that app.\n\nIf this wasn't you, reset your password straight away and reply to this email so an administrator can remove the app.`, { critical: true }),
 
   recoveryCodeUsed: (to, name, left) =>
     send(to, "A recovery code was used on your account", `Hello ${name},\n\nSomeone just signed in to your account with one of your recovery codes. You have ${left} left.\n\nIf this was you because you lost your phone, set up your authenticator app again from the Account page.\nIf it wasn't you, reset your password straight away.`, { critical: true }),

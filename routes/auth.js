@@ -24,7 +24,7 @@ import { mail, sendInBackground } from "../utils/mailer.js";
 import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
-import { trustThisBrowser, useTrustedBrowser, forgetTrustedBrowsers, TRUST_DAYS } from "../utils/trustedDevices.js";
+import { trustThisBrowser, useTrustedBrowser, isTrustedBrowser, forgetTrustedBrowsers, TRUST_DAYS } from "../utils/trustedDevices.js";
 import { startSession, safeNext } from "../middleware/auth.js";
 import { withCsrf } from "../middleware/csrf.js";
 import { limits, RateLimiter } from "../middleware/rateLimit.js";
@@ -37,9 +37,10 @@ router.use(noStore);
 const LOGIN_FAILED = "Incorrect email or password, or sign-in is paused for this account. Try again, or reset your password.";
 const MAX_FAILED = config.limits.maxFailedLogins;
 const LOCK_MINUTES = config.limits.lockMinutes;
-const OTP_TTL_MS = 5 * 60 * 1000;
-const OTP_MAX_ATTEMPTS = 5;
-const PENDING_TTL_MS = 10 * 60 * 1000;
+const OTP_TTL_MS = config.limits.codeLifetimeMin * 60_000;
+const OTP_MAX_ATTEMPTS = config.limits.triesPerCode;
+const PENDING_TTL_MS = config.limits.signInStepMin * 60_000;
+const RESEND_SECONDS = config.limits.codeResendSec;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 // Prepare the dummy hash at start-up so the very first "unknown email"
@@ -51,8 +52,38 @@ burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 // password reset) one address can be sent, so the forms can't be used to
 // flood someone's inbox. Only limits emails, never sign-in, so it can't be
 // used to lock anyone out.
-const mailLimiter = new RateLimiter({ windowMs: 60 * 60_000, max: 3 });
-const canEmail = email => mailLimiter.hit(emailIndex(email, config.emailIndexKey)).allowed;
+const mailPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.accountEmailsPerHour });
+const mailPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.accountEmailsPerDay });
+const canEmail = email => {
+  const key = emailIndex(email, config.emailIndexKey);
+  if (mailPerDay.isBlocked(key)) return false;
+  if (!mailPerHour.hit(key).allowed) return false;
+  return mailPerDay.hit(key).allowed;
+};
+
+// Emailed sign-in codes per account per day: each one costs from the small
+// daily email budget. People who sign in more often should use an
+// authenticator app or trust their browser (neither uses email).
+const codesPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.loginCodesPerDay });
+const CODES_USED_UP = "You've had a lot of sign-in codes by email today. Please try again tomorrow, or set up an authenticator app on the Account page so you don't need email codes.";
+
+// Site-wide failed sign-ins (credential stuffing from many addresses slips
+// under every per-address limit). Over the hourly threshold, every sign-in
+// answer is slowed by 2 seconds (a timer, no CPU) and admins are emailed
+// once an hour.
+const failedSitewide = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.failedLoginsSiteHour });
+let breakerAlertedAt = 0;
+async function recordFailedLogin(req) {
+  const { allowed, firstBlocked } = failedSitewide.hit("all");
+  if (allowed) return;
+  if (firstBlocked && Date.now() - breakerAlertedAt > 60 * 60_000) {
+    breakerAlertedAt = Date.now();
+    await audit(req, "login.site_breaker", { actorId: null, flagged: true, details: { perHour: config.limits.failedLoginsSiteHour } });
+    await alertOtherAdmins(null, "Many failed sign-ins",
+      `More than ${config.limits.failedLoginsSiteHour} sign-ins failed in the last hour, which usually means password guessing from many addresses. Sign-in is being slowed down automatically.`);
+  }
+}
+const slowIfUnderAttack = () => (failedSitewide.isBlocked("all") ? new Promise(r => setTimeout(r, 2000)) : null);
 
 // "Sign-in paused" emails: at most one a day per account and kind. Otherwise
 // someone could keep an account locked (or just keep hitting it) and turn
@@ -85,7 +116,7 @@ router.get("/signup", withCsrf, (req, res) => {
   res.render("signup.ejs", { error: null, values: {} });
 });
 
-router.post("/signup", limits.signup, limits.signupSite, async (req, res) => {
+router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limits.signupSiteDay, async (req, res) => {
   if (!isOn("signupsOpen")) {
     return res.status(503).render("signup.ejs", { error: "New sign-ups are paused for the moment. Please try again later.", values: {} });
   }
@@ -199,7 +230,11 @@ router.post("/login", limits.login, async (req, res) => {
   const password = typeof req.body.password === "string" ? req.body.password : "";
   delete req.session.pending;
 
-  const fail = () => renderLogin(req, res, { error: LOGIN_FAILED, status: 401 });
+  const fail = async () => {
+    await recordFailedLogin(req);
+    await slowIfUnderAttack();
+    return renderLogin(req, res, { error: LOGIN_FAILED, status: 401 });
+  };
 
   if (!email || !password || password.length > 128 || email.length > 254) {
     await burnPasswordCheck("x", config.pepper);
@@ -209,10 +244,17 @@ router.post("/login", limits.login, async (req, res) => {
   const user = await findByEmail(email);
   if (!user) {
     await burnPasswordCheck(password, config.pepper);
+    // Same database work as a wrong password for a real account (an audit
+    // row), so timing doesn't tell the two apart.
+    await audit(req, "login.failed", { actorId: null, details: { known: false } });
     return fail();
   }
 
-  if (user.locked_until && user.locked_until > new Date()) {
+  // A paused account can still be opened from a browser its owner trusted
+  // earlier (members only). Otherwise anyone who knows an email address could
+  // keep its owner locked out by typing wrong passwords every 15 minutes.
+  const locked = user.locked_until && user.locked_until > new Date();
+  if (locked && !(await isTrustedBrowser(req, user))) {
     await burnPasswordCheck(password, config.pepper);
     await audit(req, "login.while_locked", { actorId: null, targetId: user.user_id });
     return fail();
@@ -235,10 +277,11 @@ router.post("/login", limits.login, async (req, res) => {
         sendInBackground(() => mail.accountLocked(decryptField(user, "email"), decryptField(user, "firstName"), LOCK_MINUTES));
       }
     } else {
-      await audit(req, "login.failed", { actorId: null, targetId: user.user_id });
+      await audit(req, "login.failed", { actorId: null, targetId: user.user_id, details: { known: true } });
     }
     return fail();
   }
+  await slowIfUnderAttack();
 
   // From here the person has proved they know the password, so it is safe
   // to tell them about the state of their own account.
@@ -293,6 +336,9 @@ router.post("/login", limits.login, async (req, res) => {
     return renderLogin(req, res, { error: pausedMessage(minutes), status: 429 });
   }
   const method = user.totp_enabled ? "totp" : "email";
+  if (method === "email" && codesPerDay.isBlocked(user.user_id)) {
+    return renderLogin(req, res, { error: CODES_USED_UP, status: 429 });
+  }
   req.session.pending = {
     userId: user.user_id, method, startedAt: Date.now(), attempts: 0, canTrust: user.role === "member",
   };
@@ -302,6 +348,7 @@ router.post("/login", limits.login, async (req, res) => {
 });
 
 async function sendLoginCode(req, user) {
+  codesPerDay.hit(user.user_id);
   const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
   const codeHash = hashCode(code, config.pepper);
   await db.query(
@@ -441,8 +488,11 @@ router.post("/login/resend", limits.otp, async (req, res) => {
     "SELECT EXTRACT(EPOCH FROM NOW() - created_at) AS age FROM login_otps WHERE user_id = $1",
     [pending.userId],
   );
-  if (rows[0] && Number(rows[0].age) < 60) {
-    return renderLogin(req, res, { error: `Please wait ${Math.ceil(60 - Number(rows[0].age))} seconds before asking for another code.`, status: 429, step: "code" });
+  if (rows[0] && Number(rows[0].age) < RESEND_SECONDS) {
+    return renderLogin(req, res, { error: `Please wait ${Math.ceil(RESEND_SECONDS - Number(rows[0].age))} seconds before asking for another code.`, status: 429, step: "code" });
+  }
+  if (codesPerDay.isBlocked(pending.userId)) {
+    return renderLogin(req, res, { error: CODES_USED_UP, status: 429, step: "code" });
   }
   const user = await findById(pending.userId);
   if (user) await sendLoginCode(req, user);

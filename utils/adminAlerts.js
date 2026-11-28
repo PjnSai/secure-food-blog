@@ -8,7 +8,7 @@ import { mail, sendInBackground } from "./mailer.js";
 
 export async function alertOtherAdmins(exceptUserId, subject, text) {
   const { rows } = await db.query(
-    "SELECT email_enc FROM users WHERE role = 'admin' AND status = 'active' AND user_id <> $1",
+    "SELECT email_enc FROM users WHERE role = 'admin' AND status = 'active' AND ($1::uuid IS NULL OR user_id <> $1)",
     [exceptUserId],
   );
   for (const admin of rows) {

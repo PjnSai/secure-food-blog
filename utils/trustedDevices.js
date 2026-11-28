@@ -95,6 +95,18 @@ export async function useTrustedBrowser(req, res, user) {
   return true;
 }
 
+// True if this browser holds a valid trust cookie for this user. Reads only
+// (the token is not rotated), so it can be checked before the password.
+export async function isTrustedBrowser(req, user) {
+  const token = readCookie(req, TRUST_COOKIE);
+  if (!token || user.role !== "member" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  const { rows } = await db.query(
+    "SELECT 1 FROM trusted_devices WHERE token_hash = $1 AND user_id = $2 AND expires_at > NOW()",
+    [hashToken(token), user.user_id],
+  );
+  return rows.length === 1;
+}
+
 export async function listTrustedBrowsers(req, userId) {
   const token = readCookie(req, TRUST_COOKIE);
   const currentHash = token ? hashToken(token) : null;

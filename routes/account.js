@@ -18,6 +18,8 @@ import { alertOtherAdmins } from "../utils/adminAlerts.js";
 import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser } from "../utils/trustedDevices.js";
 import { isUuid } from "../utils/validation.js";
 import { confirmCurrentPassword } from "../utils/stepUp.js";
+import { RateLimiter } from "../utils/rateLimiter.js";
+import { limit } from "../utils/settings.js";
 
 const router = express.Router();
 router.use(requireAuth, noStore);
@@ -39,12 +41,17 @@ async function renderAccount(req, res, { setup = null, recoveryCodes = null } = 
     "SELECT cardinality(recovery_codes) AS n FROM users WHERE user_id = $1",
     [req.user.user_id],
   );
+  const { rows: [photos] } = await db.query(
+    "SELECT COALESCE(SUM(size_bytes), 0)::float8 AS bytes FROM images WHERE owner_id = $1",
+    [req.user.user_id],
+  );
   res.render("account.ejs", {
     email: maskEmail(decryptField(req.user, "email")),
     totpEnabled: req.user.totp_enabled && !setup,
     replacingApp: Boolean(setup && req.user.totp_enabled),
     sessionCount: rows[0].n,
     recoveryCodesLeft: codes.n,
+    photoStorage: { usedMb: Math.round(photos.bytes / 1024 / 1024 * 10) / 10, maxMb: limit("maxUserImageMb") },
     trustedBrowsers: req.user.role === "member" ? await listTrustedBrowsers(req, req.user.user_id) : [],
     deletionRequestedAt: req.user.deletion_requested_at,
     role: req.user.role,
@@ -73,9 +80,12 @@ router.post("/password", limits.passwordReset, async (req, res) => {
   }
   if (problem) return back(req, res, "error", problem);
 
-  await db.query("UPDATE users SET password_hash = $1 WHERE user_id = $2", [
-    await hashPassword(newPassword, config.pepper), req.user.user_id,
-  ]);
+  // Any reset link still waiting in an inbox stops working too: it was
+  // asked for before this change, possibly by someone else.
+  await db.query(
+    "UPDATE users SET password_hash = $1, reset_token_hash = NULL, reset_expires = NULL WHERE user_id = $2",
+    [await hashPassword(newPassword, config.pepper), req.user.user_id],
+  );
   await revokeSessions(req.user.user_id, req.sessionID); // other devices signed out
   await forgetTrustedBrowsers(req.user.user_id);
   const isAdmin = req.user.role === "admin";
@@ -97,10 +107,12 @@ router.post("/sessions/revoke", limits.write, async (req, res) => {
 
 // ---------------------------------------------------------- authenticator app
 
-// Start setting up an app. Replacing an existing app (e.g. a new phone)
-// needs the password, so an unattended signed-in browser can't swap it.
+// Start setting up an app. Always needs the password: otherwise someone
+// holding a stolen session could add THEIR app (and see the recovery codes)
+// and lock the owner out of their own account.
 router.post("/2fa/start", limits.otp, async (req, res) => {
-  if (req.user.totp_enabled && !(await checkPassword(req))) {
+  if (!(await checkPassword(req))) {
+    await audit(req, "2fa.setup_password_failed", { flagged: true });
     return back(req, res, "error", "Your password was not correct.");
   }
   // The secret stays in the server-side session until the user proves
@@ -134,7 +146,8 @@ router.post("/2fa/confirm", limits.otp, async (req, res) => {
   delete req.session.totpSetup;
   await forgetTrustedBrowsers(req.user.user_id); // sign-in protection changed: trust again from scratch
   const codes = await issueRecoveryCodes(req.user.user_id);
-  await audit(req, "2fa.totp_enabled");
+  await audit(req, "2fa.totp_enabled", { flagged: true });
+  sendInBackground(() => mail.twoFactorEnabled(decryptField(req.user, "email"), decryptField(req.user, "firstName")));
   req.user.totp_enabled = true;
   res.locals.flash = { type: "success", text: "Authenticator app turned on. Save your recovery codes below." };
   return renderAccount(req, res, { recoveryCodes: codes });
@@ -196,14 +209,23 @@ router.post("/trusted/remove-all", limits.write, async (req, res) => {
 
 // ---------------------------------------------------------- deletion request
 
+// Requesting and cancelling deletion notifies admins (it shows on their
+// list), so switching it back and forth is limited per account per day.
+const deletionToggles = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.dailyDeletionToggles });
+const tooManyToggles = (req, res) => back(req, res, "warning",
+  "You've changed your deletion request several times today. Please try again tomorrow.");
+
 router.post("/delete-request", limits.write, async (req, res) => {
+  if (deletionToggles.isBlocked(req.user.user_id)) return tooManyToggles(req, res);
   if (!(await checkPassword(req))) return back(req, res, "error", "Your password was not correct.");
+  deletionToggles.hit(req.user.user_id);
   await db.query("UPDATE users SET deletion_requested_at = NOW() WHERE user_id = $1 AND deletion_requested_at IS NULL", [req.user.user_id]);
   await audit(req, "account.deletion_requested", { flagged: true });
   return back(req, res, "success", "Deletion requested. An admin will delete your account and all your recipes. You can cancel until then.");
 });
 
 router.post("/delete-cancel", limits.write, async (req, res) => {
+  if (!deletionToggles.hit(req.user.user_id).allowed) return tooManyToggles(req, res);
   await db.query("UPDATE users SET deletion_requested_at = NULL WHERE user_id = $1", [req.user.user_id]);
   await audit(req, "account.deletion_cancelled");
   return back(req, res, "success", "Deletion request cancelled.");

@@ -2,16 +2,17 @@
 // person's password again, so an unattended signed-in browser (or a stolen
 // session) can't be used to change security settings.
 //
-// Wrong passwords are counted per account. After 10 wrong guesses in 15
-// minutes, these forms refuse every attempt (even a correct one) until the
-// window ends, so a stolen session can't be used to guess the password.
-// Only wrong guesses count, so normal use never hits the limit.
+// Wrong passwords are counted per account. After stepUpMaxWrong wrong
+// guesses in 15 minutes (utils/limitConfig.js), these forms refuse every
+// attempt (even a correct one) until the window ends, so a stolen session
+// can't be used to guess the password. Only wrong guesses count, so normal
+// use never hits the limit.
 import { config } from "../config.js";
 import { verifyPassword } from "./passwords.js";
 import { RateLimiter } from "./rateLimiter.js";
 import { audit } from "./audit.js";
 
-export const STEP_UP_MAX_WRONG = 10;
+export const STEP_UP_MAX_WRONG = config.limits.stepUpMaxWrong;
 const wrongGuesses = new RateLimiter({ windowMs: 15 * 60_000, max: STEP_UP_MAX_WRONG });
 
 export async function confirmCurrentPassword(req) {
