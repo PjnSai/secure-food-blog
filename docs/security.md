@@ -465,9 +465,13 @@ Node's built-in `crypto` module.
   a PostgreSQL trigram index (`pg_trgm`).
 - A very large distributed denial-of-service attack has to be absorbed in front of
   the app (for example by a CDN), not inside it.
-- Images are checked and metadata-stripped, but not fully re-encoded.
-- Audit log retention needs a scheduled job run by the database owner (the app
-  can't delete from the log by design).
+- Images are checked and their metadata removed (JPEG EXIF/XMP/IPTC/comments,
+  PNG text/EXIF/time chunks, WebP EXIF/XMP), but not fully re-encoded.
+- Free tiers: photos are served from a 64 MB memory cache and a daily byte
+  budget protects the database's monthly transfer; when it is used up a
+  placeholder is shown until midnight UTC. A site visited around the clock will
+  still use up a free database's monthly compute hours; put a CDN in front to
+  cache photos and static files.
 
 ## Abuse controls and resource limits
 
