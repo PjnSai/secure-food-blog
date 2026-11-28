@@ -1,0 +1,95 @@
+# Limits and why they are set where they are
+
+Generated from `utils/limitConfig.js` by `npm run limits-doc`: don't edit by hand.
+
+Every limit has a strict **free-tier** value (the default, used in production by
+`render.yaml`), a **standard** value for paid hosting, and an allowed range.
+Any value can be overridden with an environment variable `LIMIT_<NAME>`
+(for example `LIMIT_DAILY_RECIPES=3`), and the ones marked *admin* can also be
+changed on the admin Settings page. Whatever the source, a value is forced into
+its range, so a typo or a hijacked admin session can't switch a protection off.
+Security-critical limits (sign-in, lock-outs, hashing, sessions) are never
+admin-editable.
+
+Bases: NIST SP 800-63B-4, OWASP ASVS 5, OWASP API Security Top 10 2023 (API4
+unrestricted resource consumption, API6 sensitive business flows), NCSC
+guidance, and the free allowances: Neon 1 GB storage, 100 CU-hours and 5 GB
+transfer a month; Brevo 300 emails a day; Render 512 MB RAM and 0.1 CPU.
+
+When a person reaches a limit they are told plainly and calmly what happened and
+when they can try again (a `Retry-After` header and a short message, keeping what
+they typed where possible). Sign-in and code limits keep the generic failure
+message, so they don't help an attacker.
+
+| Name | What it limits | Free tier | Standard | Range | Admin | Why |
+|---|---|---|---|---|---|---|
+| `dailyRecipes` | New recipes per account per 24 hours | **5** | 20 | 1-20 | yes | A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage. |
+| `dailyComments` | Comments per account per 24 hours | **30** | 100 | 5-100 | yes | 30 is far above normal use but stops comment spam. |
+| `maxRecipesPerUser` | Recipes one account can own in total | **40** | 200 | 5-200 | yes | 40 recipes with photos fits inside one account's 20 MB photo allowance. |
+| `maxOpenReports` | Unreviewed reports one account can have open | **10** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
+| `maxFollowing` | People one account can follow | **200** | 1000 | 20-1000 | yes | Caps feed query cost and follow-spam. |
+| `maxBlocked` | People one account can block | **500** | 1000 | 20-2000 | no | Blocks are cheap rows, but without a cap one account could add thousands a day. |
+| `dailyRecipeEdits` | Recipe edits per account per 24 hours | **30** | 100 | 5-200 | yes | Edits can replace photos; 30 a day allows real editing but not photo churn. |
+| `dailyDeletionToggles` | Account-deletion requests or cancellations per account per 24 hours | **3** | 5 | 1-10 | no | Each request notifies admins; 3 a day allows changing one's mind. |
+| `commentCooldownSec` | Seconds between two comments by one account | **15** | 5 | 2-120 | yes | Slows floods without bothering a person typing replies. |
+| `rateGlobalPerMin` | Requests per minute per address (whole site) | **120** | 300 | 60-600 | no | A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4). |
+| `rateAssetsPerMin` | CSS/JS/logo/photo requests per minute per address | **300** | 600 | 100-1200 | no | CSS/JS are cached for a day; this bounds Render bandwidth from one address. |
+| `ratePhotosPerMin` | Photo requests per minute per address | **60** | 120 | 20-600 | no | A browse page shows 12 photos, so 5 pages a minute stays usable; each uncached photo is a Neon read. |
+| `rateLoginPer15Min` | Sign-in attempts per 15 minutes per address | **10** | 20 | 5-30 | no | Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing. |
+| `rateCodePer15Min` | Code-entry/resend attempts per 15 minutes per address | **10** | 20 | 5-30 | no | Slows 2FA code guessing from one address; per-code and per-account limits also apply. |
+| `rateSignupPerHour` | Sign-ups per hour per address | **3** | 10 | 1-10 | no | Each sign-up costs an email and a password hash on a 0.1 CPU server. |
+| `rateSignupPerDay` | Sign-ups per day per address | **5** | 20 | 1-50 | no | Stops one address creating a stock of accounts slowly. |
+| `rateSignupSiteHour` | Sign-ups per hour for the WHOLE site | **10** | 60 | 5-120 | yes | Each sign-up costs one of ~190 ordinary emails a day (Brevo 300, app budget 250, 60 reserved). |
+| `rateSignupSiteDay` | Sign-ups per day for the WHOLE site (each one costs an email) | **60** | 300 | 10-1000 | yes | Keeps sign-ups inside the daily email budget so sign-in codes always get through. |
+| `rateResetPerHour` | Password-reset requests per hour per address | **5** | 10 | 2-10 | no | Reset emails cost the budget and can be used to flood an inbox. |
+| `rateWritePer10Min` | Posts/follows/reports etc. per 10 minutes per account | **20** | 60 | 10-60 | yes | Follows, comments, reports and deletes: 2 a minute is plenty for a person (API6). |
+| `rateSearchPerMin` | Searches per minute per address | **10** | 60 | 5-60 | yes | Each search scans every recipe (no index yet) and uses database compute hours. |
+| `rateSearchSitePerMin` | Searches per minute for the WHOLE site | **60** | 300 | 20-1000 | yes | Caps total search cost so a distributed bot can't use the month's compute. |
+| `rateUploadPerHour` | Recipe form saves with photos (new or edited) per hour per account | **6** | 30 | 3-30 | yes | Each save can carry 4 photos (4 MB) that are parsed in memory. |
+| `rateNewSession10Min` | New anonymous sessions per 10 minutes per address | **10** | 60 | 5-100 | no | Every new visitor with a form gets a session row; stops bots filling the table. |
+| `rateNewSessionSiteHour` | New anonymous sessions per hour for the WHOLE site | **300** | 2000 | 50-10000 | no | Caps session-table growth from many addresses. |
+| `rateCspReportPerMin` | CSP violation reports per minute per address | **20** | 20 | 5-60 | no | Browsers can send bursts of reports; they need no sign-in, so the limit is low. |
+| `cspRowsPerHour` | CSP violation rows written per hour for the whole site | **50** | 50 | 10-200 | no | Stops CSP reports filling the audit log. |
+| `accountEmailsPerHour` | Account emails (confirm, reset, 'already registered') per email address per hour | **3** | 3 | 1-5 | no | Stops the sign-up and reset forms being used to flood someone's inbox. |
+| `accountEmailsPerDay` | Account emails per email address per day | **6** | 10 | 2-20 | no | Same, over a day. |
+| `loginCodesPerDay` | Emailed sign-in codes per account per day | **10** | 20 | 3-50 | no | Email codes cost the budget; frequent users should use an app or trusted browser. |
+| `codeResendSec` | Seconds before another sign-in code can be sent | **60** | 60 | 30-300 | no | One new code a minute: long enough to stop floods, short enough if mail is slow. |
+| `codeLifetimeMin` | Minutes an emailed sign-in code works | **5** | 5 | 2-10 | no | NIST SP 800-63B-4 recommends short-lived out-of-band codes; 5 minutes allows slow email. |
+| `triesPerCode` | Wrong tries allowed on one emailed code | **5** | 5 | 3-10 | no | A 6-digit code with 5 tries gives a 1 in 200,000 chance per code. |
+| `signInStepMin` | Minutes allowed between the password and the code step | **10** | 10 | 5-15 | no | Time allowed between password and code before starting again. |
+| `stepUpMaxWrong` | Wrong passwords on re-entry forms per 15 minutes per account | **5** | 10 | 3-10 | no | Password re-entry forms are only reached by a signed-in session, so 5 wrong guesses means a stolen session is guessing. |
+| `failedLoginsSiteHour` | Failed sign-ins per hour (whole site) before every sign-in is slowed and admins are told | **300** | 1000 | 50-5000 | no | Credential stuffing from many addresses slips under per-address limits; above 300 an hour sign-in is slowed and admins are told. |
+| `idleMinutesMember` | Minutes of inactivity before a member is signed out | **30** | 30 | 5-60 | no | OWASP session guidance: 15-30 minutes idle for low-risk apps. |
+| `idleMinutesAdmin` | Minutes of inactivity before an admin is signed out | **15** | 15 | 5-30 | no | Admins can do more, so a shorter idle limit (OWASP: high-value sessions 2-5 / 15 minutes). |
+| `absoluteHours` | Hours before every session ends, active or not | **8** | 8 | 1-12 | no | NIST SP 800-63B-4 reauthentication: a session ends after a working day even if active. |
+| `anonymousSessionMin` | Minutes a signed-out visitor's form session lasts | **60** | 60 | 10-120 | no | Signed-out sessions only hold a form token; short-lived so they don't pile up. |
+| `maxFailedLogins` | Wrong passwords before sign-in pauses | **5** | 5 | 3-10 | no | NCSC and NIST: throttle rather than lock permanently; 5 then a pause. |
+| `lockMinutes` | Minutes sign-in pauses after too many wrong passwords | **15** | 15 | 5-60 | no | Long enough to stop guessing, short enough not to lock the owner out for long. |
+| `maxFailedCodes` | Wrong 2FA codes (per account) before code entry pauses | **8** | 10 | 3-10 | no | Per-account code failures across sessions and addresses. |
+| `codeLockMinutes` | Minutes code entry pauses after too many wrong codes | **15** | 15 | 5-60 | no | As for passwords. |
+| `maxCodeStreak` | Consecutive wrong codes before a 24-hour pause (NIST: at most 100) | **30** | 50 | 10-100 | no | NIST SP 800-63B-4 allows at most 100 consecutive failures; 30 then a 24-hour pause. |
+| `maxImageKb` | Largest accepted image, in KB | **1024** | 5120 | 256-5120 | yes | The browser resizes phone photos to under 1 MB before upload; 1 MB keeps photos inside the storage budget. |
+| `maxUserImageMb` | Photos one account can store in total, in MB | **20** | 100 | 1-500 | yes | 20 MB per account means 20 heavy users can't fill the site's photo allowance. |
+| `maxTotalImageMb` | Photos the whole site can store in the database, in MB (free database: 1 GB in all) | **400** | 2000 | 20-20000 | yes | 400 MB is 40% of Neon's 1 GB, leaving room for data, sessions and the audit log. |
+| `maxExtraImages` | Extra photos per recipe (plus one main photo) | **3** | 5 | 0-5 | yes | 1 main + 3 extra photos per recipe. |
+| `maxConcurrentUploads` | Uploads being read at the same time | **2** | 4 | 1-4 | no | Uploads are parsed in memory; 2 at once keeps peak memory a few MB on 512 MB RAM. |
+| `photoCacheMb` | Recently viewed photos kept in memory, in MB (served without the database) | **64** | 128 | 0-512 | no | Popular photos are read from Neon once, not once per visitor (transfer budget). |
+| `photoDbMbPerDay` | Photo data read from the database per day for the whole site, in MB | **120** | 2000 | 10-100000 | yes | Neon free allows 5 GB transfer a month (about 166 MB a day); 120 MB for photos leaves room for pages. |
+| `photoDbMbPerAddressDay` | Photo data read from the database per day for one address, in MB | **15** | 100 | 2-2000 | no | One address can't use the whole day's photo budget. |
+| `hashConcurrency` | Password hashes computed at the same time (0.1 CPU: one at a time) | **1** | 4 | 1-4 | no | scrypt needs 32 MiB and most of a 0.1 CPU; one at a time gives the same throughput with less memory. |
+| `hashQueueMax` | Hashes allowed to wait before the site answers 'busy' | **6** | 40 | 2-100 | no | Beyond this, people are told the site is busy (503) instead of waiting minutes. |
+| `maxBrowsePage` | Deepest results page that can be requested (every paged list) | **50** | 200 | 5-1000 | no | Deep OFFSET pages cost the database; 50 pages of 12 is 600 recipes. |
+| `dbPoolMax` | Database connections the app keeps open | **5** | 10 | 2-20 | no | Neon free allows a limited number of connections; 5 is enough for one small server. |
+| `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **250** | 400 | 20-5000 | no | Brevo free sends 300 a day; stopping at 250 leaves a margin. |
+| `emailReserve` | Part of the budget kept for sign-in codes and security mail | **60** | 60 | 0-1000 | no | 60 kept for sign-in codes and security mail so bots can't stop people signing in. |
+| `auditKeepDays` | Days ordinary audit-log rows are kept (database floor: 30) | **30** | 90 | 30-365 | no | UK GDPR storage limitation: keep ordinary logs no longer than needed (database floor 30 days). |
+| `auditKeepFlaggedDays` | Days flagged audit-log rows are kept (database floor: 90) | **120** | 365 | 90-730 | no | Flagged security events kept longer for investigations (database floor 90 days). |
+| `auditAnonPerMin` | Audit rows per minute from one signed-out address | **30** | 60 | 5-600 | no | Failed or blocked requests from one address can't fill the 1 GB database with log rows. |
+| `auditAnonPerHour` | Audit rows per hour from signed-out visitors (whole site) | **500** | 2000 | 100-20000 | no | Same for many addresses; the excess is counted in one summary row an hour. |
+| `flagAlertCount` | Flagged events in 10 minutes that trigger an admin email | **25** | 25 | 5-500 | no | Many flagged events in 10 minutes usually means an attack; admins are emailed at most hourly. |
+| `healthCheckCacheSec` | Seconds the /healthz database check is reused | **300** | 5 | 5-900 | no | The host's health checks reuse one database check, so they can't keep the database awake. |
+| `settingsRefreshSec` | Seconds before admin-changed settings are re-read (on the next request) | **60** | 60 | 10-600 | no | Admin changes apply within a minute, read on real requests only. |
+| `maintenanceMin` | Minutes between housekeeping runs (on the next request) | **60** | 60 | 10-1440 | no | Hourly clean-up of expired data (data minimisation), run on a real visit. |
+| `formKb` | Largest ordinary form, in KB | **100** | 100 | 20-500 | no | Ordinary forms are short text; larger bodies are refused before parsing. |
+| `headersTimeoutSec` | Seconds a client has to send its request headers (Slowloris) | **20** | 20 | 5-60 | no | Slowloris protection: a client must send its headers promptly. |
+| `requestTimeoutSec` | Seconds a client has to send a whole request | **60** | 60 | 10-300 | no | A whole request must arrive within a minute. |

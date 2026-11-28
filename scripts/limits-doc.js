@@ -1,0 +1,136 @@
+// Writes docs/limits.md from utils/limitConfig.js, with the reason for each
+// value, so the document can never drift from the code. Run: npm run limits-doc
+// A limit without a reason here makes the script fail: every limit must be justified.
+import fs from "node:fs";
+import { resolveLimits } from "../utils/limitConfig.js";
+
+const free = resolveLimits({ DEPLOY_PROFILE: "free-tier" });
+const std = resolveLimits({ DEPLOY_PROFILE: "standard" }).values;
+
+// Bases: NIST SP 800-63B-4 (authentication), OWASP ASVS 5 and API Security
+// Top 10 2023 (API4 resource consumption, API6 business flows), NCSC
+// (password and denial-of-service guidance), and the free-tier allowances:
+// Neon 1 GB storage / 100 CU-hours / 5 GB transfer a month, Brevo 300 emails a
+// day, Render 512 MB RAM / 0.1 CPU.
+const WHY = {
+  dailyRecipes: "A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage.",
+  dailyComments: "30 is far above normal use but stops comment spam.",
+  maxRecipesPerUser: "40 recipes with photos fits inside one account's 20 MB photo allowance.",
+  maxOpenReports: "Stops one account burying admins in reports (admin workload is the scarce resource).",
+  maxFollowing: "Caps feed query cost and follow-spam.",
+  maxBlocked: "Blocks are cheap rows, but without a cap one account could add thousands a day.",
+  dailyRecipeEdits: "Edits can replace photos; 30 a day allows real editing but not photo churn.",
+  dailyDeletionToggles: "Each request notifies admins; 3 a day allows changing one's mind.",
+  commentCooldownSec: "Slows floods without bothering a person typing replies.",
+  rateGlobalPerMin: "A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4).",
+  rateAssetsPerMin: "CSS/JS are cached for a day; this bounds Render bandwidth from one address.",
+  ratePhotosPerMin: "A browse page shows 12 photos, so 5 pages a minute stays usable; each uncached photo is a Neon read.",
+  rateLoginPer15Min: "Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing.",
+  rateCodePer15Min: "Slows 2FA code guessing from one address; per-code and per-account limits also apply.",
+  rateSignupPerHour: "Each sign-up costs an email and a password hash on a 0.1 CPU server.",
+  rateSignupPerDay: "Stops one address creating a stock of accounts slowly.",
+  rateSignupSiteHour: "Each sign-up costs one of ~190 ordinary emails a day (Brevo 300, app budget 250, 60 reserved).",
+  rateSignupSiteDay: "Keeps sign-ups inside the daily email budget so sign-in codes always get through.",
+  rateResetPerHour: "Reset emails cost the budget and can be used to flood an inbox.",
+  rateWritePer10Min: "Follows, comments, reports and deletes: 2 a minute is plenty for a person (API6).",
+  rateSearchPerMin: "Each search scans every recipe (no index yet) and uses database compute hours.",
+  rateSearchSitePerMin: "Caps total search cost so a distributed bot can't use the month's compute.",
+  rateUploadPerHour: "Each save can carry 4 photos (4 MB) that are parsed in memory.",
+  rateNewSession10Min: "Every new visitor with a form gets a session row; stops bots filling the table.",
+  rateNewSessionSiteHour: "Caps session-table growth from many addresses.",
+  rateCspReportPerMin: "Browsers can send bursts of reports; they need no sign-in, so the limit is low.",
+  cspRowsPerHour: "Stops CSP reports filling the audit log.",
+  accountEmailsPerHour: "Stops the sign-up and reset forms being used to flood someone's inbox.",
+  accountEmailsPerDay: "Same, over a day.",
+  loginCodesPerDay: "Email codes cost the budget; frequent users should use an app or trusted browser.",
+  codeResendSec: "One new code a minute: long enough to stop floods, short enough if mail is slow.",
+  codeLifetimeMin: "NIST SP 800-63B-4 recommends short-lived out-of-band codes; 5 minutes allows slow email.",
+  triesPerCode: "A 6-digit code with 5 tries gives a 1 in 200,000 chance per code.",
+  signInStepMin: "Time allowed between password and code before starting again.",
+  stepUpMaxWrong: "Password re-entry forms are only reached by a signed-in session, so 5 wrong guesses means a stolen session is guessing.",
+  failedLoginsSiteHour: "Credential stuffing from many addresses slips under per-address limits; above 300 an hour sign-in is slowed and admins are told.",
+  idleMinutesMember: "OWASP session guidance: 15-30 minutes idle for low-risk apps.",
+  idleMinutesAdmin: "Admins can do more, so a shorter idle limit (OWASP: high-value sessions 2-5 / 15 minutes).",
+  absoluteHours: "NIST SP 800-63B-4 reauthentication: a session ends after a working day even if active.",
+  anonymousSessionMin: "Signed-out sessions only hold a form token; short-lived so they don't pile up.",
+  maxFailedLogins: "NCSC and NIST: throttle rather than lock permanently; 5 then a pause.",
+  lockMinutes: "Long enough to stop guessing, short enough not to lock the owner out for long.",
+  maxFailedCodes: "Per-account code failures across sessions and addresses.",
+  codeLockMinutes: "As for passwords.",
+  maxCodeStreak: "NIST SP 800-63B-4 allows at most 100 consecutive failures; 30 then a 24-hour pause.",
+  maxImageKb: "The browser resizes phone photos to under 1 MB before upload; 1 MB keeps photos inside the storage budget.",
+  maxUserImageMb: "20 MB per account means 20 heavy users can't fill the site's photo allowance.",
+  maxTotalImageMb: "400 MB is 40% of Neon's 1 GB, leaving room for data, sessions and the audit log.",
+  maxExtraImages: "1 main + 3 extra photos per recipe.",
+  maxConcurrentUploads: "Uploads are parsed in memory; 2 at once keeps peak memory a few MB on 512 MB RAM.",
+  photoCacheMb: "Popular photos are read from Neon once, not once per visitor (transfer budget).",
+  photoDbMbPerDay: "Neon free allows 5 GB transfer a month (about 166 MB a day); 120 MB for photos leaves room for pages.",
+  photoDbMbPerAddressDay: "One address can't use the whole day's photo budget.",
+  hashConcurrency: "scrypt needs 32 MiB and most of a 0.1 CPU; one at a time gives the same throughput with less memory.",
+  hashQueueMax: "Beyond this, people are told the site is busy (503) instead of waiting minutes.",
+  maxBrowsePage: "Deep OFFSET pages cost the database; 50 pages of 12 is 600 recipes.",
+  dbPoolMax: "Neon free allows a limited number of connections; 5 is enough for one small server.",
+  emailDailyBudget: "Brevo free sends 300 a day; stopping at 250 leaves a margin.",
+  emailReserve: "60 kept for sign-in codes and security mail so bots can't stop people signing in.",
+  auditKeepDays: "UK GDPR storage limitation: keep ordinary logs no longer than needed (database floor 30 days).",
+  auditKeepFlaggedDays: "Flagged security events kept longer for investigations (database floor 90 days).",
+  auditAnonPerMin: "Failed or blocked requests from one address can't fill the 1 GB database with log rows.",
+  auditAnonPerHour: "Same for many addresses; the excess is counted in one summary row an hour.",
+  flagAlertCount: "Many flagged events in 10 minutes usually means an attack; admins are emailed at most hourly.",
+  healthCheckCacheSec: "The host's health checks reuse one database check, so they can't keep the database awake.",
+  settingsRefreshSec: "Admin changes apply within a minute, read on real requests only.",
+  maintenanceMin: "Hourly clean-up of expired data (data minimisation), run on a real visit.",
+  formKb: "Ordinary forms are short text; larger bodies are refused before parsing.",
+  headersTimeoutSec: "Slowloris protection: a client must send its headers promptly.",
+  requestTimeoutSec: "A whole request must arrive within a minute.",
+};
+
+const missing = Object.keys(free.defs).filter(key => !WHY[key]);
+if (missing.length) {
+  console.error(`No justification for: ${missing.join(", ")}`);
+  process.exit(1);
+}
+
+const rows = Object.entries(free.defs).map(([key, def]) =>
+  `| \`${key}\` | ${def.text} | **${free.values[key]}** | ${std[key]} | ${def.min}-${def.max} | ${def.admin ? "yes" : "no"} | ${WHY[key]} |`);
+
+const doc = `# Limits and why they are set where they are
+
+Generated from \`utils/limitConfig.js\` by \`npm run limits-doc\`: don't edit by hand.
+
+Every limit has a strict **free-tier** value (the default, used in production by
+\`render.yaml\`), a **standard** value for paid hosting, and an allowed range.
+Any value can be overridden with an environment variable \`LIMIT_<NAME>\`
+(for example \`LIMIT_DAILY_RECIPES=3\`), and the ones marked *admin* can also be
+changed on the admin Settings page. Whatever the source, a value is forced into
+its range, so a typo or a hijacked admin session can't switch a protection off.
+Security-critical limits (sign-in, lock-outs, hashing, sessions) are never
+admin-editable.
+
+Bases: NIST SP 800-63B-4, OWASP ASVS 5, OWASP API Security Top 10 2023 (API4
+unrestricted resource consumption, API6 sensitive business flows), NCSC
+guidance, and the free allowances: Neon 1 GB storage, 100 CU-hours and 5 GB
+transfer a month; Brevo 300 emails a day; Render 512 MB RAM and 0.1 CPU.
+
+When a person reaches a limit they are told plainly and calmly what happened and
+when they can try again (a \`Retry-After\` header and a short message, keeping what
+they typed where possible). Sign-in and code limits keep the generic failure
+message, so they don't help an attacker.
+
+| Name | What it limits | Free tier | Standard | Range | Admin | Why |
+|---|---|---|---|---|---|---|
+${rows.join("\n")}
+`;
+
+const target = new URL("../docs/limits.md", import.meta.url);
+if (process.argv.includes("--check")) {
+  const current = fs.existsSync(target) ? fs.readFileSync(target, "utf8").replace(/\r\n/g, "\n") : "";
+  if (current !== doc) {
+    console.error("docs/limits.md is out of date: run npm run limits-doc");
+    process.exit(1);
+  }
+  console.log("docs/limits.md is up to date.");
+} else {
+  fs.writeFileSync(target, doc);
+  console.log(`docs/limits.md written (${rows.length} limits).`);
+}

@@ -60,6 +60,11 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 ## 4. Ongoing (monthly or per release)
 
 - [ ] **Back up the database**. Neon free keeps only a short history (6 hours at the time of writing). Run `BACKUP_DATABASE_URL=<owner string> npm run backup` (needs the PostgreSQL client tools; writes to `backups/`, which git ignores) regularly and keep the file somewhere private. Also keep the four secrets backed up separately: a database backup is useless without them.
+- [ ] **Regions match the privacy notice**: Render service in Frankfurt (`render.yaml` sets it), Neon project in AWS London (eu-west-2). If you choose others, update `views/privacy.ejs`.
+- [ ] **Set `OPERATOR_NAME` and `SECURITY_CONTACT`** on Render (production won't start without them); open `/privacy` and `/terms` and check they're right.
+- [ ] **ICO fee**: run the [ICO self-assessment](https://ico.org.uk/for-organisations/data-protection-fee/self-assessment/) and pay the fee if it says you must.
+- [ ] **Online Safety Act**: complete `docs/legal/online-safety-risk-assessment.md` within three months of launch; review reports regularly.
+- [ ] **Don't keep it awake artificially**: no uptime pingers (they use Neon's 100 free compute hours and break Render's free-tier spirit). The app handles cold starts (see README, Sleeping and waking).
 - [ ] **Apply new migrations before deploying code that needs them**: `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (add `-- --list` to preview). Re-run `db/roles.sql` if a migration adds a table. Make migrations backward compatible so the old code still works for the minutes between steps. Use the owner login only on your PC; never put it in Render.
 - [ ] **Read Dependabot pull requests**; merge only when CI is green.
 - [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").

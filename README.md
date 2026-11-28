@@ -1,12 +1,28 @@
 # Secure Food Blog
 
-A recipe-sharing website built with Node.js, Express, EJS and PostgreSQL, designed
-around security. It started as a group project for the University of East Anglia
-module CMP-6045B *Developing Secure Software* by Shakur Mustafa Omer, Pujan Shahi
-and Stephen Oke Mathew.
+A free recipe-sharing community built with Node.js, Express, EJS and PostgreSQL,
+designed around security and built to run on free hosting (Render, Neon, Brevo)
+without a payment card.
 
-> This version was reworked after the module was submitted and marked. The first
-> commit on `main` is the original group submission.
+It began as a group project for the University of East Anglia module CMP-6045B
+*Developing Secure Software* (Shakur Mustafa Omer, Pujan Shahi, Stephen Oke
+Mathew). This repository is the production version, developed by Pujan Shahi
+after the module: the first commit is the original group submission, and the
+history after it shows how it was hardened for public use.
+
+## What changed since the assessment
+
+| Area | Assessment version | Production version |
+|---|---|---|
+| Hosting | Localhost only | Render + Neon + Brevo free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
+| Abuse controls | None | 70 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
+| Sign-in | Password + email code | Also authenticator apps, recovery codes, trusted browsers, NIST/NCSC password rules, breached-password check, per-account lock-outs |
+| Free-tier resilience | n/a | Photo cache and daily transfer budget, database wake-up retries, a "back soon" page, housekeeping only on real visits |
+| Admin | n/a | Admin area, two-admin approval, append-only audit log, settings page |
+| Legal | n/a | Privacy notice and terms for the UK (UK GDPR, PECR, Online Safety Act), age and terms agreement at sign-up |
+| Tests | 39 unit tests | Unit, functional, security, production-mode, rate-limit and hardening tests, each listed with its purpose in [`docs/testing/test-catalogue.md`](docs/testing/test-catalogue.md) |
+
+Full comparison: [`docs/comparison-with-original.md`](docs/comparison-with-original.md).
 
 ## Features
 
@@ -173,13 +189,25 @@ validated by breaking each defence on purpose and checking the right test fails
 The app is ready to run behind a hosting platform with a managed PostgreSQL
 database and an SMTP provider. Set `NODE_ENV=production`, `APP_BASE_URL` (https),
 `TRUST_PROXY=1`, `DATABASE_URL` (or the `DB_*` values) with `DB_SSL=require`, the
-four secrets and the `SMTP_*` values. In production the app refuses to start
-without HTTPS, database TLS or email settings. `/healthz` reports whether the app
-and database are up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for the free-hosting steps and [`ROADMAP.md`](ROADMAP.md) for what's still to do.
+four secrets, the email settings, `OPERATOR_NAME` and `SECURITY_CONTACT`. In
+production the app refuses to start without HTTPS, database TLS, email settings,
+or the operator name and contact address the privacy notice must show.
+`/healthz` reports whether the app (and, while people are using it, the
+database) is up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for the free-hosting steps and [`ROADMAP.md`](ROADMAP.md) for what's still to do.
 
 ### Limits for free hosting
 
-The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need `db/migrations/004_abuse_controls.sql` and `db/migrations/005_images_in_database.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies the migrations). Recipe photos are stored in the database, limited per account and for the whole site; `npm run import-uploads` copies photos from an older `public/uploads/` folder into it.
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `006_terms_acceptance.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
+
+### Sleeping and waking
+
+Render's free service sleeps after 15 minutes without visitors and takes about a minute to start again (Render shows its own loading page meanwhile). Neon's free database scales to zero after 5 idle minutes. The app is built for this: it starts waking the database as soon as it boots, retries connections to a waking database (only before any SQL is sent, so nothing runs twice), runs housekeeping on real visits rather than timers, and if the database still can't be reached it shows a "back soon" page that retries by itself. Don't use an uptime pinger to keep it awake: it uses up the free compute hours.
+
+### Before going live (UK)
+
+- Set `OPERATOR_NAME` and `SECURITY_CONTACT`; check `/privacy` and `/terms` describe your real setup (Render region Frankfurt, Neon region London).
+- Check whether you must pay the ICO data protection fee with the [ICO self-assessment](https://ico.org.uk/for-organisations/data-protection-fee/self-assessment/).
+- Complete the Online Safety Act illegal-content risk assessment within three months of launch (draft: [`docs/legal/online-safety-risk-assessment.md`](docs/legal/online-safety-risk-assessment.md)) and review it yearly. Recipe photos are stored in the database, limited per account and for the whole site; `npm run import-uploads` copies photos from an older `public/uploads/` folder into it.
 
 ## Project structure
 
@@ -216,5 +244,6 @@ in [`docs/security.md`](docs/security.md#libraries-and-how-they-provide-security
 
 ## Credits
 
-Original group project: Shakur Mustafa Omer, Pujan Shahi, Stephen Oke Mathew.
-Think-aloud testing: Ethan La. Rework and extensions: Pujan Shahi.
+Original group project (UEA, CMP-6045B): Shakur Mustafa Omer, Pujan Shahi,
+Stephen Oke Mathew. Think-aloud testing: Ethan La. Production version: Pujan Shahi.
+Home page photo by Linus Mimietz on Unsplash.

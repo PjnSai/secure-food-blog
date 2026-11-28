@@ -22,7 +22,9 @@
     "backup": "node scripts/backup.js",
     "import-uploads": "node scripts/import-uploads.js",
     "rotate-keys": "node scripts/rotate-keys.js",
-    "reset-link": "node scripts/reset-link.js"
+    "reset-link": "node scripts/reset-link.js",
+    "limits-doc": "node scripts/limits-doc.js",
+    "test-catalogue": "node scripts/test-catalogue.js"
   },
   "author": "Stephen Oke Mathew, Shakur Mustafa Omer, Pujan Shahi",
   "license": "ISC",

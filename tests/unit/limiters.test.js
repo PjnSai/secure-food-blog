@@ -228,3 +228,12 @@ test("WK-01 a database that is waking up is retried (1 s, then 3 s), but a query
     assert.equal(isConnectFailure(err), false);
   }
 });
+
+// ------------------------------------------------------------ documentation stays true
+
+test("DC-01 every limit has a written reason, and docs/limits.md and the test catalogue match the code", async () => {
+  const { execFileSync } = await import("node:child_process");
+  for (const script of ["scripts/limits-doc.js", "scripts/test-catalogue.js"]) {
+    assert.doesNotThrow(() => execFileSync(process.execPath, [script, "--check"], { stdio: "pipe" }), `${script} --check`);
+  }
+});
