@@ -14,15 +14,15 @@ const std = resolveLimits({ DEPLOY_PROFILE: "standard" }).values;
 // day, Render 512 MB RAM / 0.1 CPU.
 const WHY = {
   dailyRecipes: "A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage.",
-  dailyComments: "30 is far above normal use but stops comment spam.",
+  dailyComments: "20 comments a day is far above normal use but stops comment spam (API6).",
   maxRecipesPerUser: "40 recipes with photos fits inside one account's 20 MB photo allowance.",
   maxOpenReports: "Stops one account burying admins in reports (admin workload is the scarce resource).",
   maxFollowing: "Caps feed query cost and follow-spam.",
   maxBlocked: "Blocks are cheap rows, but without a cap one account could add thousands a day.",
-  dailyRecipeEdits: "Edits can replace photos; 30 a day allows real editing but not photo churn.",
+  dailyRecipeEdits: "Edits can replace photos; 20 a day allows real editing but not photo churn.",
   dailyDeletionToggles: "Each request notifies admins; 3 a day allows changing one's mind.",
   commentCooldownSec: "Slows floods without bothering a person typing replies.",
-  rateGlobalPerMin: "A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4).",
+  rateGlobalPerMin: "A page view is one request (assets are counted separately); 60 a minute is one page a second, beyond reading speed (API4).",
   rateAssetsPerMin: "CSS/JS are cached for a day; this bounds Render bandwidth from one address.",
   ratePhotosPerMin: "A browse page shows 12 photos, so 5 pages a minute stays usable; each uncached photo is a Neon read.",
   rateLoginPer15Min: "Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing.",

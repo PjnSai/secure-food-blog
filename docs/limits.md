@@ -24,15 +24,15 @@ message, so they don't help an attacker.
 | Name | What it limits | Free tier | Standard | Range | Admin | Why |
 |---|---|---|---|---|---|---|
 | `dailyRecipes` | New recipes per account per 24 hours | **5** | 20 | 1-20 | yes | A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage. |
-| `dailyComments` | Comments per account per 24 hours | **20** | 100 | 5-100 | yes | 30 is far above normal use but stops comment spam. |
+| `dailyComments` | Comments per account per 24 hours | **20** | 100 | 5-100 | yes | 20 comments a day is far above normal use but stops comment spam (API6). |
 | `maxRecipesPerUser` | Recipes one account can own in total | **40** | 200 | 5-200 | yes | 40 recipes with photos fits inside one account's 20 MB photo allowance. |
 | `maxOpenReports` | Unreviewed reports one account can have open | **5** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
 | `maxFollowing` | People one account can follow | **200** | 1000 | 20-1000 | yes | Caps feed query cost and follow-spam. |
 | `maxBlocked` | People one account can block | **100** | 1000 | 20-2000 | no | Blocks are cheap rows, but without a cap one account could add thousands a day. |
-| `dailyRecipeEdits` | Recipe edits per account per 24 hours | **20** | 100 | 5-200 | yes | Edits can replace photos; 30 a day allows real editing but not photo churn. |
+| `dailyRecipeEdits` | Recipe edits per account per 24 hours | **20** | 100 | 5-200 | yes | Edits can replace photos; 20 a day allows real editing but not photo churn. |
 | `dailyDeletionToggles` | Account-deletion requests or cancellations per account per 24 hours | **3** | 5 | 1-10 | no | Each request notifies admins; 3 a day allows changing one's mind. |
 | `commentCooldownSec` | Seconds between two comments by one account | **15** | 5 | 2-120 | yes | Slows floods without bothering a person typing replies. |
-| `rateGlobalPerMin` | Requests per minute per address (whole site) | **60** | 300 | 60-600 | no | A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4). |
+| `rateGlobalPerMin` | Requests per minute per address (whole site) | **60** | 300 | 60-600 | no | A page view is one request (assets are counted separately); 60 a minute is one page a second, beyond reading speed (API4). |
 | `rateAssetsPerMin` | CSS/JS/logo/photo requests per minute per address | **200** | 600 | 100-1200 | no | CSS/JS are cached for a day; this bounds Render bandwidth from one address. |
 | `ratePhotosPerMin` | Photo requests per minute per address | **60** | 120 | 20-600 | no | A browse page shows 12 photos, so 5 pages a minute stays usable; each uncached photo is a Neon read. |
 | `rateLoginPer15Min` | Sign-in attempts per 15 minutes per address | **8** | 20 | 5-30 | no | Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing. |
