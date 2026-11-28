@@ -24,19 +24,19 @@ message, so they don't help an attacker.
 | Name | What it limits | Free tier | Standard | Range | Admin | Why |
 |---|---|---|---|---|---|---|
 | `dailyRecipes` | New recipes per account per 24 hours | **5** | 20 | 1-20 | yes | A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage. |
-| `dailyComments` | Comments per account per 24 hours | **30** | 100 | 5-100 | yes | 30 is far above normal use but stops comment spam. |
+| `dailyComments` | Comments per account per 24 hours | **20** | 100 | 5-100 | yes | 30 is far above normal use but stops comment spam. |
 | `maxRecipesPerUser` | Recipes one account can own in total | **40** | 200 | 5-200 | yes | 40 recipes with photos fits inside one account's 20 MB photo allowance. |
-| `maxOpenReports` | Unreviewed reports one account can have open | **10** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
+| `maxOpenReports` | Unreviewed reports one account can have open | **5** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
 | `maxFollowing` | People one account can follow | **200** | 1000 | 20-1000 | yes | Caps feed query cost and follow-spam. |
-| `maxBlocked` | People one account can block | **500** | 1000 | 20-2000 | no | Blocks are cheap rows, but without a cap one account could add thousands a day. |
-| `dailyRecipeEdits` | Recipe edits per account per 24 hours | **30** | 100 | 5-200 | yes | Edits can replace photos; 30 a day allows real editing but not photo churn. |
+| `maxBlocked` | People one account can block | **100** | 1000 | 20-2000 | no | Blocks are cheap rows, but without a cap one account could add thousands a day. |
+| `dailyRecipeEdits` | Recipe edits per account per 24 hours | **20** | 100 | 5-200 | yes | Edits can replace photos; 30 a day allows real editing but not photo churn. |
 | `dailyDeletionToggles` | Account-deletion requests or cancellations per account per 24 hours | **3** | 5 | 1-10 | no | Each request notifies admins; 3 a day allows changing one's mind. |
 | `commentCooldownSec` | Seconds between two comments by one account | **15** | 5 | 2-120 | yes | Slows floods without bothering a person typing replies. |
-| `rateGlobalPerMin` | Requests per minute per address (whole site) | **120** | 300 | 60-600 | no | A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4). |
-| `rateAssetsPerMin` | CSS/JS/logo/photo requests per minute per address | **300** | 600 | 100-1200 | no | CSS/JS are cached for a day; this bounds Render bandwidth from one address. |
+| `rateGlobalPerMin` | Requests per minute per address (whole site) | **60** | 300 | 60-600 | no | A page view is one request (assets are counted separately); 120 a minute is two pages a second, far beyond reading speed (API4). |
+| `rateAssetsPerMin` | CSS/JS/logo/photo requests per minute per address | **200** | 600 | 100-1200 | no | CSS/JS are cached for a day; this bounds Render bandwidth from one address. |
 | `ratePhotosPerMin` | Photo requests per minute per address | **60** | 120 | 20-600 | no | A browse page shows 12 photos, so 5 pages a minute stays usable; each uncached photo is a Neon read. |
-| `rateLoginPer15Min` | Sign-in attempts per 15 minutes per address | **10** | 20 | 5-30 | no | Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing. |
-| `rateCodePer15Min` | Code-entry/resend attempts per 15 minutes per address | **10** | 20 | 5-30 | no | Slows 2FA code guessing from one address; per-code and per-account limits also apply. |
+| `rateLoginPer15Min` | Sign-in attempts per 15 minutes per address | **8** | 20 | 5-30 | no | Slows password guessing from one address (NCSC, OWASP ASVS 6.3); per-account lock-outs cover distributed guessing. |
+| `rateCodePer15Min` | Code-entry/resend attempts per 15 minutes per address | **8** | 20 | 5-30 | no | Slows 2FA code guessing from one address; per-code and per-account limits also apply. |
 | `rateSignupPerHour` | Sign-ups per hour per address | **3** | 10 | 1-10 | no | Each sign-up costs an email and a password hash on a 0.1 CPU server. |
 | `rateSignupPerDay` | Sign-ups per day per address | **5** | 20 | 1-50 | no | Stops one address creating a stock of accounts slowly. |
 | `rateSignupSiteHour` | Sign-ups per hour for the WHOLE site | **10** | 60 | 5-120 | yes | Each sign-up costs one of ~190 ordinary emails a day (Brevo 300, app budget 250, 60 reserved). |
@@ -44,7 +44,7 @@ message, so they don't help an attacker.
 | `rateResetPerHour` | Password-reset requests per hour per address | **5** | 10 | 2-10 | no | Reset emails cost the budget and can be used to flood an inbox. |
 | `rateWritePer10Min` | Posts/follows/reports etc. per 10 minutes per account | **20** | 60 | 10-60 | yes | Follows, comments, reports and deletes: 2 a minute is plenty for a person (API6). |
 | `rateSearchPerMin` | Searches per minute per address | **10** | 60 | 5-60 | yes | Each search scans every recipe (no index yet) and uses database compute hours. |
-| `rateSearchSitePerMin` | Searches per minute for the WHOLE site | **60** | 300 | 20-1000 | yes | Caps total search cost so a distributed bot can't use the month's compute. |
+| `rateSearchSitePerMin` | Searches per minute for the WHOLE site | **30** | 300 | 20-1000 | yes | Caps total search cost so a distributed bot can't use the month's compute. |
 | `rateUploadPerHour` | Recipe form saves with photos (new or edited) per hour per account | **6** | 30 | 3-30 | yes | Each save can carry 4 photos (4 MB) that are parsed in memory. |
 | `rateNewSession10Min` | New anonymous sessions per 10 minutes per address | **10** | 60 | 5-100 | no | Every new visitor with a form gets a session row; stops bots filling the table. |
 | `rateNewSessionSiteHour` | New anonymous sessions per hour for the WHOLE site | **300** | 2000 | 50-10000 | no | Caps session-table growth from many addresses. |
@@ -79,6 +79,7 @@ message, so they don't help an attacker.
 | `pageCacheSec` | Seconds a signed-out visitor's page (home, browse, one recipe) is reused from memory (0 = off) | **900** | 900 | 0-3600 | no | 15 minutes is longer than Neon's 5-minute idle time, so a bot re-reading one page can't keep the database awake; any signed-in change empties the cache at once, so content is never stale for readers. |
 | `pageCacheEntries` | Pages kept in the signed-out page cache | **150** | 500 | 20-2000 | no | 150 pages is about 5 MB, small next to Render's 512 MB, and enough for every page a small site has; the cache key is validated, so a bot can't add more. |
 | `anonPagesPerDay` | Signed-out page views built from the database per day for the WHOLE site (cached pages are free) | **3000** | 30000 | 200-200000 | yes | 3,000 uncached signed-out views a day is about 60 MB of Neon transfer (inside the ~166 MB a day) and far above real use for a portfolio site; the rest get a calm 'busy today' page. |
+| `anonPagesPerAddressDay` | Signed-out page views built from the database per day for ONE address (stops one visitor using the whole site budget) | **150** | 1000 | 20-5000 | yes | One address can use at most 5% of the site's daily budget, so a single bot or person cannot make the page unavailable for everyone else (API4, API6). 150 pages is far above real browsing; the address then gets a friendly 'taking a break' page until midnight UTC. |
 | `anonAwakeMinutesPerDay` | Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake | **240** | 1440 | 30-1440 | yes | 4 hours a day is 30% of Neon's ~400 awake hours a month, leaving the rest for members, sign-in, photos and admin; counts 5-minute slots, which is what compute hours really measure. |
 | `hashConcurrency` | Password hashes computed at the same time (0.1 CPU: one at a time) | **1** | 4 | 1-4 | no | scrypt needs 32 MiB and most of a 0.1 CPU; one at a time gives the same throughput with less memory. |
 | `hashQueueMax` | Hashes allowed to wait before the site answers 'busy' | **6** | 40 | 2-100 | no | Beyond this, people are told the site is busy (503) instead of waiting minutes. |

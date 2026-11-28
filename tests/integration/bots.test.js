@@ -270,3 +270,21 @@ test("BT-18 when an admin switches sign-ups off, cached pages stop showing the S
   assert.equal(hit(after), false, "the admin's change emptied the cache");
   assert.doesNotMatch(after.text, /href="\/signup"/);
 }));
+
+test("BT-21 one address that uses its own daily allowance is paused alone: it gets a friendly 429, the site budget keeps room, members and sign-in still work", async () => {
+  config.limits.anonPagesPerAddressDay = 3; // the smallest allowed is 20; set directly to keep the test short
+  const member = await createUser();
+  const signedIn = client();
+  await signedIn.login(member);
+  for (let i = 0; i < 3; i++) assert.equal((await client().get("/browse")).status, 200, `view ${i + 1}`);
+  const refused = await client().get("/browse");
+  assert.equal(refused.status, 429);
+  assert.match(refused.text, /Taking a break/);
+  assert.match(refused.text, /midnight UTC/);
+  assert.ok(Number(refused.headers.get("retry-after")) > 0);
+  assert.equal(refused.headers.get("cache-control"), "no-store");
+  assert.equal(anonymousBudgetStats().views, 3, "the refused views were not counted against the whole site");
+  assert.ok(anonymousBudgetStats().views < config.limits.anonPagesPerDay, "the site-wide budget still has room for everyone else");
+  assert.equal((await client().get("/login")).status, 200, "sign-in is never paused");
+  assert.equal((await signedIn.get("/browse")).status, 200, "a signed-in member is unaffected");
+});

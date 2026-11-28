@@ -133,3 +133,77 @@ test("RT-10 a flood is logged once per limiter and window, not once per request"
   }
   assert.equal(n, 1);
 });
+
+// ------------------------------------------------------- route inventory
+// RT-01..RT-10 call real routes. These two read the route table itself, so a
+// route added later without a limit, or a limiter quietly dropped from a
+// route, fails a test even if nobody wrote a request for it.
+
+const { default: app } = await import("../../index.js");
+
+function routeTable() {
+  const rows = [];
+  const walk = layers => {
+    for (const layer of layers) {
+      if (layer.route) rows.push({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.map(s => s.handle) });
+      else if (layer.handle?.stack) walk(layer.handle.stack);
+    }
+  };
+  walk(app.router.stack);
+  return rows;
+}
+const appLevel = () => app.router.stack.map(l => l.handle).filter(Boolean);
+
+// Routes that change nothing and need no limit of their own (the site-wide
+// limiter still applies to them).
+const POST_WITHOUT_OWN_LIMIT = new Set(["/logout"]);
+
+test("RT-11 every state-changing route has its own rate limiter, and only POST is used", () => {
+  const rows = routeTable();
+  assert.ok(rows.length > 60, "the route table was read");
+  const unlimited = [];
+  for (const r of rows) {
+    const changes = r.methods.filter(m => m !== "get" && m !== "head");
+    if (!changes.length) continue;
+    assert.deepEqual(changes, ["post"], `${r.path}: state changes must use POST (CSRF and Origin checks are built for it)`);
+    if (POST_WITHOUT_OWN_LIMIT.has(r.path)) continue;
+    if (!r.handlers.some(h => h.limiter)) unlimited.push(r.path);
+  }
+  assert.deepEqual(unlimited, [], "these POST routes have no limiter");
+});
+
+test("RT-12 every limiter in limits.* is wired in somewhere, and the sign-up path has all four of its limiters", () => {
+  const used = new Set();
+  for (const handler of [...appLevel(), ...routeTable().flatMap(r => r.handlers)]) {
+    if (handler.limiter) used.add(handler.limiter);
+  }
+  const wrapped = [];
+  for (const [name, middleware] of Object.entries(limits)) if (!used.has(middleware.limiter)) wrapped.push(name);
+  // Some limiters are reached through a wrapper function (search is chosen at run time);
+  // those are proven by their own route test. Only these may be missing here.
+  const ALLOWED_VIA_WRAPPER = new Set(["search", "searchSite", "newSession", "newSessionSite"]); // RT-05, RT-06, RT-13, RT-14
+  assert.deepEqual(wrapped.filter(n => !ALLOWED_VIA_WRAPPER.has(n)), [], "limiters defined but never attached to a route");
+
+  const signup = routeTable().find(r => r.path === "/signup" && r.methods.includes("post"));
+  const signupLimiters = new Set(signup.handlers.filter(h => h.limiter).map(h => h.limiter));
+  for (const name of ["signup", "signupDay", "signupSite", "signupSiteDay"]) {
+    assert.ok(signupLimiters.has(limits[name].limiter), `POST /signup uses limits.${name}`);
+  }
+});
+
+// The site-wide limiters count every address together. A single test address
+// would hit its own per-address limit first, so these fill the shared counter
+// the way many different addresses would, then use a fresh visitor.
+test("RT-13 site-wide search limit refuses a fresh visitor once the whole site has searched too much", async () => {
+  for (let i = 0; i < L.rateSearchSitePerMin; i++) assert.equal(limits.searchSite.limiter.hit("search-site:all").allowed, true);
+  const res = await client().get("/browse?q=soup");
+  assert.equal(res.status, 429, "a visitor who has searched nothing is still refused");
+  assert.equal((await client().get("/browse")).status, 200, "browsing without a search still works");
+});
+
+test("RT-14 site-wide new-session limit refuses a fresh visitor once the whole site has made too many", async () => {
+  for (let i = 0; i < L.rateNewSessionSiteHour; i++) assert.equal(limits.newSessionSite.limiter.hit("new-session-site:all").allowed, true);
+  const res = await client().get("/login");
+  assert.equal(res.status, 429);
+  assert.equal((await db.query(`SELECT COUNT(*)::int AS n FROM "session"`)).rows[0].n, 0, "no session row was created");
+});

@@ -24,6 +24,10 @@ let day = -1;
 let views = 0;
 const slots = new Set();
 let reportedToday = false;
+// Views per address today. Capped so a flood of addresses cannot grow it
+// without limit; when full, new addresses are refused (fail closed).
+const MAX_ADDRESSES = 20_000;
+const perAddress = new Map();
 
 export function secondsToReset(now = Date.now()) {
   return Math.max(1, Math.ceil((DAY_MS - (now % DAY_MS)) / 1000));
@@ -32,14 +36,25 @@ export function secondsToReset(now = Date.now()) {
 function rollOver(now) {
   const today = Math.floor(now / DAY_MS);
   if (today === day) return;
-  day = today; views = 0; slots.clear(); reportedToday = false;
+  day = today; views = 0; slots.clear(); reportedToday = false; perAddress.clear();
 }
 
 // Asks for one more database-built page. Returns { ok: true } (and counts it),
 // or { ok: false, retryAfter, reason, first } when today's budget is used up.
 // `first` is true only for the first refusal of the day, so it is reported once.
-export function takeAnonymousView({ maxViews, maxAwakeMinutes, now = Date.now() }) {
+// With `address` and `maxPerAddress`, one address may only use that many of
+// the day's views, so a single visitor cannot use up the whole site's budget.
+// A refusal for the address alone has reason "address" and is never reported
+// as the site-wide "first" refusal.
+export function takeAnonymousView({ maxViews, maxAwakeMinutes, address = null, maxPerAddress = Infinity, now = Date.now() }) {
   rollOver(now);
+  if (address !== null) {
+    const used = perAddress.get(address);
+    const full = used === undefined && perAddress.size >= MAX_ADDRESSES;
+    if (full || (used ?? 0) >= maxPerAddress) {
+      return { ok: false, reason: "address", first: false, retryAfter: secondsToReset(now) };
+    }
+  }
   const slot = Math.floor((now % DAY_MS) / SLOT_MS);
   const maxSlots = Math.max(1, Math.floor(maxAwakeMinutes / 5));
   let reason = null;
@@ -52,6 +67,7 @@ export function takeAnonymousView({ maxViews, maxAwakeMinutes, now = Date.now() 
   }
   views += 1;
   slots.add(slot);
+  if (address !== null) perAddress.set(address, (perAddress.get(address) ?? 0) + 1);
   return { ok: true };
 }
 
@@ -60,5 +76,5 @@ export function anonymousBudgetStats() {
 }
 
 export function resetAnonymousBudget() {
-  day = -1; views = 0; slots.clear(); reportedToday = false;
+  day = -1; views = 0; slots.clear(); reportedToday = false; perAddress.clear();
 }

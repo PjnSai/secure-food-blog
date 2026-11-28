@@ -79,6 +79,7 @@
         <form action="/admin/users/<%= target.user_id %>/reset-2fa" method="POST" data-confirm="Remove @<%= target.handle %>'s authenticator app?">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
           <%- reasonField("reset-reason") %>
+          <%- passwordField("reset-pw") %>
           <button class="btn btn-secondary" type="submit">Remove authenticator app</button>
         </form>
       </section>
@@ -129,7 +130,7 @@
           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
           <%- reasonField("delete-reason") %>
           <div class="field"><label for="confirmHandle">Type <span class="mono"><%= target.handle %></span> to confirm</label><input id="confirmHandle" type="text" name="confirmHandle" autocomplete="off" required></div>
-          <% if (target.role === "admin") { %><%- passwordField("delete-pw") %><% } %>
+          <%- passwordField("delete-pw") %>
           <button class="btn btn-danger" type="submit"><%= target.role === "admin" ? "Request deletion" : "Delete account" %></button>
         </form>
       <% } %>

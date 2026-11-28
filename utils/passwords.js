@@ -13,14 +13,15 @@ const scrypt = promisify(crypto.scrypt);
 // what makes scrypt expensive to attack with GPUs or custom hardware.
 export const SCRYPT = { N: 2 ** 15, r: 8, p: 3, keyLength: 32, saltBytes: 16 };
 // Password rules follow NIST SP 800-63B-4 and NCSC guidance:
-// - minimum 8 characters, allowed because every sign-in also needs a second
-//   factor (NIST requires 15 only for passwords used on their own);
+// - minimum 12 characters. NIST SP 800-63B-4 allows 8 only when a second
+//   factor is always required, and a trusted browser can sign in with the
+//   password alone, so the stricter figure applies (NCSC: length over rules);
 // - long passwords allowed (NIST: at least 64), any characters including
 //   spaces and emoji, no composition rules ("must include a symbol");
 // - blocked if found in data breaches or if it is a context-specific word
 //   such as the site name or the person's own name/email;
 // - never expire, pasting and password managers allowed.
-export const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 128; // limits hashing work per request (DoS)
 
 // Unicode normalisation (NFC, as NIST recommends) so the same password typed

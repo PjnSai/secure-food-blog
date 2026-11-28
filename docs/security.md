@@ -148,7 +148,7 @@ logged **once per window**, so a flood can't turn into a flood of database write
 | Sign up | 10 an hour per address | Fake accounts; unconfirmed accounts are deleted after 7 days |
 | Forgot password, reset form, change password | 10 an hour per address | Email flooding and guessing |
 | Emails to one address (reset, "already registered") | 3 an hour | Using the site to flood someone's inbox |
-| Password re-entry (Account and admin pages) | 10 wrong passwords per 15 minutes **per account** | Someone with a stolen session can't guess the password; counts only wrong guesses, so normal use never hits it |
+| Password re-entry (Account and admin pages) | 5 wrong passwords per 15 minutes (10 on the standard profile) **per account** | Someone with a stolen session can't guess the password; counts only wrong guesses (a right password with a wrong authenticator code, when turning two-factor off, counts too), so normal use never hits it |
 | Search | 60 a minute per address | Each search scans titles, descriptions and ingredients |
 | Posting, following, blocking, reporting, deleting, admin actions | 60 per 10 minutes per account | Spam and scripted actions |
 | Uploading recipes | 30 an hour per account | Database space and processing |
@@ -169,7 +169,7 @@ layers, each cheaper than the one after it:
 | Ask nicely | `robots.txt` is `Disallow: /` and every response (pages, files, errors) carries `X-Robots-Tag: noindex, nofollow, noarchive, noimageindex`. `ALLOW_INDEXING=1` reverses both. | `middleware/botControl.js`, `middleware/securityHeaders.js` |
 | Refuse the honest bots | A plain 403, before sessions, limits or the database, for crawlers that name themselves: AI-training and AI-search crawlers, SEO crawlers, scraping libraries, and search engines while indexing is off. Link-preview fetchers (LinkedIn, Slack, WhatsApp) are not listed. `/robots.txt`, `/healthz` and `security.txt` stay readable. The lists are in `utils/crawlers.js`. | `middleware/botControl.js` |
 | Serve from memory | Home, browse (without a search) and recipe pages for visitors with no cookie from this site are kept for 15 minutes (`pageCacheSec`) and served without a database query, session lookup or settings read, so repeat visits and bots re-reading pages let the database sleep. The cache key is built from validated values only (a bot can't create endless variants), holds at most `pageCacheEntries` pages, and is emptied whenever a signed-in person successfully changes something. Only signed-in requests can empty it. | `middleware/pageCache.js` |
-| Daily budget | Signed-out visits to the public pages that must be built from the database count against `anonPagesPerDay` and `anonAwakeMinutesPerDay` (5-minute slots in which the database was needed). When either is used up, those visitors get a calm 503 "Busy today" page with `Retry-After` until midnight UTC. Members, sign-in and sign-up pages, and cached pages are never refused, so an admin can always get in. The first refusal each day is written once to the audit log (flagged). | `utils/anonymousBudget.js`, `middleware/botControl.js` |
+| Daily budget | Signed-out visits to the public pages that must be built from the database count against `anonPagesPerDay` and `anonAwakeMinutesPerDay` (5-minute slots in which the database was needed). When either is used up, those visitors get a calm 503 "Busy today" page with `Retry-After` until midnight UTC. Members, sign-in and sign-up pages, and cached pages are never refused, so an admin can always get in. The first refusal each day is written once to the audit log (flagged). One address can use only `anonPagesPerAddressDay` of those views (150 on the free tier); after that it alone gets a friendly 429 "Taking a break" page until midnight UTC, so a single bot cannot use up the whole site's budget. | `utils/anonymousBudget.js`, `middleware/botControl.js` |
 
 What this does not do. A User-Agent is typed by the client, so a hostile bot can
 claim to be a browser; the cache and the daily budget are what protect the quota
@@ -198,7 +198,7 @@ across several servers.
 | Photos | 5 MB each (1 MB on the free-tier profile), 1 main + 5 extra; stored in the database, at most 20 MB per account and 400 MB for the whole site on the free-tier profile (100 MB and 2 GB on standard), so uploads can't fill a small database; type read from the file's bytes; at most 12,000 pixels a side and 50 megapixels (stops "pixel flood" images that freeze viewers' browsers) |
 | Uploads in memory | At most 4 upload forms read at once; others get "busy, try again" (503) so memory use stays bounded |
 | Text fields | Title 200, description 2,000, up to 60 ingredients of 300 and 40 steps of 1,500, comment 1,000, report reason 500, search 100 characters |
-| Passwords | 8 to 128 characters (longer input is refused before hashing, so it can't be used to make the server work hard) |
+| Passwords | 12 to 128 characters (longer input is refused before hashing, so it can't be used to make the server work hard) |
 | Trusted browsers | 10 per account (oldest removed) |
 | Page numbers | 1 to 1,000 |
 
@@ -230,7 +230,7 @@ across several servers.
 
 - You can't report your own content, and the same open report isn't stored twice.
 - Comments can be turned off per recipe; blocking stops comments, follows and viewing both ways.
-- Deleting an account, removing someone's authenticator app and admin changes need a typed confirmation, a reason or the admin's password.
+- Deleting an account, removing someone's authenticator app and admin changes need a typed confirmation, a reason and the admin's password (including when an admin deletes an ordinary member or resets their authenticator app, so an unattended admin browser cannot do either).
 - Admin email lookups only match an exact address (no browsing of emails) and every lookup is recorded.
 - Recipe photos are checked before the upload is read for ownership and daily limits, so files are never buffered for a request that will be refused.
 
@@ -285,7 +285,7 @@ Stored as `scrypt$N$r$p$salt$hash`, using Node's built-in `crypto.scrypt`.
 
 | Rule | Why |
 |---|---|
-| At least 8 characters, up to 128 | NIST allows 8 when a second factor is always required (15 only for password-only sign-in); allows long passphrases |
+| At least 12 characters, up to 128 | NIST allows 8 only when a second factor is always required; a trusted browser can sign in with the password alone, so the stricter 12 is used (NCSC: length over complexity); long passphrases allowed |
 | Any characters, including spaces, accents and emoji; Unicode normalised (NFC) before hashing | NIST: accept all characters and normalise so the same password always matches |
 | No composition rules ("must include a symbol") | NIST forbids them; NCSC says they push people to predictable patterns |
 | Rejected if found in data breaches (Have I Been Pwned, k-anonymity, fails closed) | NIST blocklist and NCSC deny list |

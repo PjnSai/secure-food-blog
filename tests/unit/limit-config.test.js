@@ -72,3 +72,70 @@ test("LC-08 photo storage limits: per account fits inside the site cap, both adj
   assert.ok(ADMIN_EDITABLE.includes("maxUserImageMb") && ADMIN_EDITABLE.includes("maxTotalImageMb"));
   assert.equal(clampLimit("maxTotalImageMb", 1), resolveLimits({}).defs.maxTotalImageMb.min, "can't be set so low that uploads silently stop");
 });
+
+// The free-tier values are the strict ones. Other tests read limits from the
+// config, so they would still pass if someone loosened a value; this test
+// pins ceilings so that loosening a limit is a visible, deliberate change
+// (edit the number here in the same commit and say why).
+const FREE_TIER_CEILINGS = {
+  dailyRecipes: 5,
+  dailyComments: 20,
+  maxRecipesPerUser: 40,
+  maxOpenReports: 5,
+  maxFollowing: 200,
+  maxBlocked: 100,
+  dailyRecipeEdits: 20,
+  dailyDeletionToggles: 3,
+  rateGlobalPerMin: 60,
+  rateAssetsPerMin: 200,
+  ratePhotosPerMin: 60,
+  rateLoginPer15Min: 8,
+  rateCodePer15Min: 8,
+  rateSignupPerHour: 3,
+  rateSignupPerDay: 5,
+  rateSignupSiteHour: 10,
+  rateSignupSiteDay: 60,
+  rateResetPerHour: 5,
+  rateWritePer10Min: 20,
+  rateSearchPerMin: 10,
+  rateSearchSitePerMin: 30,
+  rateUploadPerHour: 6,
+  rateNewSession10Min: 10,
+  rateNewSessionSiteHour: 300,
+  rateCspReportPerMin: 20,
+  cspRowsPerHour: 50,
+  accountEmailsPerHour: 3,
+  accountEmailsPerDay: 6,
+  loginCodesPerDay: 10,
+  triesPerCode: 5,
+  stepUpMaxWrong: 5,
+  failedLoginsSiteHour: 300,
+  anonymousSessionMin: 60,
+  maxFailedLogins: 5,
+  maxFailedCodes: 8,
+  maxCodeStreak: 30,
+  maxImageKb: 1024,
+  maxUserImageMb: 20,
+  maxTotalImageMb: 400,
+  maxExtraImages: 3,
+  maxConcurrentUploads: 2,
+  photoCacheMb: 64,
+  photoDbMbPerDay: 120,
+  photoDbMbPerAddressDay: 15,
+  anonPagesPerDay: 3000,
+  anonPagesPerAddressDay: 150,
+  anonAwakeMinutesPerDay: 240,
+  hashConcurrency: 1,
+  hashQueueMax: 6,
+  maxBrowsePage: 50,
+  emailDailyBudget: 250,
+  emailReserve: 60
+};
+
+test("LC-20 no abuse-related free-tier limit is looser than its pinned ceiling", () => {
+  const free = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
+  for (const [key, ceiling] of Object.entries(FREE_TIER_CEILINGS)) {
+    assert.ok(key in free, `${key} still exists`);
+    assert.ok(free[key] <= ceiling, `${key} is ${free[key]}, ceiling ${ceiling}`);
+  }
+});

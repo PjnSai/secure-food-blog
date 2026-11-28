@@ -74,7 +74,7 @@ test("FT-02 sign-up validation explains what's wrong", async () => {
   const base = { _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email: "x@example.test" };
   const short = await c.post("/signup", { ...base, password: "short", passwordConfirm: "short" });
   assert.equal(short.status, 400);
-  assert.match(short.text, /at least 8 characters/);
+  assert.match(short.text, /at least 12 characters/);
   const siteName = await c.post("/signup", { ...base, password: "Secure Food Blog", passwordConfirm: "Secure Food Blog" });
   assert.match(siteName.text, /too easy to guess/);
   const mismatch = await c.post("/signup", { ...base, password: PASSWORD, passwordConfirm: `${PASSWORD}!` });
@@ -433,10 +433,19 @@ test("FT-20 request account deletion, cancel, request again; an admin deletes th
   await a.login(admin);
   assert.match((await a.get("/admin/users?filter=deletion")).text, new RegExp(user.handle));
   await a.get(`/admin/users/${user.user_id}`);
-  const wrongHandle = await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: "wrong" });
+  const wrongHandle = await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: "wrong", currentPassword: admin.password });
   assert.equal(wrongHandle.status, 303);
   assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 1);
-  await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: user.handle });
+  const noPassword = await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: user.handle });
+  assert.equal(noPassword.status, 303);
+  assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 1, "no admin password: nothing is deleted");
+  await a.get(`/admin/users/${user.user_id}`);
+  const wrongPassword = await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: user.handle, currentPassword: "not-the-password-1" });
+  assert.equal(wrongPassword.status, 303);
+  assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 1, "wrong admin password: nothing is deleted");
+  assert.ok((await db.query("SELECT 1 FROM audit_log WHERE action = 'admin.step_up_failed' AND flagged")).rows.length >= 1, "failed step-up is flagged");
+  await a.get(`/admin/users/${user.user_id}`);
+  await a.post(`/admin/users/${user.user_id}/delete`, { _csrf: a.csrf(), reason: "User asked", confirmHandle: user.handle, currentPassword: admin.password });
   assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1", [user.user_id])).rows.length, 0);
   assert.equal((await db.query("SELECT 1 FROM recipes")).rows.length, 0);
   assert.equal((await c.get("/account")).status, 302, "the deleted user is signed out");
@@ -599,12 +608,14 @@ test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", 
   assert.equal((await db.query("SELECT 1 FROM login_otps")).rows.length, 0);
 });
 
-test("FT-29 an 8-character password is accepted (NIST minimum with two-factor sign-in)", async () => {
+test("FT-29 the password minimum is 12: 11 characters is refused, 12 is accepted", async () => {
   const c = client();
   await c.get("/signup");
-  const res = await c.post("/signup", {
-    _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password: "tide-owl", passwordConfirm: "tide-owl", agree: "on",
-  });
+  const form = password => ({ _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password, passwordConfirm: password, agree: "on" });
+  const tooShort = await c.post("/signup", form("tide-owl-42"));
+  assert.equal(tooShort.status, 400);
+  assert.match(tooShort.text, /at least 12 characters/);
+  const res = await c.post("/signup", form("tide-owl-421"));
   assert.match(res.text, /Check your email/);
 });
 
@@ -657,6 +668,9 @@ test("FT-31 admin removes a member's authenticator app when they've lost everyth
   await a.login(admin);
   await a.get(`/admin/users/${member.user_id}`);
   await a.post(`/admin/users/${member.user_id}/reset-2fa`, { _csrf: a.csrf(), reason: "Lost phone, confirmed by email" });
+  assert.equal((await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [member.user_id])).rows[0].totp_enabled, true, "no admin password: 2FA is not removed");
+  await a.get(`/admin/users/${member.user_id}`);
+  await a.post(`/admin/users/${member.user_id}/reset-2fa`, { _csrf: a.csrf(), reason: "Lost phone, confirmed by email", currentPassword: admin.password });
   const row = (await db.query("SELECT totp_enabled, totp_secret_enc FROM users WHERE user_id = $1", [member.user_id])).rows[0];
   assert.equal(row.totp_enabled, false);
   assert.equal(row.totp_secret_enc, null);

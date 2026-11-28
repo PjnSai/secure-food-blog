@@ -28,7 +28,7 @@ page lists what changed, why, and where to find it.
 | Area | Original | Now |
 |---|---|---|
 | Password hashing | `bcrypt(password + pepper)`, cost 10. bcrypt ignores input past 72 bytes, so the pepper was dropped for long passwords. | `scrypt(HMAC-SHA256(pepper, password))` with a random salt (OWASP settings), Node's built-in crypto, settings stored with each hash so they can be raised later. |
-| Password rules | 8+ characters with upper, lower and a number. | NIST SP 800-63B-4 / NCSC: 8+ characters (second factor always required), no composition rules, any characters, breached and context-word blocklist, show-password buttons. |
+| Password rules | 8+ characters with upper, lower and a number. | NIST SP 800-63B-4 / NCSC: 12+ characters (the original's 8 is only allowed when a second factor is always required, and trusted browsers can skip it), no composition rules, any characters, breached and context-word blocklist, show-password buttons. |
 | Encryption | AES-256-GCM (code adapted from Stack Overflow) on names, email, phone. Email lookups decrypted every row; the UNIQUE constraint on email did nothing. | AES-256-GCM with column binding; keyed blind index for one-query email lookups and a working unique constraint; phone number no longer collected. |
 | Second factor | Email code (hashed, 5 attempts). | Email code, or an authenticator app written from RFC 6238 (tested against the RFC's own vectors), recovery codes, optional 14-day trusted browser for members. |
 | Lockout | Permanent after 6 failures (anyone could lock anyone out). | 15-minute pause after 5 failures, owner emailed; per-IP limits. |

@@ -69,6 +69,7 @@ const WHY = {
   pageCacheSec: "15 minutes is longer than Neon's 5-minute idle time, so a bot re-reading one page can't keep the database awake; any signed-in change empties the cache at once, so content is never stale for readers.",
   pageCacheEntries: "150 pages is about 5 MB, small next to Render's 512 MB, and enough for every page a small site has; the cache key is validated, so a bot can't add more.",
   anonPagesPerDay: "3,000 uncached signed-out views a day is about 60 MB of Neon transfer (inside the ~166 MB a day) and far above real use for a portfolio site; the rest get a calm 'busy today' page.",
+  anonPagesPerAddressDay: "One address can use at most 5% of the site's daily budget, so a single bot or person cannot make the page unavailable for everyone else (API4, API6). 150 pages is far above real browsing; the address then gets a friendly 'taking a break' page until midnight UTC.",
   anonAwakeMinutesPerDay: "4 hours a day is 30% of Neon's ~400 awake hours a month, leaving the rest for members, sign-in, photos and admin; counts 5-minute slots, which is what compute hours really measure.",
   hashConcurrency: "scrypt needs 32 MiB and most of a 0.1 CPU; one at a time gives the same throughput with less memory.",
   hashQueueMax: "Beyond this, people are told the site is busy (503) instead of waiting minutes.",

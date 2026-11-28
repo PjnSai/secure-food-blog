@@ -17,7 +17,7 @@ import { setFlash } from "../utils/flash.js";
 import { alertOtherAdmins } from "../utils/adminAlerts.js";
 import { listTrustedBrowsers, forgetTrustedBrowsers, forgetTrustedBrowser } from "../utils/trustedDevices.js";
 import { isUuid } from "../utils/validation.js";
-import { confirmCurrentPassword } from "../utils/stepUp.js";
+import { confirmCurrentPassword, countWrongFactor } from "../utils/stepUp.js";
 import { RateLimiter } from "../utils/rateLimiter.js";
 import { limit } from "../utils/settings.js";
 
@@ -180,6 +180,7 @@ router.post("/2fa/disable", limits.otp, async (req, res) => {
     factorOk = verifyTotp(secret, String(req.body.code ?? ""), { lastUsedStep: lastStep }) !== null;
   }
   if (!passwordOk || !factorOk) {
+    if (passwordOk) await countWrongFactor(req); // a wrong password is already counted by checkPassword
     await audit(req, "2fa.disable_failed", { flagged: true });
     return back(req, res, "error", "Password or code incorrect. Your authenticator app is still on.");
   }

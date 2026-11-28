@@ -116,7 +116,7 @@ CREATE INDEX reports_reporter_idx ON reports (reporter_id) WHERE status = 'open'
 -- One open report per person per item stops report spamming.
 CREATE UNIQUE INDEX reports_one_open_idx ON reports (reporter_id, target_type, target_id) WHERE status = 'open';
 
--- One pending email OTP per user. Only a bcrypt hash of the code is stored.
+-- One pending email OTP per user. Only a keyed hash (HMAC-SHA256 with the pepper) of the code is stored.
 CREATE TABLE login_otps (
     user_id    UUID PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
     code_hash  TEXT NOT NULL,

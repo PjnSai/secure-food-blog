@@ -23,14 +23,14 @@
       <input id="email" type="email" name="email" autocomplete="email" maxlength="254" required value="<%= values.email || "" %>">
     </div>
     <div class="field">
-      <label for="password">Password <span class="hint">At least 8 characters. Three random words, like "violin river teapot", are strong and easy to remember. Password managers and pasting are welcome.</span></label>
-      <input id="password" type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required data-strength="pw-meter">
+      <label for="password">Password <span class="hint">At least 12 characters. Three random words, like "violin river teapot", are strong and easy to remember. Password managers and pasting are welcome.</span></label>
+      <input id="password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required data-strength="pw-meter">
       <div class="strength" id="pw-meter" data-level="0"><span></span></div>
       <span class="hint" id="pw-meter-label" aria-live="polite"></span>
     </div>
     <div class="field">
       <label for="passwordConfirm">Confirm password</label>
-      <input id="passwordConfirm" type="password" name="passwordConfirm" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <input id="passwordConfirm" type="password" name="passwordConfirm" autocomplete="new-password" minlength="12" maxlength="128" required>
     </div>
     <div class="field">
       <label class="check"><input type="checkbox" name="agree" required> <span>I'm 13 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">terms of use</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>.</span></label>

@@ -116,7 +116,7 @@ export function sendInBackground(task) {
 
 export const mail = {
   loginCode: (to, name, code) =>
-    send(to, "Your sign-in code", `Hello ${name},\n\nYour Secure Food Blog sign-in code is: ${code}\n\nIt expires in 5 minutes. If you didn't try to sign in, change your password.`, { critical: true }),
+    send(to, "Your sign-in code", `Hello ${name},\n\nYour Secure Food Blog sign-in code is: ${code}\n\nIt expires in ${config.limits.codeLifetimeMin} minutes. If you didn't try to sign in, change your password.`, { critical: true }),
 
   verifyEmail: (to, name, link) =>
     send(to, "Confirm your email address", `Hello ${name},\n\nConfirm your email to finish creating your Secure Food Blog account:\n${link}\n\nThe link expires in 24 hours. If you didn't sign up, you can ignore this email.`),

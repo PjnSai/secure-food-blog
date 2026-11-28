@@ -177,7 +177,7 @@ app.use(limits.global);
 app.use(cspRoutes);
 
 // Small body limits: forms here are short text. Uploads use multer limits.
-app.use(express.urlencoded({ extended: true, limit: `${config.limits.formKb}kb`, parameterLimit: 300 }));
+app.use(express.urlencoded({ extended: false, limit: `${config.limits.formKb}kb`, parameterLimit: 300 }));
 
 // __Host- cookie prefix (production, HTTPS): the browser only accepts the
 // cookie if it is Secure, has no Domain and Path=/, so a subdomain cannot

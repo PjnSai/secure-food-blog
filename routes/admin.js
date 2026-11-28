@@ -47,6 +47,15 @@ const backTo = (req, res, url, type, text) => {
 // Wrong guesses are limited per account (utils/stepUp.js).
 const confirmPassword = req => confirmCurrentPassword(req);
 
+// Returns true when the admin's password was right. Otherwise it flags the
+// attempt, sends the admin back with a message, and returns false.
+async function stepUpOrBack(req, res, url, targetId) {
+  if (await confirmPassword(req)) return true;
+  await audit(req, "admin.step_up_failed", { targetId, flagged: true });
+  backTo(req, res, url, "error", "Your password was not correct.");
+  return false;
+}
+
 function reasonOrFlash(req, res, url) {
   try {
     return validateReason(req.body.reason);
@@ -226,6 +235,7 @@ router.post("/users/:id/reset-2fa", limits.write, async (req, res) => {
   const url = `/admin/users/${target.user_id}`;
   const reason = reasonOrFlash(req, res, url);
   if (!reason) return;
+  if (!(await stepUpOrBack(req, res, url, target.user_id))) return;
   await db.query(
     "UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, recovery_codes = '{}', failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL WHERE user_id = $1 AND role = 'member'",
     [target.user_id],
@@ -247,6 +257,7 @@ router.post("/users/:id/delete", limits.write, async (req, res) => {
     return backTo(req, res, url, "error", "Type the account's handle exactly to confirm deletion.");
   }
   if (target.role === "admin") return requestMajor(req, res, target, "delete_admin", reason);
+  if (!(await stepUpOrBack(req, res, url, target.user_id))) return;
 
   const images = await withTransaction(async client => {
     const files = await imagesOf(client, target.user_id);

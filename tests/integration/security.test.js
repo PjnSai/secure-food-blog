@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { config } from "../../config.js";
 import { hashCode } from "../../utils/passwords.js";
 import {
-  db, startServer, resetDb, createUser, createRecipe, Client, sessionCookie, textOnly,
+  db, startServer, resetDb, createUser, createRecipe, Client, sessionCookie, textOnly, nextCode,
 } from "./helpers.js";
 
 let server;
@@ -474,6 +474,41 @@ test("ST-33 password re-entry: stepUpMaxWrong wrong guesses per account, then ev
   await c2.login(other);
   await c2.get("/account");
   assert.equal((await c2.post("/account/delete-request", { _csrf: c2.csrf(), currentPassword: other.password })).status, 303);
+});
+
+test("ST-36 turning two-factor off: a right password with wrong codes is counted, then even the right code is refused", async () => {
+  const user = await createUser();
+  const c = client();
+  await c.login(user);
+  for (let i = 0; i < config.limits.stepUpMaxWrong; i++) {
+    await c.get("/account");
+    const wrong = await c.post("/account/2fa/disable", { _csrf: c.csrf(), currentPassword: user.password, code: "000000" });
+    assert.equal(wrong.status, 303, `wrong code ${i + 1} is just refused`);
+  }
+  await c.get("/account");
+  const right = await c.post("/account/2fa/disable", { _csrf: c.csrf(), currentPassword: user.password, code: nextCode(user) });
+  assert.equal(right.status, 429, "guessing codes with a stolen session is stopped");
+  const { rows: [u] } = await db.query("SELECT totp_enabled FROM users WHERE user_id = $1", [user.user_id]);
+  assert.equal(u.totp_enabled, true, "two-factor is still on");
+});
+
+test("ST-37 the sign-in code email states the real configured lifetime", async () => {
+  const { mail, outbox } = await import("../../utils/mailer.js");
+  const saved = config.limits.codeLifetimeMin;
+  try {
+    // A value that differs from the default, so a hard-coded sentence cannot pass by luck.
+    for (const minutes of [7, 3]) {
+      config.limits.codeLifetimeMin = minutes;
+      const before = outbox.length;
+      mail.loginCode(`lifetime${minutes}@example.test`, "Kai", "123456");
+      await new Promise(r => setTimeout(r, 50));
+      const sent = outbox.slice(before).find(m => m.to === `lifetime${minutes}@example.test`);
+      assert.ok(sent, "the message was captured");
+      assert.match(sent.text, new RegExp(`expires in ${minutes} minutes`));
+    }
+  } finally {
+    config.limits.codeLifetimeMin = saved;
+  }
 });
 
 test("ST-34 signed-out sessions last 1 hour; signing in starts a normal 8-hour session", async () => {

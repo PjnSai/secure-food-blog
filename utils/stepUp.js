@@ -15,6 +15,15 @@ import { audit } from "./audit.js";
 export const STEP_UP_MAX_WRONG = config.limits.stepUpMaxWrong;
 const wrongGuesses = new RateLimiter({ windowMs: 15 * 60_000, max: STEP_UP_MAX_WRONG });
 
+// A correct password followed by a wrong second factor (for example when
+// turning two-factor off) is also a wrong guess: count it, so a stolen
+// session cannot guess authenticator codes without limit.
+export async function countWrongFactor(req) {
+  const key = req.user.user_id;
+  wrongGuesses.hit(key);
+  if (wrongGuesses.isBlocked(key)) await audit(req, "step_up.blocked", { actorId: key, flagged: true });
+}
+
 export async function confirmCurrentPassword(req) {
   const key = req.user.user_id;
   if (wrongGuesses.isBlocked(key)) {

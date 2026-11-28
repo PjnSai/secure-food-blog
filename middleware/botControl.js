@@ -10,6 +10,7 @@ import { isBlockedCrawler } from "../utils/crawlers.js";
 import { takeAnonymousView } from "../utils/anonymousBudget.js";
 import { limit } from "../utils/settings.js";
 import { audit } from "../utils/audit.js";
+import { ipBucket } from "../utils/rateLimiter.js";
 
 // Paths a refused crawler may still read: it needs robots.txt to learn the
 // rules, researchers need security.txt, and the host's health check calls /healthz.
@@ -40,12 +41,21 @@ export function anonymousCeiling(req, res, next) {
   const result = takeAnonymousView({
     maxViews: limit("anonPagesPerDay"),
     maxAwakeMinutes: limit("anonAwakeMinutesPerDay"),
+    address: ipBucket(req.ip),
+    maxPerAddress: limit("anonPagesPerAddressDay"),
   });
   if (result.ok) return next();
   if (result.first) {
     audit(req, "anonymous.budget_reached", { actorId: null, flagged: true, details: { reason: result.reason } });
   }
   const hours = Math.max(1, Math.round(result.retryAfter / 3600));
+  if (result.reason === "address") {
+    res.set({ "Retry-After": String(result.retryAfter), "Cache-Control": "no-store" });
+    return res.status(429).render("error.ejs", {
+      title: "Taking a break",
+      message: `This connection has viewed a lot of pages today, so signed-out browsing from it is paused to keep this free site fair for everyone. It returns at midnight UTC, in about ${hours} ${hours === 1 ? "hour" : "hours"}. Signing in still works.`,
+    });
+  }
   res.set({ "Retry-After": String(result.retryAfter), "Cache-Control": "no-store" });
   return res.status(503).render("error.ejs", {
     title: "Busy today",

@@ -243,3 +243,25 @@ test("BC-18 only a successful signed-in change empties the cache: a bot's failed
   finish(visit(middleware, { method: "POST", path: "/recipes/x/delete", user: { user_id: "u1" }, status: 303 }));
   assert.equal(pageCacheSize(), 0, "a signed-in person's successful change empties it");
 });
+
+test("BC-20 one address cannot use the whole site's budget; others are unaffected", () => {
+  resetAnonymousBudget();
+  const base = { maxViews: 100, maxAwakeMinutes: 1440, maxPerAddress: 3, now: midnight + 60_000 };
+  for (let i = 0; i < 3; i++) assert.equal(takeAnonymousView({ ...base, address: "a" }).ok, true);
+  const refused = takeAnonymousView({ ...base, address: "a" });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "address");
+  assert.equal(refused.first, false, "a single address is never reported as the site budget running out");
+  assert.equal(takeAnonymousView({ ...base, address: "b" }).ok, true, "another address still gets in");
+  assert.equal(anonymousBudgetStats().views, 4, "refused views are not counted against the site");
+});
+
+test("BC-21 the per-address table is capped and resets at midnight", () => {
+  resetAnonymousBudget();
+  const base = { maxViews: 1e9, maxAwakeMinutes: 1440, maxPerAddress: 5, now: midnight + 60_000 };
+  for (let i = 0; i < 20_000; i++) takeAnonymousView({ ...base, address: `ip${i}` });
+  assert.equal(takeAnonymousView({ ...base, address: "new" }).ok, false, "table full: new addresses are refused (fail closed)");
+  assert.equal(takeAnonymousView({ ...base, address: "ip1" }).ok, true, "known addresses keep their allowance");
+  assert.equal(takeAnonymousView({ ...base, address: "new", now: midnight + DAY + 1000 }).ok, true, "next day starts clean");
+  resetAnonymousBudget();
+});

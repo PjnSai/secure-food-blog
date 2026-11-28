@@ -119,6 +119,22 @@ Every change was caught by at least one test.
 | B12 | Cache hits skip the per-address rate limit | BT-13 |
 | B13 | Cache mounted after the settings and visit middleware (a hit would query the database) | BT-17 |
 
+## Checks added in the assessment upgrade (second audit)
+
+| ID | Protection broken | Caught by |
+|---|---|---|
+| N13 | Sign-up loses its site-wide daily limiter | RT-12 |
+| N14 | An admin POST route loses its write limiter | RT-11 |
+| N15 | Minimum password length back to 8 | FT-02, FT-29, password policy unit test |
+| N16 | Deleting a member needs no admin password | FT-20 |
+| N17 | Resetting a member's 2FA needs no admin password | FT-31 |
+| N18 | Wrong 2FA codes not counted when turning 2FA off | ST-36 |
+| N19 | No per-address cap on signed-out views | BT-21 |
+| N20 | A free-tier limit loosened (global 60 to 120) | LC-20 |
+| N21 | Sign-in code email states a fixed 5 minutes | ST-37 |
+| N22 | Per-address table has no size cap | BC-21 |
+| N23 | Sign-up drops its per-address limiter | RT-03, RT-12 |
+
 ## Problems found by this validation, and fixed
 
 Validating the tests also found real issues, which were fixed before the
@@ -132,6 +148,8 @@ results above were recorded:
 | Running only some tests could leave the test process waiting forever | Test servers and database connections no longer keep the process alive; clean-up is safe when no test in a file runs |
 | Production-only settings (secure cookies, HTTPS redirect, HSTS, start-up checks) had no automated tests | Added `tests/integration/production.test.js` (PT-01 to PT-06), which starts the app in production mode |
 | The IPv6 grouping was only tested as a function, not through the rate limiter, so N12 first went unnoticed | Added a unit test that sends requests from two addresses in one /64 through the real middleware |
+| The route-level limiter wiring was only tested for 9 of 17 limiters, so removing the site-wide sign-up limit failed no test | RT-11 to RT-14 read the route table: every POST route needs a limiter, every limiter must be attached, sign-up needs all four |
+| A single address could use the whole site's daily signed-out budget (about 25 minutes at the old per-address rate) and show "busy" to everyone | Per-address daily cap `anonPagesPerAddressDay`; BT-21, BC-20, BC-21 |
 | ST-35 left its stalled connections open when it failed, so a failing run hung instead of reporting | The connections are now always closed, even when the test fails |
 | HD-16 passed on a fresh database but failed on the second run, because the append-only audit log keeps the rows an earlier run inserted | The test now marks its own rows with a per-run suffix and checks only those |
 
