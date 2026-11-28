@@ -1,5 +1,5 @@
 <%- include("partials/header", { title, refreshSeconds: typeof autoRetry !== "undefined" ? autoRetry : undefined }) %>
-<section class="card narrow">
+<section class="card narrow error-card">
   <h1><%= title %></h1>
   <p><%= message %></p>
   <p class="actions">
