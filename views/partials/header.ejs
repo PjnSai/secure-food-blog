@@ -30,7 +30,7 @@
       <% } else { %>
         <a href="/about">About</a>
         <a href="/login">Sign in</a>
-        <a class="pill" href="/signup">Sign up</a>
+        <% if (signupsOpen) { %><a class="pill" href="/signup">Sign up</a><% } %>
       <% } %>
     </nav>
   </div>

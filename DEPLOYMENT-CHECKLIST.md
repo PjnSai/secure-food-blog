@@ -31,6 +31,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
   - `BREVO_API_KEY` and `MAIL_FROM` (the verified sender)
   - `DEPLOY_PROFILE=free-tier`
   - `LIMIT_DB_POOL_MAX=5` (the free-tier default already)
+- [ ] **Order for the first account, then close sign-ups.** Sign-ups start open, and the first admin must sign up like anyone else, so do this straight after the first deploy: sign up with your own email, confirm it, run `create-admin` (next step), sign in and set up your authenticator, then at Admin > Settings turn **New sign-ups accepted** off. While it is off, the sign-up page shows a short notice instead of a form (no session is created), every "Sign up" link disappears, and a crafted sign-up post still gets a 503. Signing in, email codes, password resets and email confirmation for existing accounts carry on as normal. Turn it back on in the same place when you want to open the site up (then see the UK legal steps in section 6).
 - [ ] **Create the first admin from your PC**, not Render: Render's free tier has no shell. Run `npm run create-admin -- you@example.com` locally with a `.env.production` (kept outside the repo, never committed) that holds the same secrets and the production `DATABASE_URL`. Do the same for `npm run reset-2fa` and `npm run reset-link` if you ever need them.
 - [ ] **Turn on 2FA for that admin** straight away and save the recovery codes.
 

@@ -8,7 +8,7 @@
       <input id="home-q" type="search" name="q" maxlength="100" placeholder="Search by dish or ingredient">
       <button class="btn" type="submit">Search</button>
     </form>
-    <% if (!user) { %><p class="small muted">New here? <a href="/signup">Create a free account</a> to post recipes.</p><% } %>
+    <% if (!user && signupsOpen) { %><p class="small muted">New here? <a href="/signup">Create a free account</a> to post recipes.</p><% } %>
   </div>
   <img src="/images/linus-mimietz-O3ISKgWmzPo-unsplash.jpg" alt="A table of freshly prepared food">
 </section>

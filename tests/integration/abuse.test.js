@@ -113,17 +113,52 @@ test("AB-05 following is capped per account", async () => {
   assert.equal(n, cap);
 });
 
-test("AB-06 the sign-up kill switch refuses new accounts", async () => {
+test("AB-06 the sign-up kill switch refuses a crafted sign-up post, even with a valid form token", async () => {
   await saveSetting("signupsOpen", 0, null);
   const c = client();
-  await c.get("/signup");
+  // The closed sign-up page has no form (AB-08), so a valid token is taken
+  // from the sign-in page: this is what a script or an old open tab would send.
+  await c.get("/login");
   const res = await c.post("/signup", {
     _csrf: c.csrf(), firstName: "Kill", lastName: "Switch", email: "killswitch@example.test",
-    password: "purple tomato river cloud", confirmPassword: "purple tomato river cloud",
+    password: "purple tomato river cloud", passwordConfirm: "purple tomato river cloud", agree: "on",
   });
   assert.equal(res.status, 503);
   const { rows } = await db.query("SELECT 1 FROM users");
   assert.equal(rows.length, 0);
+});
+
+test("AB-08 while sign-ups are off, the sign-up page shows a notice instead of a form, and starts no session", async () => {
+  await saveSetting("signupsOpen", 0, null);
+  const c = client();
+  const res = await c.get("/signup");
+  assert.equal(res.status, 200);
+  assert.match(res.text, /aren(?:'|&#39;)t being accepted/);
+  assert.doesNotMatch(res.text, /<form action="\/signup"/);
+  assert.doesNotMatch(res.text, /name="password"/);
+  assert.match(res.text, /href="\/login"/, "existing members are pointed to sign in");
+  assert.equal(res.headers.get("set-cookie"), null, "no session row is created for a page with no form");
+  await saveSetting("signupsOpen", 1, null);
+  const open = await client().get("/signup");
+  assert.match(open.text, /<form action="\/signup"/, "switching sign-ups back on restores the form");
+});
+
+test("AB-09 sign-up links appear everywhere when sign-ups are on, and nowhere when they are off", async () => {
+  const pages = ["/", "/login", "/browse", "/about"];
+  for (const path of pages) assert.match((await client().get(path)).text, /href="\/signup"/, `${path} offers sign-up`);
+  await saveSetting("signupsOpen", 0, null);
+  for (const path of pages) assert.doesNotMatch((await client().get(path)).text, /href="\/signup"/, `${path} hides sign-up`);
+});
+
+test("AB-10 switching sign-ups off does not affect signing in, resetting a password or confirming an email", async () => {
+  await saveSetting("signupsOpen", 0, null);
+  const member = await createUser();
+  const c = client();
+  await c.login(member);
+  assert.match((await c.get("/account")).text, /Sign out/);
+  const anon = client();
+  assert.equal((await anon.get("/forgot-password")).status, 200);
+  assert.equal((await anon.get("/login")).status, 200);
 });
 
 test("AB-07 only admins can see or change the settings page", async () => {

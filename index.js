@@ -11,7 +11,7 @@ import { limits, ipBucket } from "./middleware/rateLimit.js";
 import { loadUser, ABSOLUTE_TIMEOUT_MS } from "./middleware/auth.js";
 import { exposeCsrfToken, verifyOrigin, verifyCsrfToken } from "./middleware/csrf.js";
 import { isStoredImageName, EXTENSIONS } from "./utils/images.js";
-import { refreshSettingsIfStale } from "./utils/settings.js";
+import { refreshSettingsIfStale, isOn } from "./utils/settings.js";
 import { flash } from "./utils/flash.js";
 import { runMaintenanceIfDue } from "./utils/maintenance.js";
 import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
@@ -38,7 +38,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
 // Defaults so templates also render on early errors (before the session loads).
-Object.assign(app.locals, { user: null, flash: null, csrfToken: "" });
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true });
 app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>
@@ -163,6 +163,9 @@ app.use(async (req, res, next) => {
   lastVisitAt = Date.now();
   runMaintenanceIfDue();
   await refreshSettingsIfStale();
+  // Pages hide their "Sign up" links, and the sign-up page shows a notice
+  // instead of the form, while an admin has sign-ups switched off.
+  res.locals.signupsOpen = isOn("signupsOpen");
   next();
 });
 

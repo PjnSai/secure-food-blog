@@ -112,7 +112,11 @@ const NOTICES = {
 
 // ---------------------------------------------------------------- sign up
 
-router.get("/signup", withCsrf, (req, res) => {
+// While sign-ups are switched off the sign-up page offers no form, so it also
+// needs no form token (and no session row for a visitor who can't use it).
+const whenSignupsOpen = middleware => (req, res, next) => (isOn("signupsOpen") ? middleware(req, res, next) : next());
+
+router.get("/signup", whenSignupsOpen(withCsrf), (req, res) => {
   if (req.user) return res.redirect("/");
   res.render("signup.ejs", { error: null, values: {} });
 });

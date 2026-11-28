@@ -253,3 +253,20 @@ test("BT-17 a cached page costs zero database queries (not even the settings or 
     db.query = realQuery; db.connect = realConnect;
   }
 }));
+
+test("BT-18 when an admin switches sign-ups off, cached pages stop showing the Sign up link at once", () => withCache(async () => {
+  const admin = await createUser({ role: "admin" });
+  const cachedHome = async () => client().get("/");
+  await cachedHome();
+  const warm = await cachedHome();
+  assert.equal(hit(warm), true);
+  assert.match(warm.text, /href="\/signup"/);
+  const a = client();
+  await a.login(admin);
+  await a.get("/admin/settings");
+  const saved = await a.post("/admin/settings", { _csrf: a.csrf(), key: "signupsOpen", value: "0", currentPassword: admin.password });
+  assert.equal(saved.status, 303);
+  const after = await cachedHome();
+  assert.equal(hit(after), false, "the admin's change emptied the cache");
+  assert.doesNotMatch(after.text, /href="\/signup"/);
+}));

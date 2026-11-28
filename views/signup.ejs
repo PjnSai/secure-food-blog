@@ -1,6 +1,10 @@
 <%- include("partials/header", { title: "Create an account" }) %>
 <section class="card narrow">
   <h1>Create an account</h1>
+  <% if (!signupsOpen) { %>
+  <p>New accounts aren't being accepted at the moment. If you already have an account, you can sign in and everything works as normal.</p>
+  <p class="actions"><a class="btn" href="/login">Sign in</a> <a class="btn btn-secondary" href="/browse">Browse recipes</a></p>
+  <% } else { %>
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
   <form action="/signup" method="POST">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
@@ -34,5 +38,6 @@
     <button class="btn btn-block" type="submit">Create account</button>
   </form>
   <p class="small">Already have an account? <a href="/login">Sign in</a></p>
+  <% } %>
 </section>
 <%- include("partials/footer") %>
