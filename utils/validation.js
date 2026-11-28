@@ -33,7 +33,17 @@ export const ALLOWED_TAGS = Object.freeze({
   quick: "Under 30 minutes",
 });
 
-const asString = value => (typeof value === "string" ? value : "");
+// Invisible characters that can disguise text: control characters (other
+// than tab and line breaks) and the Unicode bidirectional overrides and
+// isolates (U+202A-202E, U+2066-2069), which can make "gpj.exe" display as
+// "exe.jpg" or reverse a comment's meaning, plus U+200B and U+FEFF. Joiners
+// (U+200C/U+200D, needed by emoji and some scripts) and the ordinary
+// left/right marks are kept. This isn't the XSS defence (escaping on output
+// is); it stops spoofing.
+// eslint-disable-next-line no-control-regex
+const HIDDEN_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F​‪-‮⁦-⁩﻿]/g;
+export const stripHidden = value => value.replace(HIDDEN_CHARS, "");
+const asString = value => (typeof value === "string" ? stripHidden(value) : "");
 const toList = value => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 
 export function validateEmail(email) {

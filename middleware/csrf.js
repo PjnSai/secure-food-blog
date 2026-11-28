@@ -11,9 +11,15 @@
 import crypto from "node:crypto";
 import { safeEqual } from "../utils/crypto.js";
 import { audit } from "../utils/audit.js";
-import { limits } from "./rateLimit.js";
+import { limits, both } from "./rateLimit.js";
+import { config } from "../config.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+// In production the only acceptable origin is the configured public address
+// (APP_BASE_URL), never one built from the request's Host header, which a
+// misconfigured proxy or an attacker could influence. Locally (localhost,
+// 127.0.0.1, any port) the request's own address is used.
+const PRODUCTION_ORIGIN = config.isProduction ? new URL(config.baseUrl).origin : null;
 
 export function getCsrfToken(req) {
   if (!req.session.csrfToken) {
@@ -35,7 +41,8 @@ export function exposeCsrfToken(req, res, next) {
 // Signed-out visitors get a session only to hold this token (and a sign-in
 // in progress). It lasts 1 hour instead of the usual 8, so repeatedly
 // loading the sign-in page can't fill the session table for long.
-const ANONYMOUS_SESSION_MS = 60 * 60 * 1000;
+const ANONYMOUS_SESSION_MS = config.limits.anonymousSessionMin * 60_000;
+const newSessionLimit = both(limits.newSession, limits.newSessionSite);
 
 export function withCsrf(req, res, next) {
   const setUp = () => {
@@ -46,7 +53,7 @@ export function withCsrf(req, res, next) {
   // A brand-new anonymous session costs a database row, and bots can ask
   // for thousands. Limit how fast one address can start new ones (visitors
   // who already have a session are not counted).
-  if (!req.session.userId && !req.session.csrfToken) return limits.newSession(req, res, setUp);
+  if (!req.session.userId && !req.session.csrfToken) return newSessionLimit(req, res, setUp);
   return setUp();
 }
 
@@ -68,7 +75,7 @@ export function verifyOrigin(req, res, next) {
 
   const origin = req.get("Origin");
   if (origin && origin !== "null") {
-    const expected = `${req.protocol}://${req.get("Host")}`;
+    const expected = PRODUCTION_ORIGIN ?? `${req.protocol}://${req.get("Host")}`;
     if (origin !== expected) return reject(req, res, "origin-mismatch");
   } else if (origin === "null") {
     return reject(req, res, "null-origin");
