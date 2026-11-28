@@ -42,7 +42,7 @@ router.get("/u/:handle", async (req, res) => {
   if (rel.blockedMe && !isAdmin) return notFound(res);
 
   const isSelf = viewerId === owner.user_id;
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
   const { rows: recipes } = rel.blockedByMe
     ? { rows: [] }
     : await db.query(
@@ -119,6 +119,11 @@ router.post("/u/:handle/unfollow", requireAuth, limits.write, async (req, res) =
 router.post("/u/:handle/block", requireAuth, limits.write, async (req, res) => {
   const target = await targetUser(req, res);
   if (!target) return;
+  const { rows: [{ n: blockedCount }] } = await db.query("SELECT COUNT(*)::int AS n FROM blocks WHERE blocker_id = $1", [req.user.user_id]);
+  if (blockedCount >= limit("maxBlocked")) {
+    setFlash(req, "warning", `You can block up to ${limit("maxBlocked")} accounts. Unblock someone first, or report accounts that break the rules.`);
+    return res.redirect(303, `/u/${target.handle}`);
+  }
   await db.query(
     "INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
     [req.user.user_id, target.user_id],
@@ -142,7 +147,7 @@ router.post("/u/:handle/unblock", requireAuth, limits.write, async (req, res) =>
 });
 
 router.get("/feed", requireAuth, async (req, res) => {
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
   const { rows } = await db.query(
     `SELECT r.recipe_id, r.title, r.description, r.main_image, r.prep_time, r.cook_time, u.handle
      FROM follows f

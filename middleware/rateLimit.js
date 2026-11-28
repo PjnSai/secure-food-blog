@@ -51,10 +51,15 @@ export const limits = {
   assets: rateLimit({ name: "assets", windowMs: 60_000, max: () => limit("rateAssetsPerMin"), plain: true }),
   // Browsers post CSP violation reports here without signing in; a page with
   // a problem can send a burst, so the limit is small and the answer plain.
-  cspReport: rateLimit({ name: "csp-report", windowMs: 60_000, max: 20, plain: true }),
+  cspReport: rateLimit({ name: "csp-report", windowMs: 60_000, max: () => limit("rateCspReportPerMin"), plain: true }),
+  // Photos are read from the database, and every byte counts against its
+  // monthly transfer, so they have their own, lower limit (plus the daily
+  // byte budget in utils/imageCache.js).
+  photos: rateLimit({ name: "photos", windowMs: 60_000, max: () => limit("ratePhotosPerMin"), plain: true }),
   login: rateLimit({ name: "login", windowMs: 15 * 60_000, max: () => limit("rateLoginPer15Min") }),
   otp: rateLimit({ name: "otp", windowMs: 15 * 60_000, max: () => limit("rateCodePer15Min") }),
   signup: rateLimit({ name: "signup", windowMs: 60 * 60_000, max: () => limit("rateSignupPerHour") }),
+  signupDay: rateLimit({ name: "signup-day", windowMs: 24 * 60 * 60_000, max: () => limit("rateSignupPerDay") }),
   // One counter for the whole site, so a spread-out bot can't create
   // thousands of accounts (each one costs an email and database rows).
   signupSite: rateLimit({
@@ -64,12 +69,36 @@ export const limits = {
     keyFn: () => "all",
     message: "Sign-ups are very busy right now. Please try again in a little while.",
   }),
+  signupSiteDay: rateLimit({
+    name: "signup-site-day",
+    windowMs: 24 * 60 * 60_000,
+    max: () => limit("rateSignupSiteDay"),
+    keyFn: () => "all",
+    message: "We've had a lot of sign-ups today. Please try again tomorrow.",
+  }),
   passwordReset: rateLimit({ name: "reset", windowMs: 60 * 60_000, max: () => limit("rateResetPerHour") }),
   write: rateLimit({ name: "write", windowMs: 10 * 60_000, max: () => limit("rateWritePer10Min"), keyFn: perAccountOrIp }),
   // Searching scans every recipe, so it has its own, lower limit.
   search: rateLimit({ name: "search", windowMs: 60_000, max: () => limit("rateSearchPerMin") }),
+  searchSite: rateLimit({
+    name: "search-site",
+    windowMs: 60_000,
+    max: () => limit("rateSearchSitePerMin"),
+    keyFn: () => "all",
+    message: "Search is very busy right now. Please try again in a minute, or browse by tag.",
+  }),
   upload: rateLimit({ name: "upload", windowMs: 60 * 60_000, max: () => limit("rateUploadPerHour"), keyFn: perAccountOrIp }),
   // Each new anonymous visitor on a page with a form gets a session row in
   // the database, so creating them is limited per address.
   newSession: rateLimit({ name: "new-session", windowMs: 10 * 60_000, max: () => limit("rateNewSession10Min") }),
+  newSessionSite: rateLimit({
+    name: "new-session-site",
+    windowMs: 60 * 60_000,
+    max: () => limit("rateNewSessionSiteHour"),
+    keyFn: () => "all",
+    message: "The site is very busy right now. Please try again in a few minutes.",
+  }),
 };
+
+// Runs two limiters in a row (both must allow the request).
+export const both = (first, second) => (req, res, next) => first(req, res, () => second(req, res, next));

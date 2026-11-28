@@ -21,19 +21,45 @@ const DEFS = {
   maxRecipesPerUser:   { free: 40,  std: 200,  min: 5,  max: 200,  admin: true,  text: "Recipes one account can own in total" },
   maxOpenReports:      { free: 10,  std: 20,   min: 3,  max: 20,   admin: false, text: "Unreviewed reports one account can have open" },
   maxFollowing:        { free: 200, std: 1000, min: 20, max: 1000, admin: true,  text: "People one account can follow" },
+  maxBlocked:          { free: 500, std: 1000, min: 20, max: 2000, admin: false, text: "People one account can block" },
+  dailyRecipeEdits:    { free: 30,  std: 100,  min: 5,  max: 200,  admin: true,  text: "Recipe edits per account per 24 hours" },
+  dailyDeletionToggles:{ free: 3,   std: 5,    min: 1,  max: 10,   admin: false, text: "Account-deletion requests or cancellations per account per 24 hours" },
   commentCooldownSec:  { free: 15,  std: 5,    min: 2,  max: 120,  admin: true,  text: "Seconds between two comments by one account" },
   // ---- Rate limits: [max actions per window], windows are fixed in code ----
-  rateGlobalPerMin:    { free: 200, std: 300,  min: 60, max: 600,  admin: false, text: "Requests per minute per address (whole site)" },
-  rateAssetsPerMin:    { free: 400, std: 600,  min: 100, max: 1200, admin: false, text: "Image/CSS/JS requests per minute per address" },
+  rateGlobalPerMin:    { free: 120, std: 300,  min: 60, max: 600,  admin: false, text: "Requests per minute per address (whole site)" },
+  rateAssetsPerMin:    { free: 300, std: 600,  min: 100, max: 1200, admin: false, text: "CSS/JS/logo/photo requests per minute per address" },
+  ratePhotosPerMin:    { free: 60,  std: 120,  min: 20, max: 600,  admin: false, text: "Photo requests per minute per address" },
   rateLoginPer15Min:   { free: 10,  std: 20,   min: 5,  max: 30,   admin: false, text: "Sign-in attempts per 15 minutes per address" },
   rateCodePer15Min:    { free: 10,  std: 20,   min: 5,  max: 30,   admin: false, text: "Code-entry/resend attempts per 15 minutes per address" },
   rateSignupPerHour:   { free: 3,   std: 10,   min: 1,  max: 10,   admin: false, text: "Sign-ups per hour per address" },
-  rateSignupSiteHour:  { free: 20,  std: 60,   min: 5,  max: 120,  admin: true,  text: "Sign-ups per hour for the WHOLE site" },
+  rateSignupPerDay:    { free: 5,   std: 20,   min: 1,  max: 50,   admin: false, text: "Sign-ups per day per address" },
+  rateSignupSiteHour:  { free: 10,  std: 60,   min: 5,  max: 120,  admin: true,  text: "Sign-ups per hour for the WHOLE site" },
+  rateSignupSiteDay:   { free: 60,  std: 300,  min: 10, max: 1000, admin: true,  text: "Sign-ups per day for the WHOLE site (each one costs an email)" },
   rateResetPerHour:    { free: 5,   std: 10,   min: 2,  max: 10,   admin: false, text: "Password-reset requests per hour per address" },
-  rateWritePer10Min:   { free: 30,  std: 60,   min: 10, max: 60,   admin: true,  text: "Posts/follows/reports etc. per 10 minutes per account" },
-  rateSearchPerMin:    { free: 20,  std: 60,   min: 5,  max: 60,   admin: true,  text: "Searches per minute per address" },
-  rateUploadPerHour:   { free: 10,  std: 30,   min: 3,  max: 30,   admin: true,  text: "Recipe form uploads per hour per account" },
-  rateNewSession10Min: { free: 20,  std: 60,   min: 5,  max: 100,  admin: false, text: "New anonymous sessions per 10 minutes per address" },
+  rateWritePer10Min:   { free: 20,  std: 60,   min: 10, max: 60,   admin: true,  text: "Posts/follows/reports etc. per 10 minutes per account" },
+  rateSearchPerMin:    { free: 10,  std: 60,   min: 5,  max: 60,   admin: true,  text: "Searches per minute per address" },
+  rateSearchSitePerMin:{ free: 60,  std: 300,  min: 20, max: 1000, admin: true,  text: "Searches per minute for the WHOLE site" },
+  rateUploadPerHour:   { free: 6,   std: 30,   min: 3,  max: 30,   admin: true,  text: "Recipe form saves with photos (new or edited) per hour per account" },
+  rateNewSession10Min: { free: 10,  std: 60,   min: 5,  max: 100,  admin: false, text: "New anonymous sessions per 10 minutes per address" },
+  rateNewSessionSiteHour: { free: 300, std: 2000, min: 50, max: 10000, admin: false, text: "New anonymous sessions per hour for the WHOLE site" },
+  rateCspReportPerMin: { free: 20,  std: 20,   min: 5,  max: 60,   admin: false, text: "CSP violation reports per minute per address" },
+  cspRowsPerHour:      { free: 50,  std: 50,   min: 10, max: 200,  admin: false, text: "CSP violation rows written per hour for the whole site" },
+  // ---- Email per address / account (each one costs from the daily email budget) ----
+  accountEmailsPerHour:{ free: 3,   std: 3,    min: 1,  max: 5,    admin: false, text: "Account emails (confirm, reset, 'already registered') per email address per hour" },
+  accountEmailsPerDay: { free: 6,   std: 10,   min: 2,  max: 20,   admin: false, text: "Account emails per email address per day" },
+  loginCodesPerDay:    { free: 10,  std: 20,   min: 3,  max: 50,   admin: false, text: "Emailed sign-in codes per account per day" },
+  codeResendSec:       { free: 60,  std: 60,   min: 30, max: 300,  admin: false, text: "Seconds before another sign-in code can be sent" },
+  // ---- Sign-in step lifetimes ----
+  codeLifetimeMin:     { free: 5,   std: 5,    min: 2,  max: 10,   admin: false, text: "Minutes an emailed sign-in code works" },
+  triesPerCode:        { free: 5,   std: 5,    min: 3,  max: 10,   admin: false, text: "Wrong tries allowed on one emailed code" },
+  signInStepMin:       { free: 10,  std: 10,   min: 5,  max: 15,   admin: false, text: "Minutes allowed between the password and the code step" },
+  stepUpMaxWrong:      { free: 5,   std: 10,   min: 3,  max: 10,   admin: false, text: "Wrong passwords on re-entry forms per 15 minutes per account" },
+  failedLoginsSiteHour:{ free: 300, std: 1000, min: 50, max: 5000, admin: false, text: "Failed sign-ins per hour (whole site) before every sign-in is slowed and admins are told" },
+  // ---- Sessions (NIST SP 800-63B-4 reauthentication; OWASP session management) ----
+  idleMinutesMember:   { free: 30,  std: 30,   min: 5,  max: 60,   admin: false, text: "Minutes of inactivity before a member is signed out" },
+  idleMinutesAdmin:    { free: 15,  std: 15,   min: 5,  max: 30,   admin: false, text: "Minutes of inactivity before an admin is signed out" },
+  absoluteHours:       { free: 8,   std: 8,    min: 1,  max: 12,   admin: false, text: "Hours before every session ends, active or not" },
+  anonymousSessionMin: { free: 60,  std: 60,   min: 10, max: 120,  admin: false, text: "Minutes a signed-out visitor's form session lasts" },
   // ---- Sign-in protection ----
   maxFailedLogins:     { free: 5,   std: 5,    min: 3,  max: 10,   admin: false, text: "Wrong passwords before sign-in pauses" },
   lockMinutes:         { free: 15,  std: 15,   min: 5,  max: 60,   admin: false, text: "Minutes sign-in pauses after too many wrong passwords" },
@@ -46,10 +72,14 @@ const DEFS = {
   maxTotalImageMb:     { free: 400, std: 2000, min: 20, max: 20000, admin: true, text: "Photos the whole site can store in the database, in MB (free database: 1 GB in all)" },
   maxExtraImages:      { free: 3,   std: 5,    min: 0,  max: 5,    admin: true,  text: "Extra photos per recipe (plus one main photo)" },
   maxConcurrentUploads:{ free: 2,   std: 4,    min: 1,  max: 4,    admin: false, text: "Uploads being read at the same time" },
+  // ---- Photo serving (Neon free: 5 GB transfer a month; every photo read from the database counts) ----
+  photoCacheMb:        { free: 64,  std: 128,  min: 0,  max: 512,  admin: false, text: "Recently viewed photos kept in memory, in MB (served without the database)" },
+  photoDbMbPerDay:     { free: 120, std: 2000, min: 10, max: 100000, admin: true, text: "Photo data read from the database per day for the whole site, in MB" },
+  photoDbMbPerAddressDay: { free: 15, std: 100, min: 2, max: 2000, admin: false, text: "Photo data read from the database per day for one address, in MB" },
   // ---- CPU / database protection ----
-  hashConcurrency:     { free: 2,   std: 4,    min: 1,  max: 4,    admin: false, text: "Password hashes computed at the same time" },
-  hashQueueMax:        { free: 12,  std: 40,   min: 2,  max: 100,  admin: false, text: "Hashes allowed to wait before the site answers 'busy'" },
-  maxBrowsePage:       { free: 50,  std: 200,  min: 5,  max: 1000, admin: false, text: "Deepest results page that can be requested" },
+  hashConcurrency:     { free: 1,   std: 4,    min: 1,  max: 4,    admin: false, text: "Password hashes computed at the same time (0.1 CPU: one at a time)" },
+  hashQueueMax:        { free: 6,   std: 40,   min: 2,  max: 100,  admin: false, text: "Hashes allowed to wait before the site answers 'busy'" },
+  maxBrowsePage:       { free: 50,  std: 200,  min: 5,  max: 1000, admin: false, text: "Deepest results page that can be requested (every paged list)" },
   dbPoolMax:           { free: 5,   std: 10,   min: 2,  max: 20,   admin: false, text: "Database connections the app keeps open" },
   // ---- Email budget (the provider's daily cap is the real limit) ----
   emailDailyBudget:    { free: 250, std: 400,  min: 20, max: 5000, admin: false, text: "Emails the app will send per day (keep below the provider's cap)" },
@@ -57,8 +87,18 @@ const DEFS = {
   // ---- Housekeeping ----
   auditKeepDays:       { free: 30,  std: 90,   min: 30, max: 365,  admin: false, text: "Days ordinary audit-log rows are kept (database floor: 30)" },
   auditKeepFlaggedDays:{ free: 120, std: 365,  min: 90, max: 730,  admin: false, text: "Days flagged audit-log rows are kept (database floor: 90)" },
+  // ---- Audit log (stops failed or blocked requests filling the database) ----
+  auditAnonPerMin:     { free: 30,  std: 60,   min: 5,  max: 600,  admin: false, text: "Audit rows per minute from one signed-out address" },
+  auditAnonPerHour:    { free: 500, std: 2000, min: 100, max: 20000, admin: false, text: "Audit rows per hour from signed-out visitors (whole site)" },
+  flagAlertCount:      { free: 25,  std: 25,   min: 5,  max: 500,  admin: false, text: "Flagged events in 10 minutes that trigger an admin email" },
+  // ---- Housekeeping (run on real requests, so an idle database can sleep) ----
   healthCheckCacheSec: { free: 300, std: 5,    min: 5,  max: 900,  admin: false, text: "Seconds the /healthz database check is reused" },
-  sessionPruneMin:     { free: 60,  std: 15,   min: 5,  max: 240,  admin: false, text: "Minutes between deleting expired sessions" },
+  settingsRefreshSec:  { free: 60,  std: 60,   min: 10, max: 600,  admin: false, text: "Seconds before admin-changed settings are re-read (on the next request)" },
+  maintenanceMin:      { free: 60,  std: 60,   min: 10, max: 1440, admin: false, text: "Minutes between housekeeping runs (on the next request)" },
+  // ---- Request size and timeouts ----
+  formKb:              { free: 100, std: 100,  min: 20, max: 500,  admin: false, text: "Largest ordinary form, in KB" },
+  headersTimeoutSec:   { free: 20,  std: 20,   min: 5,  max: 60,   admin: false, text: "Seconds a client has to send its request headers (Slowloris)" },
+  requestTimeoutSec:   { free: 60,  std: 60,   min: 10, max: 300,  admin: false, text: "Seconds a client has to send a whole request" },
 };
 
 // Kill switches an administrator can flip on the Settings page (1 = on).

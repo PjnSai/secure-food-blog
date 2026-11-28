@@ -1,10 +1,15 @@
 // Authentication, session integrity and role checks.
 import { findById, displayName } from "../db/users.js";
 import { audit } from "../utils/audit.js";
+import { config } from "../config.js";
 
 // Inactivity limits: shorter for admins because their accounts can do more.
-export const IDLE_TIMEOUT_MS = { member: 30 * 60 * 1000, admin: 15 * 60 * 1000 };
-export const ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60 * 1000; // 8 hours maximum
+// Values come from utils/limitConfig.js (idleMinutesMember, idleMinutesAdmin, absoluteHours).
+export const IDLE_TIMEOUT_MS = {
+  member: config.limits.idleMinutesMember * 60_000,
+  admin: config.limits.idleMinutesAdmin * 60_000,
+};
+export const ABSOLUTE_TIMEOUT_MS = config.limits.absoluteHours * 60 * 60_000;
 
 // A page to come back to after signing in. Only plain same-site paths are
 // accepted ("/recipes/..."), never "//other-site" or full URLs (open redirect).

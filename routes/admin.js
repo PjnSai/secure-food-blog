@@ -96,7 +96,7 @@ router.get("/", async (req, res) => {
 router.get("/users", async (req, res) => {
   const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 254) : "";
   const filter = ["admins", "restricted", "deletion"].includes(req.query.filter) ? req.query.filter : "";
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
   // An email search uses the blind index: the exact address finds the
   // account without the admin ever seeing other people's addresses.
   const byEmail = q.includes("@") ? emailIndex(q, config.emailIndexKey) : null;
@@ -444,7 +444,7 @@ const REPORTS_PER_PAGE = 25;
 
 router.get("/reports", async (req, res) => {
   const status = ["open", "actioned", "dismissed"].includes(req.query.status) ? req.query.status : "open";
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
   const { rows } = await db.query(
     `SELECT rp.*, reporter.handle AS reporter_handle,
             r.title AS recipe_title, r.is_hidden AS recipe_hidden,
@@ -515,7 +515,7 @@ for (const [type, { table, key }] of Object.entries(CONTENT)) {
 
 router.get("/audit", async (req, res) => {
   const flaggedOnly = req.query.flagged === "1";
-  const page = pageNumber(req.query.page);
+  const page = pageNumber(req.query.page, limit("maxBrowsePage"));
   const { rows } = await db.query(
     `SELECT a.log_id, a.action, a.target_id, a.details, a.ip_address, a.flagged, a.created_at,
             actor.handle AS actor_handle, target.handle AS target_handle

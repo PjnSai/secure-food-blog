@@ -19,8 +19,9 @@
 import express from "express";
 import { audit } from "../utils/audit.js";
 import { limits } from "../middleware/rateLimit.js";
+import { config } from "../config.js";
 
-export const MAX_ROWS_PER_HOUR = 50;
+export const MAX_ROWS_PER_HOUR = config.limits.cspRowsPerHour;
 const MAX_REPORTS_PER_REQUEST = 5;
 const WINDOW_MS = 60 * 60 * 1000;
 

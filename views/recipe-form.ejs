@@ -9,6 +9,9 @@
 <%- include("partials/header", { title: editing ? "Edit recipe" : "New recipe" }) %>
 <div class="medium">
   <h1><%= editing ? "Edit recipe" : "Share a recipe" %></h1>
+  <% if (typeof allowance !== "undefined" && allowance) { %>
+    <p class="hint">You can share <%= allowance.todayLeft %> more recipe<%= allowance.todayLeft === 1 ? "" : "s" %> today (<%= allowance.todayMax %> a day)<% if (allowance.totalLeft <= 5) { %>, and <%= allowance.totalLeft %> more in total on this account<% } %>.</p>
+  <% } %>
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
 
   <div class="alert alert-info" id="draft-banner" hidden>

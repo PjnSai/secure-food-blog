@@ -4,7 +4,8 @@ import { db, withTransaction } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyCsrfToken } from "../middleware/csrf.js";
 import { limit, isOn } from "../utils/settings.js";
-import { limits } from "../middleware/rateLimit.js";
+import { limits, both } from "../middleware/rateLimit.js";
+import { RateLimiter } from "../utils/rateLimiter.js";
 import {
   parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName,
 } from "../middleware/upload.js";
@@ -104,8 +105,9 @@ const searchLimit = (req, res, next) => {
   if (!isOn("searchOpen")) {
     return res.status(503).render("error.ejs", { title: "Search paused", message: "Search is paused for a short while. You can still browse." });
   }
-  return limits.search(req, res, next);
+  return searchLimits(req, res, next);
 };
+const searchLimits = both(limits.search, limits.searchSite);
 
 router.get("/browse", searchLimit, async (req, res) => {
   const viewer = req.user?.user_id ?? null;
@@ -150,8 +152,23 @@ async function loadVisibleRecipe(req, recipeId) {
   return rows[0] ?? null;
 }
 
-router.get("/recipes/new", requireAuth, (req, res) => {
-  res.render("recipe-form.ejs", { recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages") });
+// What's left of today's and the total allowance, shown under the form
+// heading, so people see a limit coming instead of hitting it.
+async function recipeAllowance(userId) {
+  const { rows: [{ total }] } = await db.query("SELECT COUNT(*)::int AS total FROM recipes WHERE user_id = $1", [userId]);
+  const today = await createdToday("recipes", userId);
+  return {
+    todayLeft: Math.max(0, DAILY_LIMITS.recipes - today),
+    todayMax: DAILY_LIMITS.recipes,
+    totalLeft: Math.max(0, limit("maxRecipesPerUser") - total),
+  };
+}
+
+router.get("/recipes/new", requireAuth, async (req, res) => {
+  res.render("recipe-form.ejs", {
+    recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
+    allowance: await recipeAllowance(req.user.user_id),
+  });
 });
 
 router.get("/recipes/:id", async (req, res) => {
@@ -270,7 +287,24 @@ router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, (req, res) => {
   });
 });
 
-router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, parseRecipeForm, verifyCsrfToken, async (req, res) => {
+// Edits: the uploads switch applies to them too (an edit can add photos),
+// and each account has a daily number of edits, so the edit form can't be
+// used to rewrite content or churn photos without end.
+const editsPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyRecipeEdits") });
+function editAllowed(req, res, next) {
+  if (!isOn("uploadsOpen")) {
+    return res.status(503).render("error.ejs", { title: "Editing paused", message: "Editing recipes is paused for a short while. Your recipe hasn't changed. Please try again later." });
+  }
+  if (editsPerDay.isBlocked(req.user.user_id)) {
+    return res.status(429).render("error.ejs", {
+      title: "Daily limit reached",
+      message: `You've reached today's limit of ${limit("dailyRecipeEdits")} recipe edits. Please try again tomorrow.`,
+    });
+  }
+  return next();
+}
+
+router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits.upload, parseRecipeForm, verifyCsrfToken, async (req, res) => {
   const current = req.recipe;
   const files = req.files ?? {};
   const toList = v => (Array.isArray(v) ? v : v ? [v] : []);
@@ -322,6 +356,7 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, limits.upload, pars
       await deleteImages(saved);
       return notFound(res);
     }
+    editsPerDay.hit(req.user.user_id);
     const replacedMain = mainImage !== current.main_image ? [current.main_image] : [];
     await deleteImages([...removeExtras, ...replacedMain]);
     await audit(req, "recipe.updated", { targetId: current.recipe_id });
