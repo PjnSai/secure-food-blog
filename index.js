@@ -254,8 +254,11 @@ export function errorHandler(err, req, res, next) {
     });
   }
   if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
-  // "Busy" answers are expected under load: not logged, so a flood cannot fill the log.
-  if (!err.retryAfter) console.error(`Error on ${req.method} ${req.path}:`, err);
+  // Expected refusals (a limit, a lock-out, "busy") were made on purpose and
+  // shown to the person; they aren't logged as errors, so a flood of them
+  // can't fill the server log. Anything unexpected is logged in full.
+  const expected = err.expose && (err.status ?? 400) < 500 || err.retryAfter;
+  if (!expected) console.error(`Error on ${req.method} ${req.path}:`, err);
   return res.status(err.expose ? (err.status ?? 400) : 500).render("error.ejs", {
     title: "Something went wrong",
     message: err.expose ? err.message : "Sorry, something went wrong on our side. Please try again.",
