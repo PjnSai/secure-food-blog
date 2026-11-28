@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Secure Food Blog">
+  <!-- Original logo mark: a steaming bowl on a cream tile, in the site's colours. -->
+  <rect width="64" height="64" rx="14" fill="#fff6e4"/>
+  <path d="M24 16c-3-4 3-6 0-10M32 15c-3-4 3-6 0-10M40 16c-3-4 3-6 0-10" fill="none" stroke="#c98a2b" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M10 28h44c0 13-10 22-22 22S10 41 10 28z" fill="#9d062c"/>
+  <ellipse cx="32" cy="28" rx="22" ry="4" fill="#fadb9e"/>
+  <path d="M43 27l11-12" stroke="#6f0420" stroke-width="3" stroke-linecap="round"/>
+  <rect x="25" y="49" width="14" height="4" rx="2" fill="#6f0420"/>
+</svg>
