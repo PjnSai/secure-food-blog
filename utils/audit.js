@@ -55,6 +55,22 @@ function considerAlert(action) {
   });
 }
 
+// One email to every active admin about a site-wide condition (a free quota
+// nearly used, the database nearly full). At most once a day per subject, so
+// it can't be used to flood their inboxes or the email budget.
+const alertedOn = new Map(); // subject -> day sent
+export function alertAdmins(subject, text) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (alertedOn.get(subject) === today) return false;
+  alertedOn.set(subject, today);
+  sendInBackground(async () => {
+    const { rows } = await db.query("SELECT email_enc FROM users WHERE role = 'admin' AND status = 'active'");
+    for (const admin of rows) await mail.adminNotice(decryptField(admin, "email"), subject, text);
+  });
+  return true;
+}
+export const resetAdminAlerts = () => alertedOn.clear();
+
 // Write cap for events from signed-out visitors. Failed sign-ins, rejected
 // forms and blocked requests each write a row; without a cap one address
 // (or a botnet) could fill a small free database with log rows. Rows over
@@ -62,7 +78,7 @@ function considerAlert(action) {
 // as a single flagged "audit.suppressed" row, so nothing goes unnoticed.
 // Signed-in users' events are already bounded by their own limits.
 const perAddress = new RateLimiter({ windowMs: 60_000, max: () => config.limits.auditAnonPerMin, maxKeys: 20_000 });
-const sitewide = new RateLimiter({ windowMs: 60 * 60_000, max: () => config.limits.auditAnonPerHour });
+const sitewide = new RateLimiter({ windowMs: 60 * 60_000, max: () => config.limits.auditAnonPerHour, id: "audit-anon-hour" });
 let suppressed = { count: 0, since: 0, actions: new Map() };
 
 function withinAuditCap(req, actorId) {

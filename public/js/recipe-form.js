@@ -2,7 +2,7 @@
 // all fields and every image again.
 const ALLOWED = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 const MAX_BYTES = 5 * 1024 * 1024;
-const MAX_SIDE = 2000;
+const MAX_SIDE = 1600;
 
 // ---------------------------------------------------------------- rows
 
@@ -31,12 +31,14 @@ document.addEventListener("click", event => {
 });
 
 // ---------------------------------------------------------------- photos
-// Large phone photos are shrunk in the browser before upload (max 2000px,
+// Large phone photos are shrunk in the browser before upload (max 1600px,
 // JPEG, lower quality or size if needed to get under TARGET_BYTES). Photos are
-// stored in a small database, so the free-tier limit is 1 MB each. This also
+// stored in a small database and every view counts against the free host's
+// monthly data allowance, so they are kept to about 400 KB (the server
+// refuses anything over its own limit, 600 KB on the free tier). This also
 // converts iPhone HEIC photos where the browser can read them, and drops
 // location metadata.
-const TARGET_BYTES = 1000 * 1024;
+const TARGET_BYTES = 400 * 1024;
 
 async function shrink(file) {
   if (file.type === "image/gif") return file; // keep animations as they are

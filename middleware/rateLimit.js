@@ -19,7 +19,7 @@ setInterval(() => allLimiters.forEach(l => l.sweep()), 60_000).unref();
 // page apply immediately). `plain` answers with a bare 429 instead of a page,
 // for images and other files where a rendered page would be wasted work.
 export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip), message, plain = false }) {
-  const limiter = new RateLimiter({ windowMs, max });
+  const limiter = new RateLimiter({ windowMs, max, id: name });
   allLimiters.push(limiter);
 
   const middleware = (req, res, next) => {

@@ -29,9 +29,9 @@ test("long passwords use every character", async () => {
 });
 
 test("password policy follows NIST SP 800-63B-4 / NCSC", () => {
-  assert.match(passwordProblem("short"), /12 characters/);
-  assert.match(passwordProblem("elevenchars"), /12 characters/, "11 characters is refused");
-  assert.equal(passwordProblem("twelvechars!"), null, "exactly 12 is accepted");
+  assert.match(passwordProblem("short"), /8 characters/);
+  assert.match(passwordProblem("seven77"), /8 characters/, "7 characters is refused");
+  assert.equal(passwordProblem("eight888"), null, "exactly 8 is accepted");
   assert.match(passwordProblem("x".repeat(129)), /128/);
   assert.equal(passwordProblem("violin river teapot"), null, "three random words are fine");
   assert.equal(passwordProblem("lowercaseonlypassphrase"), null, "no composition rules");
@@ -41,7 +41,7 @@ test("password policy follows NIST SP 800-63B-4 / NCSC", () => {
   assert.match(passwordProblem("Alexandrina Montgomery", { firstName: "Alexandrina", lastName: "Montgomery" }), /name/);
   assert.match(passwordProblem("cookab12cd34", { handle: "cookab12cd34" }), /name/);
   assert.equal(passwordProblem("pujan's sushi night", { firstName: "Pujan" }), null, "whole-password match only, not parts");
-  assert.match(passwordProblem("éééééééééé"), /12 characters/, "length counts characters, not bytes");
+  assert.match(passwordProblem("ééééééé"), /8 characters/, "length counts characters, not bytes (7 characters, 14 bytes)");
 });
 
 test("unicode is normalised (NFC) so the same password always matches", async () => {

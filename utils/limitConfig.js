@@ -68,7 +68,7 @@ const DEFS = {
   codeLockMinutes:     { free: 15,  std: 15,   min: 5,  max: 60,   admin: false, text: "Minutes code entry pauses after too many wrong codes" },
   maxCodeStreak:       { free: 30,  std: 50,   min: 10, max: 100,  admin: false, text: "Consecutive wrong codes before a 24-hour pause (NIST: at most 100)" },
   // ---- Uploads and memory ----
-  maxImageKb:          { free: 1024, std: 5120, min: 256, max: 5120, admin: true, text: "Largest accepted image, in KB" },
+  maxImageKb:          { free: 600, std: 5120, min: 256, max: 5120, admin: true, text: "Largest accepted image, in KB" },
   maxUserImageMb:      { free: 20,  std: 100,  min: 1,  max: 500,  admin: true,  text: "Photos one account can store in total, in MB" },
   maxTotalImageMb:     { free: 400, std: 2000, min: 20, max: 20000, admin: true, text: "Photos the whole site can store in the database, in MB (free database: 1 GB in all)" },
   maxExtraImages:      { free: 3,   std: 5,    min: 0,  max: 5,    admin: true,  text: "Extra photos per recipe (plus one main photo)" },
@@ -83,6 +83,14 @@ const DEFS = {
   anonPagesPerDay:     { free: 3000, std: 30000, min: 200, max: 200000, admin: true, text: "Signed-out page views built from the database per day for the WHOLE site (cached pages are free)" },
   anonPagesPerAddressDay: { free: 150, std: 1000, min: 20, max: 5000, admin: true, text: "Signed-out page views built from the database per day for ONE address (stops one visitor using the whole site budget)" },
   anonAwakeMinutesPerDay: { free: 240, std: 1440, min: 30, max: 1440, admin: true, text: "Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake" },
+  // ---- Hosting quotas (graceful pause instead of the host suspending the site for the month) ----
+  outMbPerDay:         { free: 150, std: 30000, min: 20, max: 100000, admin: false, text: "Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month)" },
+  outMbPerAddressDay:  { free: 25,  std: 1000, min: 2,  max: 5000, admin: true,  text: "Data the site sends to one address per day, in MB" },
+  outSignedOutPct:     { free: 80,  std: 100,  min: 20, max: 100,  admin: false, text: "Share of the daily data budget visitors without a session may use (the rest is kept for members), %" },
+  dbAwakeMinutesPerDay:{ free: 720, std: 1440, min: 60, max: 1440, admin: false,  text: "Minutes a day anything may keep the database awake (Neon free: 100 CU-hours a month)" },
+  dbSizeMb:            { free: 1024, std: 10240, min: 256, max: 100000, admin: false, text: "Database size the host plan allows, in MB" },
+  dbWarnPct:           { free: 80,  std: 80,   min: 50, max: 95,   admin: false, text: "Database fullness (%) at which admins are emailed" },
+  dbFullPct:           { free: 90,  std: 90,   min: 60, max: 98,   admin: false, text: "Database fullness (%) at which new sign-ups, recipes, photos and comments pause" },
   // ---- CPU / database protection ----
   hashConcurrency:     { free: 1,   std: 4,    min: 1,  max: 4,    admin: false, text: "Password hashes computed at the same time (0.1 CPU: one at a time)" },
   hashQueueMax:        { free: 6,   std: 40,   min: 2,  max: 100,  admin: false, text: "Hashes allowed to wait before the site answers 'busy'" },
@@ -97,7 +105,13 @@ const DEFS = {
   // ---- Email budget (the provider's daily cap is the real limit) ----
   emailDailyBudget:    { free: 250, std: 400,  min: 20, max: 5000, admin: false, text: "Emails the app will send per day (keep below the provider's cap)" },
   emailReserve:        { free: 60,  std: 60,   min: 0,  max: 1000, admin: false, text: "Part of the budget kept for sign-in codes and security mail" },
-  // ---- Housekeeping ----
+  // ---- Housekeeping (garbage collection; strict on the free tier) ----
+  orphanImageHours:    { free: 2,   std: 24,   min: 1,  max: 72,   admin: false, text: "Hours before a photo not attached to any recipe is deleted" },
+  unconfirmedDays:     { free: 2,   std: 7,    min: 2,  max: 30,   admin: false, text: "Days before a sign-up whose email was never confirmed is deleted (links last 24 hours)" },
+  closedReportDays:    { free: 90,  std: 365,  min: 30, max: 730,  admin: false, text: "Days a dismissed or actioned report is kept" },
+  closedRequestDays:   { free: 90,  std: 365,  min: 30, max: 730,  admin: false, text: "Days a decided or expired two-admin request is kept" },
+  deletionGraceDays:   { free: 30,  std: 30,   min: 7,  max: 30,   admin: false, text: "Days after a member asks for deletion before the account is erased automatically (UK GDPR: within a month)" },
+  counterKeepDays:     { free: 3,   std: 7,    min: 2,  max: 30,   admin: false, text: "Days daily counters are kept" },
   auditKeepDays:       { free: 30,  std: 90,   min: 30, max: 365,  admin: false, text: "Days ordinary audit-log rows are kept (database floor: 30)" },
   auditKeepFlaggedDays:{ free: 120, std: 365,  min: 90, max: 730,  admin: false, text: "Days flagged audit-log rows are kept (database floor: 90)" },
   // ---- Audit log (stops failed or blocked requests filling the database) ----

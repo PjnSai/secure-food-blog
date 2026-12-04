@@ -68,6 +68,14 @@ CREATE TABLE recipes (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX recipes_user_idx    ON recipes (user_id);
+-- Text search (migration 007): trigram indexes let ILIKE '%word%' use an index.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE OR REPLACE FUNCTION recipe_ingredients_text(items TEXT[])
+RETURNS TEXT LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $$ SELECT array_to_string(items, chr(31)) $$;
+CREATE INDEX recipes_title_trgm_idx       ON recipes USING gin (title gin_trgm_ops);
+CREATE INDEX recipes_description_trgm_idx ON recipes USING gin (description gin_trgm_ops);
+CREATE INDEX recipes_ingredients_trgm_idx ON recipes USING gin (recipe_ingredients_text(ingredients) gin_trgm_ops);
 CREATE INDEX recipes_created_idx ON recipes (created_at DESC);
 
 CREATE TABLE comments (
@@ -234,6 +242,14 @@ CREATE TABLE images (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX images_owner_idx ON images (owner_id);
+
+-- Long-window rate-limit counters, saved so a restart doesn't reset them
+-- (migration 007, utils/quotaState.js).
+CREATE TABLE limiter_state (
+    id       VARCHAR(40) PRIMARY KEY,
+    entries  JSONB       NOT NULL,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- Session store used by connect-pg-simple.
 CREATE TABLE "session" (

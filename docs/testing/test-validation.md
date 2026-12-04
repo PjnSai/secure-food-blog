@@ -125,7 +125,7 @@ Every change was caught by at least one test.
 |---|---|---|
 | N13 | Sign-up loses its site-wide daily limiter | RT-12 |
 | N14 | An admin POST route loses its write limiter | RT-11 |
-| N15 | Minimum password length back to 8 | FT-02, FT-29, password policy unit test |
+| N15 | Minimum password length lowered below the policy of the time (12 then; since 4 Dec the policy is 8 with a second factor on every sign-in, see N38) | FT-02, FT-29, password policy unit test |
 | N16 | Deleting a member needs no admin password | FT-20 |
 | N17 | Resetting a member's 2FA needs no admin password | FT-31 |
 | N18 | Wrong 2FA codes not counted when turning 2FA off | ST-36 |
@@ -139,6 +139,25 @@ Every change was caught by at least one test.
 | N26 | New trust still issued when the setting is 0 | FT-46 |
 | N27 | Checkbox still shown when the setting is 0 | FT-46 |
 | N28 | Browse page size hard-coded back to 12 instead of read from the limits | FT-48 |
+
+## Checks added in the free-tier quota audit (4 December)
+
+| ID | Protection broken | Caught by |
+|---|---|---|
+| N29 | No per-address daily data cap | QT-02 |
+| N30 | No members' share of the daily data budget (signed-out visitors can use all of it) | QT-03 |
+| N31 | Database-time gate removed (pages keep waking the database after the day's time is used) | QT-06 |
+| N32 | Database time counts only the query's own 5 minutes, not the 5 minutes Neon stays awake afterwards | QT-07 |
+| N33 | Saved rate limits not loaded after a restart | QT-08 |
+| N34 | Saved rate-limit rows accepted with an expiry far beyond the window (a tampered row could lock keys out for days) | QT-08 |
+| N35 | Automatic erasure query no longer limited to members | Not caught alone, by design: the DELETE has its own `role = 'member'` condition. With both removed (N35b) QT-09 fails |
+| N36 | Unconfirmed sign-ups removed even while their link still works | QT-09 |
+| N37 | A nearly full database no longer pauses growth | QT-10 |
+| N38 | Minimum password length 7 | FT-29, password policy unit test |
+| N39 | Today's data total not read back after a restart | QT-05 |
+| N40 | The search separator (chr 31) allowed in input, so an ingredient search could match across two ingredients | QT-11 |
+| N41 | Closed reports removed whatever their age | QT-09 |
+| N42 | Streamed replies (static files) not counted against the data budget | QT-01 |
 
 ## Problems found by this validation, and fixed
 

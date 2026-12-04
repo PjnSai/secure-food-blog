@@ -13,7 +13,7 @@ import { RateLimiter } from "./rateLimiter.js";
 import { audit } from "./audit.js";
 
 export const STEP_UP_MAX_WRONG = config.limits.stepUpMaxWrong;
-const wrongGuesses = new RateLimiter({ windowMs: 15 * 60_000, max: STEP_UP_MAX_WRONG });
+const wrongGuesses = new RateLimiter({ windowMs: 15 * 60_000, max: STEP_UP_MAX_WRONG, id: "step-up-wrong" });
 
 // A correct password followed by a wrong second factor (for example when
 // turning two-factor off) is also a wrong guess: count it, so a stolen

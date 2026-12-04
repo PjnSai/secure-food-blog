@@ -1,5 +1,6 @@
 import pg from "pg";
 import { config } from "../config.js";
+import { markDbUse } from "../utils/dbAwake.js";
 
 // Connection pool. The app connects as the least-privilege blog_app role
 // (see db/roles.sql). statement_timeout stops slow queries tying up the
@@ -41,8 +42,16 @@ export async function withConnectRetry(task, { delays = [1000, 3000], sleep = ms
 // (retried), then the query runs once on it.
 const rawConnect = db.connect.bind(db);
 const rawQuery = db.query.bind(db);
-db.connect = (...args) => (args.length ? rawConnect(...args) : withConnectRetry(() => rawConnect()));
-db.query = (...args) => (typeof args.at(-1) === "function" ? rawQuery(...args) : retryingQuery(...args));
+// Every connection taken marks the database as awake now (utils/dbAwake.js).
+db.connect = (...args) => {
+  markDbUse();
+  return args.length ? rawConnect(...args) : withConnectRetry(() => rawConnect());
+};
+db.query = (...args) => {
+  if (typeof args.at(-1) !== "function") return retryingQuery(...args);
+  markDbUse();
+  return rawQuery(...args);
+};
 async function retryingQuery(...args) {
   const client = await db.connect();
   try {

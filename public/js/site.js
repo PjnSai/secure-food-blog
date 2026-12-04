@@ -27,12 +27,13 @@ for (const input of document.querySelectorAll("input[data-strength]")) {
     let level = 0;
     const words = value.trim().split(/\s+/).filter(w => w.length >= 3).length;
     if (value.length >= 1) level = 1;
-    if (value.length >= 12) level = 2;
+    const min = Number(input.getAttribute("minlength")) || 8;
+    if (value.length >= min) level = 2;
     if (value.length >= 16 || (value.length >= 12 && words >= 2)) level = 3;
     if (value.length >= 20 || (value.length >= 16 && words >= 3)) level = 4;
     meter.dataset.level = String(level);
     if (label) {
-      label.textContent = ["", "Too short (12 characters minimum)", "OK - longer is stronger", "Good", "Strong"][level];
+      label.textContent = ["", `Too short (${Number(input.getAttribute("minlength")) || 8} characters minimum)`, "OK - longer is stronger", "Good", "Strong"][level];
     }
   });
 }

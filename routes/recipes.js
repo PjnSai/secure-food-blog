@@ -120,7 +120,7 @@ router.get("/browse", searchLimit, async (req, res) => {
      FROM recipes r JOIN users u ON u.user_id = r.user_id
      WHERE r.is_hidden = FALSE AND u.status = 'active'
        AND ($1 = '' OR r.title ILIKE $2 OR r.description ILIKE $2
-            OR EXISTS (SELECT 1 FROM unnest(r.ingredients) i WHERE i ILIKE $2))
+            OR recipe_ingredients_text(r.ingredients) ILIKE $2)
        AND ($3 = '' OR $3 = ANY (r.tags))
        AND ${notBlocked("r.user_id", "$4")}
      ORDER BY r.created_at DESC
@@ -164,6 +164,10 @@ async function recipeAllowance(userId) {
 }
 
 router.get("/recipes/new", requireAuth, async (req, res) => {
+  // Say so before anyone types a whole recipe that can't be saved.
+  if (!isOn("uploadsOpen")) {
+    return res.status(503).render("error.ejs", { title: "Posting paused", message: "New recipes are paused for a short while. Please try again later." });
+  }
   res.render("recipe-form.ejs", {
     recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
     allowance: await recipeAllowance(req.user.user_id),
@@ -290,7 +294,7 @@ router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, (req, res) => {
 // Edits: the uploads switch applies to them too (an edit can add photos),
 // and each account has a daily number of edits, so the edit form can't be
 // used to rewrite content or churn photos without end.
-const editsPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyRecipeEdits") });
+const editsPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyRecipeEdits"), id: "recipe-edits-day" });
 function editAllowed(req, res, next) {
   if (!isOn("uploadsOpen")) {
     return res.status(503).render("error.ejs", { title: "Editing paused", message: "Editing recipes is paused for a short while. Your recipe hasn't changed. Please try again later." });

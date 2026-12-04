@@ -53,6 +53,7 @@ export async function resetDb() {
   await db.query(`DELETE FROM "session"`);
   await db.query("DELETE FROM site_settings");
   await db.query("DELETE FROM daily_counters");
+  await db.query("DELETE FROM limiter_state");
   for (const table of ["admin_requests", "reports", "login_otps", "comments", "follows", "blocks", "recipes", "images", "users"]) {
     await db.query(`DELETE FROM ${table}`);
   }

@@ -10,8 +10,9 @@ page lists what changed, why, and where to find it.
 | Runtime dependencies | 14 (incl. deprecated `csurf`, compiled `bcrypt`, `axios`, `helmet`, `slugify`, `body-parser`, `nodemon`) | 8, no compiled add-ons, `npm audit`: 0 vulnerabilities |
 | Third-party browser code | Bootstrap JS/CSS, Ionicons (`@latest`), Google Fonts, Material Symbols, no SRI | None |
 | Security code written in the project | Validation, sanitising, session checks | Also CSRF, rate limiting, security headers, password hashing, TOTP, recovery codes, trusted browsers, encryption helpers, upload checks |
-| Automated tests | 39 unit tests (one file) | 304: unit, functional (every feature), security (each attack over HTTP) and production-mode tests, validated by 71 deliberate-break checks (one is an equivalent change that cannot be caught) ([test-validation.md](testing/test-validation.md)) |
+| Automated tests | 39 unit tests (one file) | 316: unit, functional (every feature), security (each attack over HTTP), free-tier quota and production-mode tests, validated by 85 deliberate-break checks (two are second layers that cannot fail on their own, by design) ([test-validation.md](testing/test-validation.md)) |
 | Roles | Members only | Members and admins, two-admin rule, audit log |
+| Hosting limits | Localhost only, none | Daily budgets for data sent and database time that keep a month inside Render's and Neon's free plans, database size guard, strict hourly garbage collection, calm "back at midnight" pages |
 
 ## The five required vulnerabilities
 
@@ -28,7 +29,7 @@ page lists what changed, why, and where to find it.
 | Area | Original | Now |
 |---|---|---|
 | Password hashing | `bcrypt(password + pepper)`, cost 10. bcrypt ignores input past 72 bytes, so the pepper was dropped for long passwords. | `scrypt(HMAC-SHA256(pepper, password))` with a random salt (OWASP settings), Node's built-in crypto, settings stored with each hash so they can be raised later. |
-| Password rules | 8+ characters with upper, lower and a number. | NIST SP 800-63B-4 / NCSC: 12+ characters (the original's 8 is only allowed when a second factor is always required, and trusted browsers can skip it), no composition rules, any characters, breached and context-word blocklist, show-password buttons. |
+| Password rules | 8+ characters with upper, lower and a number. | NIST SP 800-63B-4 / NCSC: 8+ characters with a second factor on every sign-in (code, app, or a hashed, rotating trusted-browser secret), no composition rules, any characters, breached and context-word blocklist, show-password buttons. |
 | Encryption | AES-256-GCM (code adapted from Stack Overflow) on names, email, phone. Email lookups decrypted every row; the UNIQUE constraint on email did nothing. | AES-256-GCM with column binding; keyed blind index for one-query email lookups and a working unique constraint; phone number no longer collected. |
 | Second factor | Email code (hashed, 5 attempts). | Email code, or an authenticator app written from RFC 6238 (tested against the RFC's own vectors), recovery codes, optional 14-day trusted browser for members. |
 | Lockout | Permanent after 6 failures (anyone could lock anyone out). | 15-minute pause after 5 failures, owner emailed; per-IP limits. |

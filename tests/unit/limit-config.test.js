@@ -68,7 +68,7 @@ test("LC-08 photo storage limits: per account fits inside the site cap, both adj
   }
   const free = resolveLimits({}).values;
   assert.ok(free.maxTotalImageMb <= 512, "free-tier photo cap leaves room in a 1 GB database for everything else");
-  assert.equal(free.maxImageKb, 1024);
+  assert.equal(free.maxImageKb, 600, "each photo view is cheap against Render's 5 GB a month (the browser shrinks photos to about 400 KB)");
   assert.ok(ADMIN_EDITABLE.includes("maxUserImageMb") && ADMIN_EDITABLE.includes("maxTotalImageMb"));
   assert.equal(clampLimit("maxTotalImageMb", 1), resolveLimits({}).defs.maxTotalImageMb.min, "can't be set so low that uploads silently stop");
 });
@@ -114,7 +114,7 @@ const FREE_TIER_CEILINGS = {
   maxFailedLogins: 5,
   maxFailedCodes: 8,
   maxCodeStreak: 30,
-  maxImageKb: 1024,
+  maxImageKb: 600,
   maxUserImageMb: 20,
   maxTotalImageMb: 400,
   maxExtraImages: 3,
@@ -129,7 +129,19 @@ const FREE_TIER_CEILINGS = {
   hashQueueMax: 6,
   maxBrowsePage: 50,
   emailDailyBudget: 250,
-  emailReserve: 60
+  emailReserve: 60,
+  outMbPerDay: 150,
+  outMbPerAddressDay: 25,
+  outSignedOutPct: 80,
+  dbAwakeMinutesPerDay: 720,
+  dbWarnPct: 80,
+  dbFullPct: 90,
+  orphanImageHours: 2,
+  unconfirmedDays: 2,
+  closedReportDays: 90,
+  closedRequestDays: 90,
+  deletionGraceDays: 30,
+  counterKeepDays: 3,
 };
 
 test("LC-20 no abuse-related free-tier limit is looser than its pinned ceiling", () => {
@@ -137,5 +149,34 @@ test("LC-20 no abuse-related free-tier limit is looser than its pinned ceiling",
   for (const [key, ceiling] of Object.entries(FREE_TIER_CEILINGS)) {
     assert.ok(key in free, `${key} still exists`);
     assert.ok(free[key] <= ceiling, `${key} is ${free[key]}, ceiling ${ceiling}`);
+  }
+});
+
+// The provider allowances checked against the providers' pages on 4 Dec 2026.
+// If a provider changes them, change these numbers and this test says which
+// limits no longer fit.
+const FREE_PLANS = {
+  renderOutboundMbPerMonth: 5 * 1024,  // Render Hobby workspace
+  neonCuHoursPerMonth: 100,            // Neon Free, per project
+  neonComputeCu: 0.25,                 // fixed smallest size (set min = max = 0.25 CU)
+  neonEgressMbPerMonth: 5 * 1024,      // Neon Free, per project
+  neonStorageMb: 1024,                 // Neon Free, per project
+  brevoEmailsPerDay: 300,              // Brevo Free
+};
+
+test("LC-21 the free-tier limits keep a 31-day month inside every free plan, so no provider can suspend the site mid-month", () => {
+  const L = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
+  const month = 31;
+  assert.ok(L.outMbPerDay * month < FREE_PLANS.renderOutboundMbPerMonth,
+    `outbound: ${L.outMbPerDay * month} MB a month must stay under ${FREE_PLANS.renderOutboundMbPerMonth}`);
+  const cuHours = (L.dbAwakeMinutesPerDay / 60) * FREE_PLANS.neonComputeCu * month;
+  assert.ok(cuHours < FREE_PLANS.neonCuHoursPerMonth, `database time: ${cuHours} CU-hours a month must stay under ${FREE_PLANS.neonCuHoursPerMonth}`);
+  assert.ok(L.anonAwakeMinutesPerDay <= L.dbAwakeMinutesPerDay, "signed-out visitors' share is part of the whole day's database time");
+  assert.ok(L.photoDbMbPerDay * month < FREE_PLANS.neonEgressMbPerMonth * 0.8, "photo reads leave 20% of Neon's transfer for pages");
+  assert.ok(L.maxTotalImageMb < FREE_PLANS.neonStorageMb * L.dbFullPct / 100 * 0.5, "photos can use at most half the room before growth pauses");
+  assert.ok(L.dbSizeMb <= FREE_PLANS.neonStorageMb, "the size guard measures against the real plan size");
+  assert.ok(L.emailDailyBudget < FREE_PLANS.brevoEmailsPerDay, "emails stop before Brevo's daily cap");
+  for (const key of ["outMbPerDay", "dbAwakeMinutesPerDay"]) {
+    assert.equal(resolveLimits({}).defs[key].admin, false, `${key} can't be raised from a (possibly hijacked) admin session`);
   }
 });

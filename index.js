@@ -17,8 +17,13 @@ import { runMaintenanceIfDue } from "./utils/maintenance.js";
 import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
 import { audit } from "./utils/audit.js";
 import { TERMS_VERSION } from "./utils/legal.js";
+import { MIN_PASSWORD_LENGTH } from "./utils/passwords.js";
 import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
 import { anonymousPageCache } from "./middleware/pageCache.js";
+import { outboundBudget } from "./utils/outboundBudget.js";
+import { dbAwakeRefused, firstAwakeRefusal, secondsToReset as awakeReset } from "./utils/dbAwake.js";
+import { loadQuotaState, saveQuotaState } from "./utils/quotaState.js";
+import { limit } from "./utils/settings.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -38,7 +43,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
 // Defaults so templates also render on early errors (before the session loads).
-Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true });
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH });
 app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>
@@ -52,6 +57,27 @@ app.use((req, res, next) => {
   if (!config.isProduction || req.secure || req.path === "/healthz") return next();
   return res.redirect(308, config.baseUrl + req.originalUrl);
 });
+
+// Every byte sent counts against the host's free monthly data allowance
+// (Render Hobby: 5 GB; going over suspends the site for the month). This
+// counts all of it and pauses the site for the day before that can happen
+// (utils/outboundBudget.js).
+app.use(outboundBudget(cookieName));
+
+// Free database time (Neon: 100 compute-hours a month). Once today's share
+// is used, anything that would wake the database gets a calm page instead;
+// cached pages, styles and cached photos still work (utils/dbAwake.js).
+const quotaChecksOff = () => process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test";
+function dbAwakeGate(req, res, next) {
+  if (quotaChecksOff() || req.path === "/healthz" || !dbAwakeRefused(limit("dbAwakeMinutesPerDay"))) return next();
+  if (firstAwakeRefusal()) console.warn("Database time for today used up; pausing pages that need it until midnight UTC.");
+  const hours = Math.max(1, Math.round(awakeReset() / 3600));
+  res.set({ "Retry-After": String(awakeReset()), "Cache-Control": "no-store" });
+  return res.status(503).render("error.ejs", {
+    title: "Back at midnight",
+    message: `This free site has used its database time for today, so it's resting until midnight UTC (about ${hours} ${hours === 1 ? "hour" : "hours"}). Nothing you've saved is lost.`,
+  });
+}
 
 app.use(securityHeaders);
 // Crawlers that name themselves (AI and SEO scrapers, and search engines while
@@ -93,7 +119,7 @@ app.get("/uploads/:name", limits.photos, async (req, res) => {
   if (cached) return send(cached);
 
   const address = ipBucket(req.ip);
-  const refusal = await budgetRefusal(address);
+  const refusal = (!quotaChecksOff() && dbAwakeRefused(limit("dbAwakeMinutesPerDay"))) ? "awake" : await budgetRefusal(address);
   if (refusal) {
     res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
     return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
@@ -155,6 +181,7 @@ app.get("/.well-known/security.txt", (req, res) => {
 // cached page never touches the database or counts as a visit that keeps
 // /healthz checking it (middleware/pageCache.js).
 app.use(anonymousPageCache(cookieName));
+app.use(dbAwakeGate);
 
 // Housekeeping and settings are driven by real visits, not timers, so an
 // idle free database can scale to zero (see utils/settings.js and
@@ -163,6 +190,7 @@ app.use(async (req, res, next) => {
   lastVisitAt = Date.now();
   runMaintenanceIfDue();
   await refreshSettingsIfStale();
+  await loadQuotaState(); // once a day / after a restart: today's totals and saved rate limits
   // Pages hide their "Sign up" links, and the sign-up page shows a notice
   // instead of the form, while an admin has sign-ups switched off.
   res.locals.signupsOpen = isOn("signupsOpen");
@@ -312,7 +340,9 @@ if (isMain) {
   // the host stops or restarts the app.
   const shutdown = signal => {
     console.log(`${signal} received, shutting down.`);
-    server.close(() => db.end().finally(() => process.exit(0)));
+    // Save today's budgets and long-window rate limits first, so the restart
+    // (or the free host waking the app later) carries on where it stopped.
+    server.close(() => saveQuotaState().catch(() => {}).finally(() => db.end().finally(() => process.exit(0))));
     setTimeout(() => process.exit(1), 10_000).unref();
   };
   process.on("SIGTERM", shutdown);

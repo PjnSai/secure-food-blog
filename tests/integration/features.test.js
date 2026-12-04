@@ -75,7 +75,7 @@ test("FT-02 sign-up validation explains what's wrong", async () => {
   const base = { _csrf: c.csrf(), firstName: "Nia", lastName: "Cook", email: "x@example.test" };
   const short = await c.post("/signup", { ...base, password: "short", passwordConfirm: "short" });
   assert.equal(short.status, 400);
-  assert.match(short.text, /at least 12 characters/);
+  assert.match(short.text, /at least 8 characters/);
   const siteName = await c.post("/signup", { ...base, password: "Secure Food Blog", passwordConfirm: "Secure Food Blog" });
   assert.match(siteName.text, /too easy to guess/);
   const mismatch = await c.post("/signup", { ...base, password: PASSWORD, passwordConfirm: `${PASSWORD}!` });
@@ -609,14 +609,15 @@ test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", 
   assert.equal((await db.query("SELECT 1 FROM login_otps")).rows.length, 0);
 });
 
-test("FT-29 the password minimum is 12: 11 characters is refused, 12 is accepted", async () => {
+test("FT-29 the password minimum is 8 (every sign-in also needs a second factor): 7 characters is refused, 8 is accepted", async () => {
   const c = client();
   await c.get("/signup");
   const form = password => ({ _csrf: c.csrf(), firstName: "Kai", lastName: "Lee", email: "kai@example.test", password, passwordConfirm: password, agree: "on" });
-  const tooShort = await c.post("/signup", form("tide-owl-42"));
+  const tooShort = await c.post("/signup", form("tide-ow"));
   assert.equal(tooShort.status, 400);
-  assert.match(tooShort.text, /at least 12 characters/);
-  const res = await c.post("/signup", form("tide-owl-421"));
+  assert.match(tooShort.text, /at least 8 characters/);
+  assert.match(tooShort.text, /minlength="8"/, "the form shows the same minimum as the server");
+  const res = await c.post("/signup", form("tide-owl"));
   assert.match(res.text, /Check your email/);
 });
 

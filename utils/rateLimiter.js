@@ -2,13 +2,62 @@
 // Counters live in memory, which suits a single-server deployment. Each
 // limiter has a cap on how many keys it tracks so an attacker cannot
 // exhaust memory by sending requests from many addresses.
+//
+// Limiters with a window of 15 minutes or more that are given an `id` are
+// also saved to the database (table limiter_state) by housekeeping and on
+// shutdown, and loaded again after a restart (utils/quotaState.js). So a
+// restart, or the free host putting the app to sleep, doesn't give anyone a
+// fresh allowance of sign-ups, emails or sign-in attempts.
+const SAVED = new Map(); // id -> limiter
+const MAX_SAVED_KEYS = 5000;
+export const LONG_WINDOW_MS = 15 * 60_000;
+
 export class RateLimiter {
-  constructor({ windowMs, max, maxKeys = 50_000, now = () => Date.now() }) {
+  constructor({ windowMs, max, maxKeys = 50_000, now = () => Date.now(), id = null }) {
     this.windowMs = windowMs;
     this._max = max; // a number, or a function returning one (so an admin can change it live)
     this.maxKeys = maxKeys;
     this.now = now;
     this.hits = new Map();
+    this.id = id;
+    if (id && windowMs >= LONG_WINDOW_MS) {
+      if (SAVED.has(id)) throw new Error(`Two rate limiters share the id ${id}`);
+      SAVED.set(id, this);
+    }
+  }
+
+  static saved() {
+    return SAVED;
+  }
+
+  // Live counters worth keeping: [key, count, resetAt], busiest first, capped.
+  snapshot(now = this.now()) {
+    const live = [];
+    for (const [key, entry] of this.hits) if (entry.resetAt > now) live.push([key, entry.count, entry.resetAt]);
+    live.sort((a, b) => b[1] - a[1]);
+    return live.slice(0, MAX_SAVED_KEYS);
+  }
+
+  // Merges saved counters back in. Never lowers a live count, and ignores
+  // anything malformed or already expired (a tampered row can only ever make
+  // limits stricter for the keys in it, never looser).
+  restore(entries, now = this.now()) {
+    if (!Array.isArray(entries)) return 0;
+    let restored = 0;
+    for (const item of entries.slice(0, MAX_SAVED_KEYS)) {
+      if (!Array.isArray(item) || item.length !== 3) continue;
+      const [key, count, resetAt] = item;
+      if (typeof key !== "string" || key.length > 200 || !Number.isInteger(count) || count < 1) continue;
+      if (!Number.isFinite(resetAt) || resetAt <= now || resetAt > now + this.windowMs) continue;
+      const entry = this.hits.get(key);
+      if (entry && entry.resetAt > now) {
+        entry.count = Math.max(entry.count, count);
+      } else if (this.hits.size < this.maxKeys) {
+        this.hits.set(key, { count, resetAt });
+      }
+      restored += 1;
+    }
+    return restored;
   }
 
   get max() {

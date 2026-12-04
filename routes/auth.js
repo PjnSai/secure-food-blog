@@ -53,8 +53,8 @@ burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 // password reset) one address can be sent, so the forms can't be used to
 // flood someone's inbox. Only limits emails, never sign-in, so it can't be
 // used to lock anyone out.
-const mailPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.accountEmailsPerHour });
-const mailPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.accountEmailsPerDay });
+const mailPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.accountEmailsPerHour, id: "account-mail-hour" });
+const mailPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.accountEmailsPerDay, id: "account-mail-day" });
 const canEmail = email => {
   const key = emailIndex(email, config.emailIndexKey);
   if (mailPerDay.isBlocked(key)) return false;
@@ -65,14 +65,14 @@ const canEmail = email => {
 // Emailed sign-in codes per account per day: each one costs from the small
 // daily email budget. People who sign in more often should use an
 // authenticator app or trust their browser (neither uses email).
-const codesPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.loginCodesPerDay });
+const codesPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.loginCodesPerDay, id: "login-codes-day" });
 const CODES_USED_UP = "You've had a lot of sign-in codes by email today. Please try again tomorrow, or set up an authenticator app on the Account page so you don't need email codes.";
 
 // Site-wide failed sign-ins (credential stuffing from many addresses slips
 // under every per-address limit). Over the hourly threshold, every sign-in
 // answer is slowed by 2 seconds (a timer, no CPU) and admins are emailed
 // once an hour.
-const failedSitewide = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.failedLoginsSiteHour });
+const failedSitewide = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.failedLoginsSiteHour, id: "failed-logins-site" });
 let breakerAlertedAt = 0;
 async function recordFailedLogin(req) {
   const { allowed, firstBlocked } = failedSitewide.hit("all");
@@ -90,7 +90,7 @@ const slowIfUnderAttack = () => (failedSitewide.isBlocked("all") ? new Promise(r
 // someone could keep an account locked (or just keep hitting it) and turn
 // the notice into a stream of email to the owner, using up the daily email
 // budget as well.
-const pauseMailLimiter = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: 1 });
+const pauseMailLimiter = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: 1, id: "pause-mail-day" });
 const canSendPauseMail = (kind, userId) => pauseMailLimiter.hit(`${kind}:${userId}`).allowed;
 
 const pausedMessage = minutes =>

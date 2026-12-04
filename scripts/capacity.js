@@ -6,6 +6,10 @@
 //   DEPLOY_PROFILE=standard npm run capacity
 //   CAP_HASH_MS=900 CAP_DB_MB=512 npm run capacity
 //
+// Measured on 4 Dec 2026 (one full CPU core): a page costs 3-5 ms of CPU and a
+// password hash about 210 ms. Render's free instance has 0.1 CPU, so the
+// defaults below are those figures x10.
+//
 // It is a back-of-envelope model, not a load test. Every assumption is
 // printed, and the ones that depend on your deployment (CAP_*) can be
 // overridden. Measure real figures (hash time on the host, database size)
@@ -26,8 +30,13 @@ const A = {
   spinDownMin: 15,                         // Render free: sleeps after 15 min without requests
   visitMin: num("CAP_VISIT_MIN", 5),       // average length of one visit
   hashMb: 32,                              // scrypt N=2^15, r=8 (utils/passwords.js)
-  hashMs: num("CAP_HASH_MS", 600),         // time of ONE hash on the host: MEASURE THIS
-  photoKb: num("CAP_PHOTO_KB", 350),       // a typical phone photo after the 1 MB cap and JPEG metadata removal
+  hashMs: num("CAP_HASH_MS", 2100),        // time of ONE hash on the host (210 ms measured on a full core, x10 for 0.1 CPU)
+  pageCpuMs: num("CAP_PAGE_CPU_MS", 45),   // CPU time of one page on the host (3-5 ms on a full core, x10)
+  secondsPerPage: num("CAP_SECONDS_PER_PAGE", 20), // a person browsing opens a page about every 20 s
+  outboundMbMonth: num("CAP_OUT_MB", 5 * 1024), // Render Hobby: 5 GB outbound a month
+  firstVisitMb: num("CAP_FIRST_VISIT_MB", 3),   // new visitor: ~40 KB of pages, 21 KB CSS/JS, 96 KB home photo, ~12 recipe photos at ~250 KB
+  repeatVisitMb: num("CAP_REPEAT_VISIT_MB", 0.75), // returning visitor: browser keeps photos 7 days, CSS/JS 1 day
+  photoKb: num("CAP_PHOTO_KB", 250),       // a typical phone photo after the browser shrinks it (1600 px, ~400 KB at most)
 };
 // ---- Per-person footprint in the database (bytes).
 const TYPICAL = { recipes: 3, comments: 20, follows: 10 };
@@ -58,7 +67,7 @@ row("Daily active people (email codes)", fmt(L.emailDailyBudget / 0.5), fmt(L.em
 
 // 3. Neon compute hours -> visits a day. The 60 s settings refresh keeps the
 // database awake while the app is awake, so database hours ~ app-awake hours.
-const hoursPerDay = A.cuHours / A.cu / 30;
+const hoursPerDay = Math.min(A.cuHours / A.cu / 31, L.dbAwakeMinutesPerDay / 60); // the app pauses at dbAwakeMinutesPerDay
 const awakeFraction = hoursPerDay / 24;
 const tHours = (A.spinDownMin + A.visitMin) / 60;
 const spread = Math.max(0, -Math.log(1 - Math.min(awakeFraction, 0.999)) / tHours) * 24;
@@ -68,12 +77,25 @@ const visitsPerPerson = 1.5;
 row("Daily active people (compute hours)", fmt(spread * 3 / visitsPerPerson), fmt(spread / visitsPerPerson),
   `${visitsPerPerson} visits per active person per day`);
 
+// 3b. Render outbound data -> visits a day. Every byte sent counts,
+// including photos served from memory, so photos decide this.
+const outDay = Math.min(L.outMbPerDay, A.outboundMbMonth / 31);
+row("Visits per day (Render 5 GB data a month)", fmt(outDay / A.repeatVisitMb), fmt(outDay / A.firstVisitMb),
+  `${L.outMbPerDay} MB a day (x31 < 5 GB); typical = returning visitors (~${A.repeatVisitMb} MB), worst = all new (~${A.firstVisitMb} MB, mostly photos)`);
+
+// 3c. CPU -> people using the site at the same moment
+const pagesPerSec = 1000 / A.pageCpuMs;
+row("People browsing at the same moment (CPU)", fmt(pagesPerSec * A.secondsPerPage * 0.5), fmt(pagesPerSec * A.secondsPerPage),
+  `~${pagesPerSec.toFixed(0)} pages a second at 0.1 CPU, one page per person every ${A.secondsPerPage} s; typical keeps the CPU half free so pages stay quick`);
+row("Database connections at once", String(L.dbPoolMax), String(L.dbPoolMax), "queries take a few ms, so 5 serve the CPU's whole page rate; more requests wait briefly in the pool");
+
 // 4. Memory -> bursts
 const hashPeak = L.hashConcurrency * A.hashMb;
 const uploadPeak = L.maxConcurrentUploads * (1 + L.maxExtraImages) * (L.maxImageKb / 1024);
-const ramPeak = A.baseRamMb + hashPeak + uploadPeak;
+const pageCachePeak = L.pageCacheEntries * 0.012; // ~12 KB a cached page
+const ramPeak = A.baseRamMb + hashPeak + uploadPeak + L.photoCacheMb + pageCachePeak;
 row("Peak memory", `${ramPeak.toFixed(0)} MB of ${A.ramMb} MB`, ramPeak < A.ramMb ? "fits" : "TOO HIGH",
-  `base ${A.baseRamMb} + hashing ${hashPeak} + uploads ${uploadPeak.toFixed(0)} (all slots full)`);
+  `base ${A.baseRamMb} + hashing ${hashPeak} + uploads ${uploadPeak.toFixed(0)} (all slots full) + photo cache ${L.photoCacheMb} + page cache ${pageCachePeak.toFixed(0)}`);
 
 // 5. Sign-in throughput (scrypt is the CPU bottleneck)
 const hashesPerMin = (60_000 / A.hashMs) * L.hashConcurrency;
@@ -94,8 +116,8 @@ const width = out.reduce((w, r) => r.map((c, i) => Math.max(w[i] ?? 0, c.length)
 console.log(`\nProfile: ${profile}\n`);
 console.log(["Measure", "Typical", "Worst case"].map((h, i) => h.padEnd(width[i])).join("  ") + "  Notes");
 for (const r of out) console.log(r.slice(0, 3).map((c, i) => c.padEnd(width[i])).join("  ") + "  " + r[3]);
-const bottleneckDaily = Math.min(L.emailDailyBudget / 0.5, spread * 3 / visitsPerPerson);
+const bottleneckDaily = Math.min(L.emailDailyBudget / 0.5, spread * 3 / visitsPerPerson, outDay / A.repeatVisitMb / visitsPerPerson);
 console.log(`\nSummary (${profile}): about ${fmt(bottleneckDaily)} active people a day in a typical pattern, `
-  + `${fmt(Math.min(L.emailDailyBudget / 2, spread / visitsPerPerson))} if everything goes wrong at once; `
+  + `${fmt(Math.min(L.emailDailyBudget / 2, spread / visitsPerPerson, outDay / A.firstVisitMb / visitsPerPerson))} if everything goes wrong at once; `
   + `up to ~${fmt(usable / mb(dbPerPerson(TYPICAL)))} registered accounts before the database fills.`);
 console.log("These are estimates. Measure hash time and database size on your host and re-run with CAP_* values.\n");

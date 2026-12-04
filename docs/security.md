@@ -285,7 +285,7 @@ Stored as `scrypt$N$r$p$salt$hash`, using Node's built-in `crypto.scrypt`.
 
 | Rule | Why |
 |---|---|
-| At least 12 characters, up to 128 | NIST allows 8 only when a second factor is always required; a trusted browser can sign in with the password alone, so the stricter 12 is used (NCSC: length over complexity); long passphrases allowed |
+| At least 8 characters, up to 128 | NIST SP 800-63B-4 allows 8 when the password is only ever one of two factors. Every sign-in here needs a second factor: an emailed code, an authenticator app, or a trusted browser (a random 256-bit secret bound to that browser, stored only as a hash, replaced on every use, ended by any password change or reset, members only, and off entirely when an admin sets 0 days). Breached passwords are refused. NCSC: length over complexity; long passphrases allowed |
 | Any characters, including spaces, accents and emoji; Unicode normalised (NFC) before hashing | NIST: accept all characters and normalise so the same password always matches |
 | No composition rules ("must include a symbol") | NIST forbids them; NCSC says they push people to predictable patterns |
 | Rejected if found in data breaches (Have I Been Pwned, k-anonymity, fails closed) | NIST blocklist and NCSC deny list |
@@ -488,13 +488,19 @@ Node's built-in `crypto` module.
 
 ## Known limits
 
-- Rate-limit counters are kept in memory, so they reset on restart and aren't
-  shared between several servers. (Daily limits and lockouts are stored in the
-  database, so they do survive.)
-- Search uses `ILIKE` over every recipe. Fine at this size; a busy site would add
-  a PostgreSQL trigram index (`pg_trgm`).
+- Rate-limit counters live in memory for speed. Since 4 December every limiter
+  with a window of 15 minutes or more is saved to the database (`limiter_state`)
+  hourly and on shutdown and loaded after a restart, so a restart or the free
+  host sleeping no longer resets sign-up, email, code or password-guess limits.
+  Per-minute limits still reset (at most one minute of extra allowance). They
+  aren't shared between several servers; one free instance is all there is.
+- Search has trigram indexes (`pg_trgm`, migration 007), so it reads only the
+  matching recipes.
 - A very large distributed denial-of-service attack has to be absorbed in front of
-  the app (for example by a CDN), not inside it.
+  the app (for example by Cloudflare's free plan with a domain name), not inside it.
+  Inside the app, the daily data and database-time budgets mean such an attack
+  can at worst pause the site until midnight UTC; it cannot get the free host or
+  database suspended for the month.
 - Images are checked and their metadata removed (JPEG EXIF/XMP/IPTC/comments,
   PNG text/EXIF/time chunks, WebP EXIF/XMP), but not fully re-encoded.
 - Free tiers: photos are served from a 64 MB memory cache and a daily byte
@@ -513,4 +519,6 @@ Node's built-in `crypto` module.
 - **Email budget.** A daily counter in the database stops the app exceeding the email provider's cap. Security-critical mail (sign-in codes, resets, notices) may use the whole budget; ordinary mail stops `emailReserve` short of it.
 - **Adjustability.** `DEPLOY_PROFILE` and `LIMIT_<NAME>` in the environment; admin page for the low-risk ones, each change needs the admin's password, is clamped to a range and is audit-logged. Login, lock-out and hashing limits are environment-only on purpose.
 - **Audit log retention.** The app role cannot delete audit rows. A `SECURITY DEFINER` function removes rows older than the configured age (minimum 30 days, 90 days for flagged rows), run by the hourly maintenance task.
-- **Known limits.** Rate limiters are in memory and per instance (fine for one free instance; use a shared store before scaling out). Photos live in the database, so they count against its size (Neon free: 1 GB storage, about 5 GB transfer a month); the per-account and site-wide photo caps protect that. Figures from `npm run capacity` are estimates, not load tests.
+- **Free-tier quotas (4 Dec).** Render's free workspace includes 5 GB of outbound data a month and suspends the site for the rest of the month when it is used (no payment method). Every byte sent is counted (`utils/outboundBudget.js`): 150 MB a day for the site, 25 MB a day per address, and 20% of the day kept for people with a session. Neon's free plan allows 100 CU-hours a month; database time is counted in 5-minute slots, pessimistically (`utils/dbAwake.js`), and capped at 12 hours a day. When a budget is used the site answers with a short notice until midnight UTC, and further requests from that address in the same minute get no reply at all, so a flood of refused requests costs almost nothing. Both totals are saved to the database and read back after a restart. The database size is measured hourly (`utils/storageGuard.js`): admins are emailed at 80% and sign-ups, new recipes, photos and comments pause at 90%. `LC-21` fails if any free-tier limit would let a 31-day month exceed a provider's allowance.
+- **Garbage collection.** Housekeeping (hourly, on a real visit) removes expired sessions, codes, reset links, trusted browsers and two-admin requests; unconfirmed sign-ups a day after their link died; members' accounts 30 days after they asked for deletion (admins never automatically); closed reports after 90 days and open reports whose target is gone; decided admin requests after 90 days; photos not attached to a recipe after 2 hours; counters after 3 days; saved limiter rows after a day; audit rows after 30 days (flagged: 120). Every age is a limit in `utils/limitConfig.js`.
+- **Known limits.** Per-minute rate limits reset on restart (long windows are saved). Photos live in the database, so they count against its size and are the largest part of the data sent; the per-account and site-wide caps, the browser shrinking photos to about 400 KB, and the daily budgets protect that. Figures from `npm run capacity` are estimates, not load tests.

@@ -1,24 +1,25 @@
 # Free-tier deployment checklist
 
-Only what is needed to set up and run this app on free hosting. Checked against provider pages on 18 Nov 2026; free plans change often, so re-check the limits before you rely on them.
+Only what is needed to set up and run this app on free hosting. Checked against provider pages on 4 Dec 2026; free plans change often, so re-check the limits before you rely on them (`LC-21` in `tests/unit/limit-config.test.js` holds the figures).
 
 ## Recommended stack
 
 | Part | Choice | Why |
 |---|---|---|
-| Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included |
-| Database | **Neon** free Postgres | 1 GB, no expiry, scales to zero. Hours cap is the main limit (see below) |
+| Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included. Free instance: 0.1 CPU, 512 MB, 750 hours a month, sleeps after 15 idle minutes. The free (Hobby) workspace includes **5 GB of outbound data a month**; without a payment method, going over suspends the site for the rest of the month, so the app stops at 150 MB a day |
+| Database | **Neon** free Postgres | 1 GB, 100 CU-hours and 5 GB transfer a month, no expiry, scales to zero after 5 minutes. The app caps database time at 12 hours a day |
 | Email | **Brevo** free, sent through its **HTTPS API** | 300 emails a day. Render's free tier blocks SMTP, so the API is required |
-| DNS, CDN, WAF | **Cloudflare** free (optional, later) | DNS, caching, DDoS protection |
+| DNS, CDN, WAF | **Cloudflare** free (optional, needs a domain) | DNS, caching, DDoS protection. Caching photos and styles there would take most of the data off Render's 5 GB |
 
-Run `npm run capacity` for what this supports: about 40–120 daily active people, set by Neon's compute hours.
+Run `npm run capacity` for what this supports: about 100 daily active people in a typical pattern (33 if every visitor is new and everything goes wrong at once), set by Render's 5 GB of data and Neon's compute hours; around 200 people can be browsing at the same moment before the 0.1 CPU slows pages.
 
 ## 1. Before you deploy (one-off)
 
 - [ ] **Push the code to GitHub** (private or public). Check `.env` and `.env.test` are not tracked (`git ls-files | grep env` shows only `.env.example`).
 - [ ] **Generate production secrets** on your PC with `npm run secrets`. Save all four values in a password manager. Losing `ENCRYPTION_KEY`, `EMAIL_INDEX_KEY` or `PEPPER` makes existing data unreadable and passwords invalid.
 - [ ] **Create a Neon project** and copy the **direct** connection string (host without `-pooler`). Reason: the app sets `statement_timeout` as a connection startup setting, which poolers can reject. I have not tested the pooled string.
-- [ ] **Create the schema** on Neon with the owner login: run `db/schema.sql`, then `db/roles.sql`, then `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (records the migrations, so later ones are picked up automatically). Set a strong password for the `blog_app` role (`ALTER ROLE blog_app PASSWORD '...'`).
+- [ ] **Create the schema** on Neon with the owner login: run `db/schema.sql`, then `db/roles.sql`, then `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (records the migrations, so later ones are picked up automatically). Set a strong password for the `blog_app` role (`ALTER ROLE blog_app PASSWORD '...'`). For an existing database, `npm run migrate` applies 007 (saved rate limits and search indexes), then re-run `db/roles.sql`.
+- [ ] **Fix Neon's compute size at 0.25 CU** (Branch > Compute > Edit: minimum and maximum both 0.25). Free compute can autoscale to 2 CU, which would use the 100 CU-hours eight times faster than the app's 12-hours-a-day budget assumes.
 - [ ] **Use `blog_app` in the app's `DATABASE_URL`**, not the owner login.
 - [ ] **Brevo**: create an account, verify a sender address (ideally a domain with SPF and DKIM), and create an API key. Without a verified sender, mail goes to spam or is refused.
 - [ ] **Create the Render web service** from the repo. The simplest way is "New > Blueprint" using `render.yaml` (free plan, build, start, health check and the fixed settings are filled in; it asks you for the secrets). Or by hand: build `npm ci`, start `npm start`, health check path `/healthz`, Free. Pick the region nearest the Neon region.
@@ -50,7 +51,7 @@ Run `npm run capacity` for what this supports: about 40–120 daily active peopl
 
 - **Sleeps after 15 minutes** without traffic; the first request afterwards takes about a minute. The database also sleeps (Neon: after 5 minutes idle). Expect slow first loads.
 - **Do not set up an uptime pinger.** Pinging every 14 minutes keeps the app awake, and the app keeps Neon awake, which burns Neon's 100 compute-hours a month in about 17 days at 24/7. Awake all month = out of hours = database suspended until next month.
-- **Photos are stored in the database**, so they survive restarts and redeploys. They share Neon's free 1 GB with everything else, so the app caps them (free-tier profile: 1 MB a photo, 20 MB an account, 400 MB for the whole site; all adjustable in Admin > Settings). Neon free also allows about 5 GB of data transfer a month; browsers keep photos for 7 days, which keeps this low. Run `npm run import-uploads` once if you have photos from local development that you want to keep.
+- **Photos are stored in the database**, so they survive restarts and redeploys. They share Neon's free 1 GB with everything else, so the app caps them (free-tier profile: 600 KB a photo after the browser shrinks it to about 400 KB, 20 MB an account, 400 MB for the whole site; all adjustable in Admin > Settings). Neon free also allows about 5 GB of data transfer a month; browsers keep photos for 7 days, which keeps this low. Run `npm run import-uploads` once if you have photos from local development that you want to keep.
 - **While asleep, Render answers `/robots.txt` itself** with "disallow all". Search engines may treat the site as closed if they arrive then. Not a problem for a portfolio demo.
 - **In-memory rate limits reset** on restart. Account lock-outs, the 2FA pause and the email budget are in the database and survive.
 - **Bots.** On a public site, bots can use up compute hours without ever signing in. The app keeps search engines out (`robots.txt`, `noindex`, 403 for known crawlers), serves signed-out pages from a 15-minute memory cache so the database can sleep, and stops building signed-out pages from the database after 3,000 a day or 4 hours of database-awake time a day (then visitors see a "busy today" page until midnight UTC; members and sign-in are unaffected). If you share the link widely (a job application round, say) and see the "busy" page, raise `anonPagesPerDay` / `anonAwakeMinutesPerDay` for the day in Admin > Settings. Set `ALLOW_INDEXING=1` only if you want search engines to list the site.

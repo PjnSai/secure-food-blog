@@ -87,12 +87,12 @@
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <div class="field"><label for="cur-pw">Current password</label><input id="cur-pw" type="password" name="currentPassword" autocomplete="current-password" maxlength="128" required></div>
       <div class="field">
-        <label for="new-pw">New password <span class="hint">At least 12 characters. Three random words, like "violin river teapot", are strong and easy to remember.</span></label>
-        <input id="new-pw" type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="128" required data-strength="pw-meter">
+        <label for="new-pw">New password <span class="hint">At least <%= minPassword %> characters. Three random words, like "violin river teapot", are strong and easy to remember.</span></label>
+        <input id="new-pw" type="password" name="newPassword" autocomplete="new-password" minlength="<%= minPassword %>" maxlength="128" required data-strength="pw-meter">
         <div class="strength" id="pw-meter" data-level="0"><span></span></div>
         <span class="hint" id="pw-meter-label" aria-live="polite"></span>
       </div>
-      <div class="field"><label for="new-pw2">Confirm new password</label><input id="new-pw2" type="password" name="newPasswordConfirm" autocomplete="new-password" minlength="12" maxlength="128" required></div>
+      <div class="field"><label for="new-pw2">Confirm new password</label><input id="new-pw2" type="password" name="newPasswordConfirm" autocomplete="new-password" minlength="<%= minPassword %>" maxlength="128" required></div>
       <button class="btn" type="submit">Change password</button>
     </form>
   </section>

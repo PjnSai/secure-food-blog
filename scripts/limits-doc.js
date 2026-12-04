@@ -11,7 +11,7 @@ const std = resolveLimits({ DEPLOY_PROFILE: "standard" }).values;
 // Top 10 2023 (API4 resource consumption, API6 business flows), NCSC
 // (password and denial-of-service guidance), and the free-tier allowances:
 // Neon 1 GB storage / 100 CU-hours / 5 GB transfer a month, Brevo 300 emails a
-// day, Render 512 MB RAM / 0.1 CPU.
+// day, Render 512 MB RAM / 0.1 CPU / 5 GB outbound data a month (Hobby).
 const WHY = {
   dailyRecipes: "A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage.",
   dailyComments: "20 comments a day is far above normal use but stops comment spam (API6).",
@@ -58,7 +58,7 @@ const WHY = {
   maxFailedCodes: "Per-account code failures across sessions and addresses.",
   codeLockMinutes: "As for passwords.",
   maxCodeStreak: "NIST SP 800-63B-4 allows at most 100 consecutive failures; 30 then a 24-hour pause.",
-  maxImageKb: "The browser resizes phone photos to under 1 MB before upload; 1 MB keeps photos inside the storage budget.",
+  maxImageKb: "The browser resizes phone photos to about 400 KB (1600 px) before upload; 600 KB keeps each photo view cheap against Render's 5 GB a month and the 1 GB database.",
   maxUserImageMb: "20 MB per account means 20 heavy users can't fill the site's photo allowance.",
   maxTotalImageMb: "400 MB is 40% of Neon's 1 GB, leaving room for data, sessions and the audit log.",
   maxExtraImages: "1 main + 3 extra photos per recipe.",
@@ -81,6 +81,19 @@ const WHY = {
   reportsPerPage: "OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap.",
   auditRowsPerPage: "OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap.",
   dbPoolMax: "Neon free allows a limited number of connections; 5 is enough for one small server.",
+  outMbPerDay: "Render Hobby includes 5 GB of outbound data a month and suspends the site for the rest of the month when it runs out (no payment method). 150 MB x 31 days = 4.65 GB, so the worst case is a paused day, never a lost month (API4).",
+  outMbPerAddressDay: "A real visit is a few MB (pages, styles, photos, mostly cached by the browser); 25 MB stops one address using a sixth of the day (API4, NCSC DoS guidance).",
+  outSignedOutPct: "Visitors with no session can use 80% of the day; the last 20% is kept so members can still sign in and use the site during a scraping run.",
+  dbAwakeMinutesPerDay: "Neon free: 100 CU-hours a month = 400 hours at 0.25 CU, about 12.9 hours a day. 12 hours (counted pessimistically) keeps a month under the cap, so the database is never suspended mid-month (API4).",
+  dbSizeMb: "Neon free allows 1 GB per project; inserts fail once it is full.",
+  dbWarnPct: "Admins get a day's notice to clear space before anything pauses.",
+  dbFullPct: "Pausing growth at 90% leaves room for sessions, logs and edits, so the database never hits the hard limit mid-request.",
+  orphanImageHours: "A photo not attached within 2 hours belongs to a failed or abandoned save; photos are the largest rows (UK GDPR data minimisation).",
+  unconfirmedDays: "Confirmation links last 24 hours; an unconfirmed sign-up is removed a day after its last link died, so bots can't fill the users table and nobody holds an email they don't own.",
+  closedReportDays: "Closed reports are kept 90 days for appeals and repeat-offender checks, then removed (UK GDPR storage limitation); the audit log keeps the decision.",
+  closedRequestDays: "Decided two-admin requests are kept 90 days; the audit log keeps the record after that.",
+  deletionGraceDays: "UK GDPR Article 12(3)/17: erasure without undue delay and within one month; 30 days lets a member change their mind and admins act first. Admins are never removed automatically.",
+  counterKeepDays: "Only today's counters are used; 3 days kept for checking a spike, then removed.",
   emailDailyBudget: "Brevo free sends 300 a day; stopping at 250 leaves a margin.",
   emailReserve: "60 kept for sign-in codes and security mail so bots can't stop people signing in.",
   auditKeepDays: "UK GDPR storage limitation: keep ordinary logs no longer than needed (database floor 30 days).",

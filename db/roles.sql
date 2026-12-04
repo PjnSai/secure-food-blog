@@ -26,7 +26,7 @@ GRANT USAGE ON SCHEMA public TO blog_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     users, recipes, comments, follows, blocks, reports,
-    login_otps, admin_requests, trusted_devices, "session", daily_counters, site_settings
+    login_otps, admin_requests, trusted_devices, "session", daily_counters, site_settings, limiter_state
 TO blog_app;
 
 -- Photos: stored images are never edited, only added and removed.

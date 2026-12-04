@@ -22,8 +22,16 @@ export function limit(key) {
   return changed !== undefined ? changed : config.limits[key];
 }
 
-// True unless an administrator has switched this feature off.
+// Features that make the database bigger. They also pause by themselves
+// when the database is nearly full (utils/storageGuard.js).
+const GROWTH = new Set(["signupsOpen", "uploadsOpen", "commentsOpen"]);
+let storagePaused = false;
+export const setStoragePaused = paused => { storagePaused = Boolean(paused); };
+
+// True unless an administrator has switched this feature off, or (for the
+// features that grow the database) the database is nearly full.
 export function isOn(name) {
+  if (storagePaused && GROWTH.has(name)) return false;
   return overrides.get(name) !== 0;
 }
 

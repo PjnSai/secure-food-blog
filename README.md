@@ -15,9 +15,9 @@ history after it shows how it was hardened for public use.
 | Area | Assessment version | Production version |
 |---|---|---|
 | Hosting | Localhost only | Render + Neon + Brevo free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
-| Abuse controls | None | 81 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
+| Abuse controls | None | 94 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
 | Sign-in | Password + email code | Also authenticator apps, recovery codes, trusted browsers, NIST/NCSC password rules, breached-password check, per-account lock-outs |
-| Free-tier resilience | n/a | Photo cache and daily transfer budget, database wake-up retries, a "back soon" page, housekeeping only on real visits |
+| Free-tier resilience | n/a | Daily budgets for data sent (Render 5 GB a month) and database time (Neon 100 CU-hours), kept across restarts; database size guard; photo cache and transfer budget; strict hourly garbage collection; calm "back at midnight" pages instead of a suspended month |
 | Admin | n/a | Admin area, two-admin approval, append-only audit log, settings page |
 | Legal | n/a | Privacy notice and terms for the UK (UK GDPR, PECR, Online Safety Act), age and terms agreement at sign-up |
 | Tests | 39 unit tests | Unit, functional, security, production-mode, rate-limit and hardening tests, each listed with its purpose in [`docs/testing/test-catalogue.md`](docs/testing/test-catalogue.md) |
@@ -184,7 +184,7 @@ they refuse to run unless the database name ends in `_test`.
 
 GitHub Actions runs the whole suite and `npm audit` on every push. The tests were
 validated by breaking each defence on purpose and checking the right test fails
-(55 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
+(85 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
 
 ## Deploying
 

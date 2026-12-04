@@ -213,7 +213,7 @@ router.post("/trusted/remove-all", limits.write, async (req, res) => {
 
 // Requesting and cancelling deletion notifies admins (it shows on their
 // list), so switching it back and forth is limited per account per day.
-const deletionToggles = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.dailyDeletionToggles });
+const deletionToggles = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.dailyDeletionToggles, id: "deletion-toggles" });
 const tooManyToggles = (req, res) => back(req, res, "warning",
   "You've changed your deletion request several times today. Please try again tomorrow.");
 
