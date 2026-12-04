@@ -138,6 +138,7 @@ Every change was caught by at least one test.
 | N25 | Lowering the days no longer applies to browsers already trusted | FT-47 |
 | N26 | New trust still issued when the setting is 0 | FT-46 |
 | N27 | Checkbox still shown when the setting is 0 | FT-46 |
+| N28 | Browse page size hard-coded back to 12 instead of read from the limits | FT-48 |
 
 ## Problems found by this validation, and fixed
 

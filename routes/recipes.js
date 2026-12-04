@@ -18,8 +18,6 @@ import { setFlash } from "../utils/flash.js";
 import { displayName } from "../db/users.js";
 
 const router = express.Router();
-const PAGE_SIZE = 12;
-const COMMENTS_PER_PAGE = 50;
 
 const notFound = res => res.status(404).render("error.ejs", {
   title: "Not found", message: "That recipe doesn't exist or isn't available.",
@@ -114,6 +112,7 @@ router.get("/browse", searchLimit, async (req, res) => {
   const q = searchTerm(req.query.q);
   const tag = Object.hasOwn(ALLOWED_TAGS, req.query.tag ?? "") ? req.query.tag : "";
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("recipesPerPage");
 
   // Fully parameterised: the search text is a value, never part of the SQL.
   const { rows } = await db.query(
@@ -126,12 +125,12 @@ router.get("/browse", searchLimit, async (req, res) => {
        AND ${notBlocked("r.user_id", "$4")}
      ORDER BY r.created_at DESC
      LIMIT $5 OFFSET $6`,
-    [q, `%${escapeLike(q)}%`, tag, viewer, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE],
+    [q, `%${escapeLike(q)}%`, tag, viewer, pageSize + 1, (page - 1) * pageSize],
   );
   res.render("browse.ejs", {
-    recipes: rows.slice(0, PAGE_SIZE),
+    recipes: rows.slice(0, pageSize),
     q, tag, page,
-    hasNext: rows.length > PAGE_SIZE,
+    hasNext: rows.length > pageSize,
     tags: ALLOWED_TAGS,
   });
 });
@@ -184,12 +183,13 @@ router.get("/recipes/:id", async (req, res) => {
   const { rows: [{ total }] } = await db.query(
     `SELECT COUNT(*)::int AS total ${visibleComments}`, [recipe.recipe_id, viewer],
   );
-  const commentPages = Math.max(1, Math.ceil(total / COMMENTS_PER_PAGE));
+  const commentsPerPage = limit("commentsPerPage");
+  const commentPages = Math.max(1, Math.ceil(total / commentsPerPage));
   const commentPage = req.query.cpage === "last" ? commentPages : Math.min(pageNumber(req.query.cpage), commentPages);
   const { rows: comments } = await db.query(
     `SELECT c.comment_id, c.body, c.created_at, c.user_id, u.handle ${visibleComments}
      ORDER BY c.created_at ASC, c.comment_id LIMIT $3 OFFSET $4`,
-    [recipe.recipe_id, viewer, COMMENTS_PER_PAGE, (commentPage - 1) * COMMENTS_PER_PAGE],
+    [recipe.recipe_id, viewer, commentsPerPage, (commentPage - 1) * commentsPerPage],
   );
 
   res.render("recipe.ejs", {

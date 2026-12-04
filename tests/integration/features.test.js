@@ -1078,3 +1078,32 @@ test("FT-47 lowering the days takes effect at once for browsers already trusted"
     await clearSetting("trustedBrowserDays");
   }
 });
+
+test("FT-48 page sizes come from the limits: browse, profile and admin reports follow a changed value", async () => {
+  const admin = await createUser({ role: "admin" });
+  const reporter = await createUser();
+  for (let i = 0; i < 10; i++) {
+    const r = await createRecipe(admin.user_id, { title: `Sized recipe ${i}` });
+    await db.query("INSERT INTO reports (reporter_id, target_type, target_id, reason) VALUES ($1, 'recipe', $2, 'spam spam')", [reporter.user_id, r.recipe_id]);
+  }
+  const titles = html => new Set(html.match(/Sized recipe \d+/g) ?? []).size;
+  const outcomes = html => (html.match(/name="outcome" value="dismissed"/g) ?? []).length;
+  const was = { recipes: config.limits.recipesPerPage, reports: config.limits.reportsPerPage };
+  // A signed-in client, so the signed-out page cache is not involved.
+  const c = client();
+  await c.login(admin);
+  try {
+    config.limits.recipesPerPage = 7;
+    config.limits.reportsPerPage = 10;
+    assert.equal(titles((await c.get("/browse")).text), 7, "browse page 1");
+    assert.equal(titles((await c.get("/browse?page=2")).text), 3, "browse page 2");
+    assert.equal(titles((await c.get(`/u/${admin.handle}`)).text), 7, "profile page 1");
+    assert.equal(titles((await c.get(`/u/${admin.handle}?page=2`)).text), 3, "profile page 2");
+    const reports = await c.get("/admin/reports");
+    assert.equal(outcomes(reports.text), 10);
+    assert.doesNotMatch(reports.text, /page=2/, "ten reports fit on one page of ten");
+  } finally {
+    config.limits.recipesPerPage = was.recipes;
+    config.limits.reportsPerPage = was.reports;
+  }
+});

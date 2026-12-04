@@ -10,7 +10,7 @@ page lists what changed, why, and where to find it.
 | Runtime dependencies | 14 (incl. deprecated `csurf`, compiled `bcrypt`, `axios`, `helmet`, `slugify`, `body-parser`, `nodemon`) | 8, no compiled add-ons, `npm audit`: 0 vulnerabilities |
 | Third-party browser code | Bootstrap JS/CSS, Ionicons (`@latest`), Google Fonts, Material Symbols, no SRI | None |
 | Security code written in the project | Validation, sanitising, session checks | Also CSRF, rate limiting, security headers, password hashing, TOTP, recovery codes, trusted browsers, encryption helpers, upload checks |
-| Automated tests | 39 unit tests (one file) | 303: unit, functional (every feature), security (each attack over HTTP) and production-mode tests, validated by 70 deliberate-break checks (one is an equivalent change that cannot be caught) ([test-validation.md](testing/test-validation.md)) |
+| Automated tests | 39 unit tests (one file) | 304: unit, functional (every feature), security (each attack over HTTP) and production-mode tests, validated by 71 deliberate-break checks (one is an equivalent change that cannot be caught) ([test-validation.md](testing/test-validation.md)) |
 | Roles | Members only | Members and admins, two-admin rule, audit log |
 
 ## The five required vulnerabilities

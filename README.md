@@ -15,7 +15,7 @@ history after it shows how it was hardened for public use.
 | Area | Assessment version | Production version |
 |---|---|---|
 | Hosting | Localhost only | Render + Neon + Brevo free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
-| Abuse controls | None | 70 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
+| Abuse controls | None | 81 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
 | Sign-in | Password + email code | Also authenticator apps, recovery codes, trusted browsers, NIST/NCSC password rules, breached-password check, per-account lock-outs |
 | Free-tier resilience | n/a | Photo cache and daily transfer budget, database wake-up retries, a "back soon" page, housekeeping only on real visits |
 | Admin | n/a | Admin area, two-admin approval, append-only audit log, settings page |

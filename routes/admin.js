@@ -27,7 +27,6 @@ import { ADMIN_EDITABLE, SWITCH_KEYS, limitDefinition, switchDefinition } from "
 const router = express.Router();
 router.use(requireAdmin, noStore);
 
-const PAGE_SIZE = 25;
 const notFound = res => res.status(404).render("error.ejs", { title: "Not found", message: "That item doesn't exist." });
 for (const name of ["id", "requestId", "reportId"]) {
   router.param(name, (req, res, next, value) => (isUuid(value) ? next() : notFound(res)));
@@ -106,6 +105,7 @@ router.get("/users", async (req, res) => {
   const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 254) : "";
   const filter = ["admins", "restricted", "deletion"].includes(req.query.filter) ? req.query.filter : "";
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("adminRowsPerPage");
   // An email search uses the blind index: the exact address finds the
   // account without the admin ever seeing other people's addresses.
   const byEmail = q.includes("@") ? emailIndex(q, config.emailIndexKey) : null;
@@ -120,15 +120,15 @@ router.get("/users", async (req, res) => {
        AND ($3 <> 'restricted' OR u.status <> 'active')
        AND ($3 <> 'deletion' OR u.deletion_requested_at IS NOT NULL)
      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`,
-    [byEmail, byEmail ? "" : q.toLowerCase().replace(/[^a-z0-9]/g, ""), filter, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE],
+    [byEmail, byEmail ? "" : q.toLowerCase().replace(/[^a-z0-9]/g, ""), filter, pageSize + 1, (page - 1) * pageSize],
   );
   // Looking someone up by email is recorded (not flagged), so lookups of
   // personal data are accountable.
   if (byEmail) await audit(req, "admin.email_lookup", { details: { found: rows.length > 0 } });
-  const users = rows.slice(0, PAGE_SIZE).map(u => ({
+  const users = rows.slice(0, pageSize).map(u => ({
     ...u, name: displayName(u), email: maskEmail(decryptField(u, "email")),
   }));
-  res.render("admin/users.ejs", { users, q, filter, page, hasNext: rows.length > PAGE_SIZE, section: "users" });
+  res.render("admin/users.ejs", { users, q, filter, page, hasNext: rows.length > pageSize, section: "users" });
 });
 
 router.get("/users/:id", async (req, res) => {
@@ -451,11 +451,11 @@ router.post("/requests/:requestId/reject", limits.write, async (req, res) => {
 
 // ---------------------------------------------------------------- reports & content
 
-const REPORTS_PER_PAGE = 25;
 
 router.get("/reports", async (req, res) => {
   const status = ["open", "actioned", "dismissed"].includes(req.query.status) ? req.query.status : "open";
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("reportsPerPage");
   const { rows } = await db.query(
     `SELECT rp.*, reporter.handle AS reporter_handle,
             r.title AS recipe_title, r.is_hidden AS recipe_hidden,
@@ -469,10 +469,10 @@ router.get("/reports", async (req, res) => {
      LEFT JOIN users tu   ON rp.target_type = 'user'    AND tu.user_id = rp.target_id
      WHERE rp.status = $1
      ORDER BY rp.created_at ${status === "open" ? "ASC" : "DESC"} LIMIT $2 OFFSET $3`,
-    [status, REPORTS_PER_PAGE + 1, (page - 1) * REPORTS_PER_PAGE],
+    [status, pageSize + 1, (page - 1) * pageSize],
   );
   res.render("admin/reports.ejs", {
-    reports: rows.slice(0, REPORTS_PER_PAGE), status, page, hasNext: rows.length > REPORTS_PER_PAGE, section: "reports",
+    reports: rows.slice(0, pageSize), status, page, hasNext: rows.length > pageSize, section: "reports",
   });
 });
 
@@ -527,6 +527,7 @@ for (const [type, { table, key }] of Object.entries(CONTENT)) {
 router.get("/audit", async (req, res) => {
   const flaggedOnly = req.query.flagged === "1";
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("auditRowsPerPage");
   const { rows } = await db.query(
     `SELECT a.log_id, a.action, a.target_id, a.details, a.ip_address, a.flagged, a.created_at,
             actor.handle AS actor_handle, target.handle AS target_handle
@@ -535,11 +536,11 @@ router.get("/audit", async (req, res) => {
      LEFT JOIN users target ON target.user_id = a.target_id
      WHERE ($1 = FALSE OR a.flagged)
      ORDER BY a.created_at DESC LIMIT $2 OFFSET $3`,
-    [flaggedOnly, PAGE_SIZE * 2 + 1, (page - 1) * PAGE_SIZE * 2],
+    [flaggedOnly, pageSize + 1, (page - 1) * pageSize],
   );
   res.render("admin/audit.ejs", {
-    entries: rows.slice(0, PAGE_SIZE * 2),
-    hasNext: rows.length > PAGE_SIZE * 2,
+    entries: rows.slice(0, pageSize),
+    hasNext: rows.length > pageSize,
     page,
     flaggedOnly,
     section: "audit",

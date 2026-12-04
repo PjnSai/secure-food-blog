@@ -85,6 +85,11 @@ message, so they don't help an attacker.
 | `hashConcurrency` | Password hashes computed at the same time (0.1 CPU: one at a time) | **1** | 4 | 1-4 | no | scrypt needs 32 MiB and most of a 0.1 CPU; one at a time gives the same throughput with less memory. |
 | `hashQueueMax` | Hashes allowed to wait before the site answers 'busy' | **6** | 40 | 2-100 | no | Beyond this, people are told the site is busy (503) instead of waiting minutes. |
 | `maxBrowsePage` | Deepest results page that can be requested (every paged list) | **50** | 200 | 5-1000 | no | Deep OFFSET pages cost the database; 50 pages of 12 is 600 recipes. |
+| `recipesPerPage` | Recipes shown on one page of browse, search and profile lists | **12** | 12 | 6-48 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
+| `commentsPerPage` | Comments shown on one page of a recipe | **50** | 50 | 10-100 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
+| `adminRowsPerPage` | Members shown on one page of the admin member list | **25** | 25 | 10-100 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
+| `reportsPerPage` | Reports shown on one page of the admin report queue | **25** | 25 | 10-100 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
+| `auditRowsPerPage` | Rows shown on one page of the admin audit log | **50** | 50 | 10-200 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
 | `dbPoolMax` | Database connections the app keeps open | **5** | 10 | 2-20 | no | Neon free allows a limited number of connections; 5 is enough for one small server. |
 | `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **250** | 400 | 20-5000 | no | Brevo free sends 300 a day; stopping at 250 leaves a margin. |
 | `emailReserve` | Part of the budget kept for sign-in codes and security mail | **60** | 60 | 0-1000 | no | 60 kept for sign-in codes and security mail so bots can't stop people signing in. |

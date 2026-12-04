@@ -87,6 +87,12 @@ const DEFS = {
   hashConcurrency:     { free: 1,   std: 4,    min: 1,  max: 4,    admin: false, text: "Password hashes computed at the same time (0.1 CPU: one at a time)" },
   hashQueueMax:        { free: 6,   std: 40,   min: 2,  max: 100,  admin: false, text: "Hashes allowed to wait before the site answers 'busy'" },
   maxBrowsePage:       { free: 50,  std: 200,  min: 5,  max: 1000, admin: false, text: "Deepest results page that can be requested (every paged list)" },
+  // ---- Page sizes ----
+  recipesPerPage:      { free: 12, std: 12, min: 6, max: 48, admin: false, text: "Recipes shown on one page of browse, search and profile lists" },
+  commentsPerPage:     { free: 50, std: 50, min: 10, max: 100, admin: false, text: "Comments shown on one page of a recipe" },
+  adminRowsPerPage:    { free: 25, std: 25, min: 10, max: 100, admin: false, text: "Members shown on one page of the admin member list" },
+  reportsPerPage:      { free: 25, std: 25, min: 10, max: 100, admin: false, text: "Reports shown on one page of the admin report queue" },
+  auditRowsPerPage:    { free: 50, std: 50, min: 10, max: 200, admin: false, text: "Rows shown on one page of the admin audit log" },
   dbPoolMax:           { free: 5,   std: 10,   min: 2,  max: 20,   admin: false, text: "Database connections the app keeps open" },
   // ---- Email budget (the provider's daily cap is the real limit) ----
   emailDailyBudget:    { free: 250, std: 400,  min: 20, max: 5000, admin: false, text: "Emails the app will send per day (keep below the provider's cap)" },

@@ -10,7 +10,6 @@ import { audit } from "../utils/audit.js";
 import { setFlash } from "../utils/flash.js";
 
 const router = express.Router();
-const PAGE_SIZE = 12;
 
 const notFound = res => res.status(404).render("error.ejs", {
   title: "Not found", message: "We couldn't find that cook.",
@@ -43,13 +42,14 @@ router.get("/u/:handle", async (req, res) => {
 
   const isSelf = viewerId === owner.user_id;
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("recipesPerPage");
   const { rows: recipes } = rel.blockedByMe
     ? { rows: [] }
     : await db.query(
         `SELECT recipe_id, title, description, main_image, prep_time, cook_time, is_hidden
          FROM recipes WHERE user_id = $1 AND ($2 OR is_hidden = FALSE)
          ORDER BY created_at DESC LIMIT $3 OFFSET $4`,
-        [owner.user_id, isSelf, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE],
+        [owner.user_id, isSelf, pageSize + 1, (page - 1) * pageSize],
       );
   const { rows: counts } = await db.query(
     `SELECT (SELECT COUNT(*) FROM follows WHERE followee_id = $1)::int AS followers,
@@ -66,8 +66,8 @@ router.get("/u/:handle", async (req, res) => {
       status: owner.status,
       ...counts[0],
     },
-    recipes: recipes.slice(0, PAGE_SIZE).map(r => ({ ...r, handle: owner.handle })),
-    hasNext: recipes.length > PAGE_SIZE,
+    recipes: recipes.slice(0, pageSize).map(r => ({ ...r, handle: owner.handle })),
+    hasNext: recipes.length > pageSize,
     page,
     rel,
     isSelf,
@@ -148,6 +148,7 @@ router.post("/u/:handle/unblock", requireAuth, limits.write, async (req, res) =>
 
 router.get("/feed", requireAuth, async (req, res) => {
   const page = pageNumber(req.query.page, limit("maxBrowsePage"));
+  const pageSize = limit("recipesPerPage");
   const { rows } = await db.query(
     `SELECT r.recipe_id, r.title, r.description, r.main_image, r.prep_time, r.cook_time, u.handle
      FROM follows f
@@ -155,9 +156,9 @@ router.get("/feed", requireAuth, async (req, res) => {
      JOIN users u ON u.user_id = r.user_id
      WHERE f.follower_id = $1 AND r.is_hidden = FALSE AND u.status = 'active'
      ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,
-    [req.user.user_id, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE],
+    [req.user.user_id, pageSize + 1, (page - 1) * pageSize],
   );
-  res.render("feed.ejs", { recipes: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE, page });
+  res.render("feed.ejs", { recipes: rows.slice(0, pageSize), hasNext: rows.length > pageSize, page });
 });
 
 export default router;
