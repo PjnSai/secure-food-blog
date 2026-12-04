@@ -311,6 +311,9 @@ function editAllowed(req, res, next) {
 router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits.upload, parseRecipeForm, verifyCsrfToken, async (req, res) => {
   const current = req.recipe;
   const files = req.files ?? {};
+  // The hourly upload limit is for photos: an edit that sends none (fixing a
+  // typo) gives its attempt back. The daily edit limit still applies.
+  if (!Object.values(files).some(list => list?.length)) limits.upload.refund(req);
   const toList = v => (Array.isArray(v) ? v : v ? [v] : []);
   // Only images that really belong to this recipe can be removed.
   const removeExtras = toList(req.body.delete_images).filter(name => current.extra_images.includes(name));

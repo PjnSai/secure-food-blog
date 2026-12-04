@@ -293,6 +293,10 @@ router.post("/login", limits.login, async (req, res) => {
     return fail();
   }
   await slowIfUnderAttack();
+  // The per-address sign-in limit counts wrong passwords, not people signing
+  // in: on a shared network (a university, a phone network) one person's
+  // mistakes shouldn't lock everyone else out.
+  limits.login.refund(req);
 
   // From here the person has proved they know the password, so it is safe
   // to tell them about the state of their own account.
@@ -472,6 +476,7 @@ router.post("/login/verify", limits.otp, async (req, res) => {
   }
 
   delete req.session.pending;
+  limits.otp.refund(req); // a correct code isn't counted against the address
   const returnTo = safeNext(req.session.returnTo) ?? "/";
   const { rows: [after] } = await db.query(
     `UPDATE users SET last_login_at = NOW(), failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL

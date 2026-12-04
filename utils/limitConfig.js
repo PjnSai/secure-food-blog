@@ -85,7 +85,7 @@ const DEFS = {
   anonAwakeMinutesPerDay: { free: 240, std: 1440, min: 30, max: 1440, admin: true, text: "Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake" },
   // ---- Hosting quotas (graceful pause instead of the host suspending the site for the month) ----
   outMbPerDay:         { free: 150, std: 30000, min: 20, max: 100000, admin: false, text: "Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month)" },
-  outMbPerAddressDay:  { free: 25,  std: 1000, min: 2,  max: 5000, admin: true,  text: "Data the site sends to one address per day, in MB" },
+  outMbPerAddressDay:  { free: 25,  std: 1000, min: 2,  max: 5000, admin: true,  text: "Data the site sends to one address per day, in MB (then its photos become placeholders; at twice this the address is paused)" },
   outSignedOutPct:     { free: 80,  std: 100,  min: 20, max: 100,  admin: false, text: "Share of the daily data budget visitors without a session may use (the rest is kept for members), %" },
   dbAwakeMinutesPerDay:{ free: 720, std: 1440, min: 60, max: 1440, admin: false,  text: "Minutes a day anything may keep the database awake (Neon free: 100 CU-hours a month)" },
   dbSizeMb:            { free: 1024, std: 10240, min: 256, max: 100000, admin: false, text: "Database size the host plan allows, in MB" },

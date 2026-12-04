@@ -96,6 +96,8 @@ export const config = {
   // Number of reverse proxies in front of the app (0 when run directly).
   // Only then are X-Forwarded-* headers trusted for the client IP and HTTPS.
   trustProxy: Number(env.TRUST_PROXY) || 0,
+  // Optional: the secret Cloudflare adds to every request (middleware/originCheck.js).
+  originSecret: env.ORIGIN_SECRET ? longSecret("ORIGIN_SECRET", 32) : "",
   db,
   sessionSecret: longSecret("SESSION_SECRET", 32),
   pepper: longSecret("PEPPER", 32),

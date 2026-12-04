@@ -128,3 +128,24 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - Cloud Run pricing: https://cloud.google.com/run/pricing
 - Upstash Redis pricing: https://upstash.com/pricing/redis
 - Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/
+
+## 8. Cloudflare in front (optional, free, needs a domain)
+
+Worth doing as soon as you have a domain: Cloudflare caches photos, styles and scripts at its edge, so most of the data no longer counts against Render's 5 GB a month, and it absorbs large floods the app can't.
+
+- [ ] Add the domain to Cloudflare (free plan). Add a CNAME for the site's name (for example `blog`) pointing at `<your-service>.onrender.com`, **DNS only (grey cloud)** at first.
+- [ ] In Render, add the custom domain to the service and wait until it is verified and has a certificate. Then switch the CNAME to **Proxied (orange cloud)**.
+- [ ] Cloudflare SSL/TLS mode: **Full (strict)**. Turn on "Always Use HTTPS".
+- [ ] Generate a long random value (`npm run secrets` prints suitable ones) and create a **Request Header Transform Rule**: for every request to the site, set header `x-origin-secret` to that value. Put the same value in Render as `ORIGIN_SECRET`. Requests that skip Cloudflare are then refused (403), so nobody can fake their address.
+- [ ] In Render: set `APP_BASE_URL=https://blog.<your-domain>`, `TRUST_PROXY=2`, and **disable the onrender.com subdomain** (Settings > Custom Domains).
+- [ ] Check Admin > Settings: "Your address as the app sees it" must show your own public IP, not a Cloudflare one.
+- [ ] Leave Cloudflare's default caching as it is: it caches images, CSS and JS and never HTML, which is what this app needs (pages carry sign-in state and form tokens). Don't add a "cache everything" rule.
+- [ ] Note: a deleted photo can stay in Cloudflare's cache for up to 7 days (the photo's cache lifetime); purge it in the dashboard if someone asks for it to go at once.
+
+## 9. CI/CD (how updates go live)
+
+- GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm audit`, the migration-runner check, and all tests on Node 20 and 22 against a real PostgreSQL 16.
+- `render.yaml` sets `autoDeployTrigger: checksPass`: Render deploys a push to `main` only after every CI check on that commit has passed. A failing test means nothing is deployed. (For a service created by hand, set Settings > Auto-Deploy to "After CI Checks Pass".)
+- Render routes traffic to a new version only after its health check passes, so a version that can't start never replaces the running one.
+- Workflow for each change: work on a branch, open a pull request, wait for CI, merge to `main`. If the change has a migration, apply it from your PC **before** merging (migrations are written so the old code still works with the new schema).
+- Roll back: Render dashboard > the service > Events > Rollback (the free plan keeps the two previous deploys), or `git revert` and push.

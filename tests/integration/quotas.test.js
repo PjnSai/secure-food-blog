@@ -59,8 +59,8 @@ test("QT-01 every reply's bytes are counted, refusals included", async () => {
   assert.ok((outboundStats().mbToday - before) * MB >= Buffer.byteLength(page.text) + cssBytes, "static files count too");
 });
 
-test("QT-02 one address over its daily data share gets one short notice, then closed connections; /healthz still answers", async () => {
-  recordSent(LOCAL, (config.limits.outMbPerAddressDay + 1) * MB);
+test("QT-02 one address at twice its daily data share gets one short notice, then closed connections; /healthz still answers", async () => {
+  recordSent(LOCAL, (2 * config.limits.outMbPerAddressDay + 1) * MB);
   const first = await client().get("/");
   assert.equal(first.status, 429);
   assert.match(first.headers.get("content-type"), /text\/plain/);
@@ -69,6 +69,17 @@ test("QT-02 one address over its daily data share gets one short notice, then cl
   assert.ok(Buffer.byteLength(first.text) < 300, "the notice itself is tiny");
   await assert.rejects(fetch(`${server.base}/browse`), "a second request in the same minute gets no reply at all");
   assert.equal((await fetch(`${server.base}/healthz`)).status, 200, "the host's health check is never refused");
+});
+
+test("QT-12 an address past its daily data share (people sharing a network) can still read pages; only its photos become the small placeholder", async () => {
+  const user = await createUser();
+  const recipe = await createRecipe(user.user_id);
+  recordSent(LOCAL, (config.limits.outMbPerAddressDay + 1) * MB);
+  assert.equal((await client().get(`/recipes/${recipe.recipe_id}`)).status, 200, "pages still work");
+  const photo = await fetch(`${server.base}/uploads/${recipe.main_image}`);
+  assert.match(photo.headers.get("content-type"), /image\/svg\+xml/);
+  assert.match(await photo.text(), /Photo back soon/);
+  assert.equal(photo.headers.get("cache-control"), "no-store", "the real photo comes back tomorrow, not a cached placeholder");
 });
 
 test("QT-03 near the day's data budget only people with a session get in, and anyone can still reach the sign-in page", async () => {

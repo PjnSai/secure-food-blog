@@ -37,3 +37,22 @@ test("MIME sniffing is disabled and referrers are limited", () => {
 test("CSP asks browsers to report violations to the site's own report address", () => {
   assert.match(collect()["Content-Security-Policy"], /report-uri \/csp-report(;|$)/);
 });
+
+test("OC-01 behind Cloudflare, requests without the origin secret are refused (except the host's health check); without a secret nothing is checked", async () => {
+  const { originCheck } = await import("../../middleware/originCheck.js");
+  const secret = "s".repeat(40);
+  const run = (mw, path, header) => {
+    const res = { code: 200, body: "", status(c) { this.code = c; return this; }, set() { return this; }, type() { return this; }, send(b) { this.body = b; return this; } };
+    let passed = false;
+    mw({ path, get: () => header }, res, () => { passed = true; });
+    return { passed, res };
+  };
+  const mw = originCheck(secret);
+  assert.equal(run(mw, "/", secret).passed, true, "right secret passes");
+  const wrong = run(mw, "/", "s".repeat(39));
+  assert.equal(wrong.passed, false);
+  assert.equal(wrong.res.code, 403);
+  assert.equal(run(mw, "/login", undefined).passed, false, "no header: refused");
+  assert.equal(run(mw, "/healthz", undefined).passed, true, "health check still answers");
+  assert.equal(run(originCheck(""), "/", undefined).passed, true, "no secret configured: no check");
+});

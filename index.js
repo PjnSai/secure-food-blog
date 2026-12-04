@@ -20,7 +20,8 @@ import { TERMS_VERSION } from "./utils/legal.js";
 import { MIN_PASSWORD_LENGTH } from "./utils/passwords.js";
 import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
 import { anonymousPageCache } from "./middleware/pageCache.js";
-import { outboundBudget } from "./utils/outboundBudget.js";
+import { outboundBudget, photosOverShare } from "./utils/outboundBudget.js";
+import { originCheck } from "./middleware/originCheck.js";
 import { dbAwakeRefused, firstAwakeRefusal, secondsToReset as awakeReset } from "./utils/dbAwake.js";
 import { loadQuotaState, saveQuotaState } from "./utils/quotaState.js";
 import { limit } from "./utils/settings.js";
@@ -48,6 +49,10 @@ app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>
   value ? new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+// Behind Cloudflare (ORIGIN_SECRET set), only requests that came through it
+// are served, so nobody can skip it or fake their address.
+app.use(originCheck(config.originSecret));
 
 // In production every request must use HTTPS. Plain-HTTP requests are sent
 // to the configured https:// address (never one built from the Host
@@ -115,10 +120,14 @@ app.get("/uploads/:name", limits.photos, async (req, res) => {
   if (sent.includes(etag)) return res.set({ ETag: etag, "Cache-Control": "public, max-age=604800" }).status(304).end();
 
   const send = photo => res.set({ ETag: etag, "Cache-Control": "public, max-age=604800" }).type(photo.type).send(photo.data);
+  const address = ipBucket(req.ip);
+  if (!quotaChecksOff() && photosOverShare(address)) {
+    res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
+    return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
+  }
   const cached = cacheGet(name);
   if (cached) return send(cached);
 
-  const address = ipBucket(req.ip);
   const refusal = (!quotaChecksOff() && dbAwakeRefused(limit("dbAwakeMinutesPerDay"))) ? "awake" : await budgetRefusal(address);
   if (refusal) {
     res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
@@ -296,6 +305,15 @@ export function errorHandler(err, req, res, next) {
   if (isDatabaseDown(err)) {
     console.error(`Database unavailable on ${req.method} ${req.path}:`, err.code ?? "", err.message);
     res.set("Retry-After", "60");
+    if (req.method !== "GET") {
+      // Reloading a form's answer page would send the form again (or show a
+      // 404), so nothing reloads by itself here; the browser's Back button
+      // keeps what was typed.
+      return res.status(503).render("error.ejs", {
+        title: "Back soon",
+        message: "The site is waking up and couldn't save that just now, so nothing was changed. Go back (your text is still there) and send it again in a minute.",
+      });
+    }
     return res.status(503).render("error.ejs", {
       title: "Back soon",
       message: "The site is waking up or having a short break. Nothing you've saved is lost.",

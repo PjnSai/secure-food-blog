@@ -6,6 +6,8 @@ services:
     runtime: node
     plan: free
     region: frankfurt          # EU hosting, as stated in the privacy notice
+    branch: main
+    autoDeployTrigger: checksPass  # deploy only after GitHub Actions (CI) passes on the commit
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /healthz
@@ -14,7 +16,7 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
-      - key: TRUST_PROXY
+      - key: TRUST_PROXY        # 1 = Render's proxy only; set 2 once Cloudflare is in front
         value: "1"
       - key: DEPLOY_PROFILE
         value: free-tier
@@ -39,4 +41,6 @@ services:
       - key: OPERATOR_NAME       # your name, shown in the privacy notice and terms
         sync: false
       - key: SECURITY_CONTACT    # contact address for privacy requests, complaints and security reports
+        sync: false
+      - key: ORIGIN_SECRET       # only with Cloudflare in front: the value its transform rule adds (npm run secrets style, 32+ chars)
         sync: false

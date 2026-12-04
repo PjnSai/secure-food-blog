@@ -158,6 +158,12 @@ Every change was caught by at least one test.
 | N40 | The search separator (chr 31) allowed in input, so an ingredient search could match across two ingredients | QT-11 |
 | N41 | Closed reports removed whatever their age | QT-09 |
 | N42 | Streamed replies (static files) not counted against the data budget | QT-01 |
+| N43 | Correct passwords counted against the per-address sign-in limit (a shared network locks itself out) | RT-16 |
+| N44 | Every edit gives back its photo-upload attempt, even with photos | RT-08 |
+| N45 | An address past its data share gets full photos until it is paused | QT-12 |
+| N46 | A form's "back soon" page reloads itself (would resend the form or show a 404) | EH-03 |
+| N47 | Rate-limited photos answer with text (a broken image) instead of the placeholder | RT-09 |
+| N48 | The Cloudflare origin check lets any request through | OC-01 |
 
 ## Problems found by this validation, and fixed
 

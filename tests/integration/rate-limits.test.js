@@ -96,6 +96,9 @@ test("RT-07 writes (follow, comment, report...) per account", async () => {
   allowedThenRefused(codes, L.rateWritePer10Min);
 });
 
+const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+  "1f15c4890000000d49444154789c636000010000050001a5f645400000000049454e44ae426082", "hex");
+
 test("RT-08 recipe saves with photos per account", async () => {
   const user = await createUser();
   const recipe = await createRecipe(user.user_id);
@@ -106,18 +109,54 @@ test("RT-08 recipe saves with photos per account", async () => {
   const form = i => {
     const f = new FormData();
     for (const [k, v] of Object.entries({ _csrf: token, title: `Edit ${i}`, description: "A description long enough.", ingredients: "1 egg", steps: "Cook.", prep_time: "1", cook_time: "1", servings: "1" })) f.append(k, v);
+    f.append("main_image", new Blob([PNG], { type: "image/png" }), `photo${i}.png`);
     return f;
   };
   const codes = await statuses(L.rateUploadPerHour + 1, i => c.request("POST", `/recipes/${recipe.recipe_id}/edit`, { formData: form(i) }).then(r => r.status));
   allowedThenRefused(codes, L.rateUploadPerHour);
 });
 
-test("RT-09 photo requests per address get a plain 429 (no page is rendered)", async () => {
+test("RT-15 edits that send no photo (fixing a typo) don't use the hourly photo allowance", async () => {
+  const user = await createUser();
+  const recipe = await createRecipe(user.user_id);
+  const c = client();
+  await c.login(user);
+  await c.get(`/recipes/${recipe.recipe_id}/edit`);
+  const token = c.csrf();
+  const form = i => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ _csrf: token, title: `Typo fix ${i}`, description: "A description long enough.", ingredients: "1 egg", steps: "Cook.", prep_time: "1", cook_time: "1", servings: "1" })) f.append(k, v);
+    return f;
+  };
+  const codes = await statuses(L.rateUploadPerHour + 3, i => c.request("POST", `/recipes/${recipe.recipe_id}/edit`, { formData: form(i) }).then(r => r.status));
+  assert.ok(codes.every(s => s === 303), `every text-only edit saved: ${codes}`);
+  const { rows: [r] } = await db.query("SELECT title FROM recipes WHERE recipe_id = $1", [recipe.recipe_id]);
+  assert.equal(r.title, `Typo fix ${L.rateUploadPerHour + 2}`);
+});
+
+test("RT-16 correct sign-ins from one shared address aren't counted; wrong passwords still are", async () => {
+  const c = client();
+  await c.get("/login");
+  const token = c.csrf();
+  const users = [];
+  for (let i = 0; i < L.rateLoginPer15Min + 2; i++) users.push(await createUser());
+  // Many people behind one address (a university, a phone network) signing in correctly.
+  for (const user of users) {
+    const res = await c.post("/login", { _csrf: token, email: user.email, password: user.password });
+    assert.equal(res.status, 303, "correct password step goes through");
+  }
+  const wrong = await statuses(L.rateLoginPer15Min + 1, () => c.post("/login", { _csrf: token, email: users[0].email, password: "wrong password" }).then(r => r.status));
+  allowedThenRefused(wrong, L.rateLoginPer15Min);
+});
+
+test("RT-09 photo requests per address get a 429 with the small placeholder picture (no page is rendered, no broken image)", async () => {
   const name = "00000000-0000-4000-8000-000000000000.png";
   const codes = await statuses(L.ratePhotosPerMin + 1, () => fetch(`${server.base}/uploads/${name}`).then(r => r.status));
   allowedThenRefused(codes, L.ratePhotosPerMin);
   const res = await fetch(`${server.base}/uploads/${name}`);
-  assert.match(res.headers.get("content-type"), /text\/plain/);
+  assert.equal(res.status, 429);
+  assert.match(res.headers.get("content-type"), /image\/svg\+xml/);
+  assert.match(await res.text(), /Photo back soon/);
 });
 
 test("RT-10 a flood is logged once per limiter and window, not once per request", async () => {

@@ -184,7 +184,7 @@ they refuse to run unless the database name ends in `_test`.
 
 GitHub Actions runs the whole suite and `npm audit` on every push. The tests were
 validated by breaking each defence on purpose and checking the right test fails
-(85 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
+(91 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
 
 ## Deploying
 

@@ -8,6 +8,7 @@
 import { audit } from "../utils/audit.js";
 import { RateLimiter, ipBucket } from "../utils/rateLimiter.js";
 import { limit } from "../utils/settings.js";
+import { PLACEHOLDER_SVG } from "../utils/imageCache.js";
 
 export { RateLimiter, ipBucket };
 
@@ -18,7 +19,7 @@ setInterval(() => allLimiters.forEach(l => l.sweep()), 60_000).unref();
 // `max` is a number or a function (so values changed on the admin Settings
 // page apply immediately). `plain` answers with a bare 429 instead of a page,
 // for images and other files where a rendered page would be wasted work.
-export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip), message, plain = false }) {
+export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip), message, plain = false, onLimit = null }) {
   const limiter = new RateLimiter({ windowMs, max, id: name });
   allLimiters.push(limiter);
 
@@ -28,6 +29,7 @@ export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip)
     if (allowed) return next();
     if (retryAfterSeconds) res.set("Retry-After", String(retryAfterSeconds));
     if (firstBlocked) audit(req, "rate_limit.hit", { details: { limiter: name, path: req.path } });
+    if (onLimit) return onLimit(req, res, retryAfterSeconds);
     if (plain) return res.status(429).type("text/plain").send("Too many requests");
     return res.status(429).render("error.ejs", {
       title: "Too many requests",
@@ -35,6 +37,8 @@ export function rateLimit({ windowMs, max, name, keyFn = req => ipBucket(req.ip)
     });
   };
   middleware.limiter = limiter;
+  // Give this request's attempt back (see RateLimiter.refund).
+  middleware.refund = req => limiter.refund(`${name}:${keyFn(req)}`);
   return middleware;
 }
 
@@ -55,7 +59,12 @@ export const limits = {
   // Photos are read from the database, and every byte counts against its
   // monthly transfer, so they have their own, lower limit (plus the daily
   // byte budget in utils/imageCache.js).
-  photos: rateLimit({ name: "photos", windowMs: 60_000, max: () => limit("ratePhotosPerMin"), plain: true }),
+  // Over the limit, a photo becomes the small "back soon" placeholder rather
+  // than a broken image, so a page scrolled quickly still looks right.
+  photos: rateLimit({
+    name: "photos", windowMs: 60_000, max: () => limit("ratePhotosPerMin"),
+    onLimit: (req, res) => res.status(429).set("Cache-Control", "no-store").type("image/svg+xml").send(PLACEHOLDER_SVG),
+  }),
   login: rateLimit({ name: "login", windowMs: 15 * 60_000, max: () => limit("rateLoginPer15Min") }),
   otp: rateLimit({ name: "otp", windowMs: 15 * 60_000, max: () => limit("rateCodePer15Min") }),
   signup: rateLimit({ name: "signup", windowMs: 60 * 60_000, max: () => limit("rateSignupPerHour") }),

@@ -100,6 +100,14 @@ export class RateLimiter {
     this.hits.delete(key);
   }
 
+  // Gives one attempt back (for example after a correct password), so the
+  // limit counts mistakes and real costs, not people using the site normally.
+  // Never goes below zero, so it can't be used to bank extra attempts.
+  refund(key) {
+    const entry = this.hits.get(key);
+    if (entry && entry.resetAt > this.now() && entry.count > 0) entry.count -= 1;
+  }
+
   sweep(now = this.now()) {
     for (const [key, entry] of this.hits) if (entry.resetAt <= now) this.hits.delete(key);
   }

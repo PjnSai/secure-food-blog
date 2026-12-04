@@ -193,6 +193,22 @@ test("EH-02 a database that is down, suspended or out of quota gives a calm 503 
   assert.match(JSON.stringify(res.rendered), /Back soon/);
 });
 
+test("EH-03 when the database is waking, a form's answer page never reloads itself (that would resend or 404) and says nothing was saved", async () => {
+  const { errorHandler } = await import("../../index.js");
+  const original = console.error;
+  console.error = () => {};
+  const post = fakeRes();
+  const get = fakeRes();
+  try {
+    errorHandler(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), { method: "POST", path: "/recipes/x/comments" }, post, () => {});
+    errorHandler(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), { method: "GET", path: "/" }, get, () => {});
+  } finally { console.error = original; }
+  assert.equal(post.code, 503);
+  assert.equal(JSON.stringify(post.rendered).includes("autoRetry"), false, "no automatic reload after a form");
+  assert.match(JSON.stringify(post.rendered), /nothing was changed/);
+  assert.match(JSON.stringify(get.rendered), /"autoRetry":20/, "a page view does retry by itself");
+});
+
 test("IV-01 hidden control and right-to-left override characters are removed from text; emoji joiners are kept", async () => {
   const { validateComment, validateRecipe } = await import("../../utils/validation.js");
   assert.equal(validateComment("nice‮txt.exe\u0000 dish"), "nicetxt.exe dish");

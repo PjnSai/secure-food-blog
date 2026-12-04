@@ -8,7 +8,10 @@
 // sent and stops at a daily share of the month, so the worst case is a
 // paused day, never a suspended month:
 //  - whole site: outMbPerDay (150 MB x 31 days = 4.65 GB, under 5 GB);
-//  - one address: outMbPerAddressDay, so one visitor can't use the day;
+//  - one address: after outMbPerAddressDay its photos become a small
+//    placeholder (pages still work, so several people sharing one address,
+//    like a university or phone network, can carry on reading); at twice
+//    that, the address is paused for the day;
 //  - visitors with no session cookie may use outSignedOutPct of the day; the
 //    rest is kept for people who are signed in.
 // Once a budget is used up, a visitor gets one short plain-text notice a
@@ -67,8 +70,15 @@ export function outboundRefusal(address, { hasSession = false, now = Date.now() 
   if (!hasSession && siteBytes >= site * limit("outSignedOutPct") / 100) return "signed-out";
   const used = perAddress.get(address);
   if (used === undefined && perAddress.size >= MAX_ADDRESSES) return "address";
-  if ((used ?? 0) >= limit("outMbPerAddressDay") * MB) return "address";
+  if ((used ?? 0) >= 2 * limit("outMbPerAddressDay") * MB) return "address";
   return null;
+}
+
+// True once an address has used its daily share: its photos are then served
+// as the small placeholder (photos are most of the data), pages still work.
+export function photosOverShare(address, now = Date.now()) {
+  rollOver(now);
+  return (perAddress.get(address) ?? 0) >= limit("outMbPerAddressDay") * MB;
 }
 
 // True the first time today a site-wide budget is reached (so it is reported once).
