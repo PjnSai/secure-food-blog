@@ -27,6 +27,7 @@ CREATE TABLE users (
     suspended_until    TIMESTAMPTZ,
     email_verified     BOOLEAN     NOT NULL DEFAULT FALSE,
     verify_token_hash  CHAR(64),
+    verify_token_prev_hash CHAR(64),                        -- the link before the newest one stays valid
     verify_expires     TIMESTAMPTZ,
     reset_token_hash   CHAR(64),
     reset_expires      TIMESTAMPTZ,
@@ -46,6 +47,7 @@ CREATE TABLE users (
     last_login_at      TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX users_verify_token_idx ON users (verify_token_hash) WHERE verify_token_hash IS NOT NULL;
+CREATE UNIQUE INDEX users_verify_token_prev_idx ON users (verify_token_prev_hash) WHERE verify_token_prev_hash IS NOT NULL;
 CREATE UNIQUE INDEX users_reset_token_idx  ON users (reset_token_hash)  WHERE reset_token_hash  IS NOT NULL;
 
 CREATE TABLE recipes (

@@ -207,7 +207,7 @@ Render's free service sleeps after 15 minutes without visitors and takes about a
 
 ### Before going live (UK)
 
-- Set `OPERATOR_NAME` and `SECURITY_CONTACT`; check `/privacy` and `/terms` describe your real setup (Render region Frankfurt, Neon region London).
+- Set `OPERATOR_NAME` and `SECURITY_CONTACT`; check `/privacy` and `/terms` describe your real setup (Render region Frankfurt, Neon region Frankfurt).
 - Check whether you must pay the ICO data protection fee with the [ICO self-assessment](https://ico.org.uk/for-organisations/data-protection-fee/self-assessment/).
 - Complete the Online Safety Act illegal-content risk assessment within three months of launch (draft: [`docs/legal/online-safety-risk-assessment.md`](docs/legal/online-safety-risk-assessment.md)) and review it yearly. Recipe photos are stored in the database, limited per account and for the whole site; `npm run import-uploads` copies photos from an older `public/uploads/` folder into it.
 

@@ -69,6 +69,46 @@ test("FT-01 sign up, confirm email, sign in with an emailed code", async () => {
   assert.equal((await client().get(pathOf(linkIn(confirm)))).status, 400);
 });
 
+test("FT-49 an older confirmation email still works after a newer one is sent, and only the two newest links do", async () => {
+  const c = client();
+  const email = "two.links@example.test";
+  await c.get("/signup");
+  await c.post("/signup", { _csrf: c.csrf(), firstName: "Ada", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD, agree: "on" });
+  const first = pathOf(linkIn(await waitForMail(email, /Confirm your email/)));
+
+  // Trying to sign in before confirming emails a second link.
+  const t1 = Date.now();
+  await signInWithEmailCode(client(), email, PASSWORD);
+  const second = pathOf(linkIn(await waitForMail(email, /Confirm your email/, { after: t1 })));
+  assert.notEqual(first, second);
+
+  // The older link is not killed by the newer one.
+  const verified = await client().get(first);
+  assert.equal(verified.status, 302);
+  assert.match(verified.location, /notice=verified/);
+  // Confirming used up both links.
+  assert.equal((await client().get(second)).status, 400);
+  assert.equal((await client().get(first)).status, 400);
+});
+
+test("FT-50 a third confirmation email drops the oldest link", async () => {
+  const email = "three.links@example.test";
+  const c = client();
+  await c.get("/signup");
+  const body = () => ({ _csrf: c.csrf(), firstName: "Ada", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD, agree: "on" });
+  await c.post("/signup", body());
+  const first = pathOf(linkIn(await waitForMail(email, /Confirm your email/)));
+  let stamp = Date.now();
+  await c.post("/signup", body());
+  const second = pathOf(linkIn(await waitForMail(email, /Confirm your email/, { after: stamp })));
+  stamp = Date.now();
+  await c.post("/signup", body());
+  const third = pathOf(linkIn(await waitForMail(email, /Confirm your email/, { after: stamp })));
+  assert.equal(new Set([first, second, third]).size, 3);
+  assert.equal((await client().get(first)).status, 400, "the oldest link no longer works");
+  assert.equal((await client().get(second)).status, 302, "the previous link still works");
+});
+
 test("FT-02 sign-up validation explains what's wrong", async () => {
   const c = client();
   await c.get("/signup");

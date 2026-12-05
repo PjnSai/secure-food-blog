@@ -112,6 +112,15 @@ const NOTICES = {
 
 // ---------------------------------------------------------------- sign up
 
+// Sends a fresh confirmation link without killing the one before it, so
+// someone who opens an older email still gets in. Only the two newest links
+// work: sending a third drops the oldest.
+const issueVerifyLink = (userId, token) => db.query(
+  `UPDATE users SET verify_token_prev_hash = verify_token_hash, verify_token_hash = $1,
+                    verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2`,
+  [hashToken(token), userId],
+);
+
 // While sign-ups are switched off the sign-up page offers no form, so it also
 // needs no form token (and no session row for a visitor who can't use it).
 const whenSignupsOpen = middleware => (req, res, next) => (isOn("signupsOpen") ? middleware(req, res, next) : next());
@@ -158,10 +167,7 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
   } else if (existing) {
     if (!existing.email_verified) {
       // Never finished signing up: send a fresh confirmation link.
-      await db.query(
-        "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
-        [hashToken(verifyToken), existing.user_id],
-      );
+      await issueVerifyLink(existing.user_id, verifyToken);
       sendInBackground(() => mail.verifyEmail(email, decryptField(existing, "firstName"), `${config.baseUrl}/verify-email/${verifyToken}`));
     } else {
       sendInBackground(() => mail.alreadyRegistered(email, `${config.baseUrl}/forgot-password`));
@@ -195,15 +201,15 @@ router.get("/verify-email/:token", noReferrer, async (req, res) => {
   const token = req.params.token;
   const { rows } = TOKEN_RE.test(token)
     ? await db.query(
-        `UPDATE users SET email_verified = TRUE, verify_token_hash = NULL, verify_expires = NULL
-         WHERE verify_token_hash = $1 AND verify_expires > NOW() RETURNING user_id`,
+        `UPDATE users SET email_verified = TRUE, verify_token_hash = NULL, verify_token_prev_hash = NULL, verify_expires = NULL
+         WHERE (verify_token_hash = $1 OR verify_token_prev_hash = $1) AND verify_expires > NOW() RETURNING user_id`,
         [hashToken(token)],
       )
     : { rows: [] };
   if (!rows.length) {
     return res.status(400).render("message.ejs", {
       title: "Link not valid",
-      message: "This confirmation link has expired or was already used. Sign up again with the same email to get a new link.",
+      message: "This confirmation link has expired or was already used. If you haven't confirmed yet, sign in or sign up again with the same email to get a new link, then use the newest email.",
     });
   }
   await audit(req, "signup.verified", { actorId: rows[0].user_id, targetId: rows[0].user_id });
@@ -311,12 +317,9 @@ router.post("/login", limits.login, async (req, res) => {
     // can't turn into a stream of confirmation emails.
     if (canEmail(decryptField(user, "email"))) {
       const token = randomToken();
-      await db.query(
-        "UPDATE users SET verify_token_hash = $1, verify_expires = NOW() + INTERVAL '24 hours' WHERE user_id = $2",
-        [hashToken(token), user.user_id],
-      );
+      await issueVerifyLink(user.user_id, token);
       sendInBackground(() => mail.verifyEmail(decryptField(user, "email"), decryptField(user, "firstName"), `${config.baseUrl}/verify-email/${token}`));
-      return renderLogin(req, res, { error: "Please confirm your email address first. We've sent you a new link.", status: 403 });
+      return renderLogin(req, res, { error: "Please confirm your email address first. We've sent you a new link; the link in your earlier email still works too.", status: 403 });
     }
     return renderLogin(req, res, { error: "Please confirm your email address first. Check your inbox (and spam folder) for the link we sent.", status: 403 });
   }
