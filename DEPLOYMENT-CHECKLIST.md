@@ -71,6 +71,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] **Apply new migrations before deploying code that needs them**: `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (add `-- --list` to preview). Re-run `db/roles.sql` if a migration adds a table. Make migrations backward compatible so the old code still works for the minutes between steps. Use the owner login only on your PC; never put it in Render.
 - [ ] **Read Dependabot pull requests**; merge only when CI is green.
 - [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").
+- [ ] **Set the reset days** in Admin > Settings (`renderResetDay`, `neonResetDay`) to the days Render and Neon reset your monthly usage, so unused days carry over correctly. Today's use of every budget is on the admin dashboard; the daily figures and stages are in `docs/limits.md` (Daily budgets).
 - [ ] **Check your email provider's daily count** is well under its cap (Brevo 300, Mailjet 200). The app stops at 250 unless you lower `LIMIT_EMAIL_DAILY_BUDGET`.
 - [ ] **Check Neon compute hours and storage**; lower the limits in Admin > Settings if you are near a cap.
 

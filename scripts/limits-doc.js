@@ -93,8 +93,13 @@ const WHY = {
   closedReportDays: "Closed reports are kept 90 days for appeals and repeat-offender checks, then removed (UK GDPR storage limitation); the audit log keeps the decision.",
   closedRequestDays: "Decided two-admin requests are kept 90 days; the audit log keeps the record after that.",
   deletionGraceDays: "UK GDPR Article 12(3)/17: erasure without undue delay and within one month; 30 days lets a member change their mind and admins act first. Admins are never removed automatically.",
-  counterKeepDays: "Only today's counters are used; 3 days kept for checking a spike, then removed.",
-  emailDailyBudget: "Brevo free sends 300 a day; stopping at 250 leaves a margin.",
+  counterKeepDays: "Only today's counters are used; 3 days kept for checking a spike, then removed. The monthly budgets' rows (data, database time, photo reads) are kept 40 days for carry-over.",
+  emailDailyBudget: "Brevo free sends 300 a day, Mailjet 200: set it below your provider's cap (LIMIT_EMAIL_DAILY_BUDGET=150 with Mailjet).",
+  renderResetDay: "Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page.",
+  neonResetDay: "As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page.",
+  carryMaxDays: "Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings.",
+  budgetWarnPct: "Admins hear about a busy day while there is still room to act (switch features off, find the cause).",
+  budgetMembersPct: "The last part of each day is kept for admins, so they can always sign in and see what happened; it is inside the safe daily figure, so it can't push a month over.",
   emailReserve: "60 kept for sign-in codes and security mail so bots can't stop people signing in.",
   auditKeepDays: "UK GDPR storage limitation: keep ordinary logs no longer than needed (database floor 30 days).",
   auditKeepFlaggedDays: "Flagged security events kept longer for investigations (database floor 90 days).",
@@ -115,6 +120,7 @@ if (missing.length) {
   process.exit(1);
 }
 
+const v = free.values;
 const rows = Object.entries(free.defs).map(([key, def]) =>
   `| \`${key}\` | ${def.text} | **${free.values[key]}** | ${std[key]} | ${def.min}-${def.max} | ${def.admin ? "yes" : "no"} | ${WHY[key]} |`);
 
@@ -144,6 +150,37 @@ message, so they don't help an attacker.
 | Name | What it limits | Free tier | Standard | Range | Admin | Why |
 |---|---|---|---|---|---|---|
 ${rows.join("\n")}
+
+## Daily budgets from the free plans
+
+Each provider's monthly allowance is split into a safe daily share (about 7-10%
+spare, so a busy day can't tip the month over). Admins see today's use of each
+one on the admin dashboard.
+
+| Free plan | Monthly | Daily share used by the app | Carries over? |
+|---|---|---|---|
+| Render data out | 5 GB | ${v.outMbPerDay} MB (\`outMbPerDay\`) | Yes |
+| Neon compute | 100 CU-hours (400 h at 0.25 CU) | ${v.dbAwakeMinutesPerDay / 60} hours (\`dbAwakeMinutesPerDay\`) | Yes |
+| Neon data transfer | 5 GB | ${v.photoDbMbPerDay} MB of photo reads (\`photoDbMbPerDay\`) | Yes |
+| Neon storage | 1 GB in total | warn at ${v.dbWarnPct}%, pause growth at ${v.dbFullPct}% | Not daily |
+| Email provider | Brevo 300 a day / Mailjet 200 a day | ${v.emailDailyBudget} (\`emailDailyBudget\`) | No: the cap is daily |
+| Render running time | 750 hours | always on fits (744 h) | Nothing to limit |
+
+**Carry-over (monthly plans only).** Each day may use what the month has earned
+so far and not used: daily share x days so far this period, minus what was used
+before today, but never more than ${v.carryMaxDays} daily shares in one day
+(\`carryMaxDays\`). The period starts on each provider's reset day
+(\`renderResetDay\`, \`neonResetDay\`, set on the admin Settings page). Daily
+limits such as emails, sign-ups and sign-in codes are never carried over.
+
+**Stages of each day's data and database time:**
+
+| Used today | What happens |
+|---|---|
+| ${v.budgetWarnPct}% | Admins are emailed (once a day) |
+| ${v.outSignedOutPct}% of data | Visitors without a session are refused (sign-in stays open) |
+| ${v.budgetMembersPct}% | Only admins can use the site; members see "Resting until midnight" |
+| 100% | Everything that needs the budget pauses until midnight UTC |
 `;
 
 const target = new URL("../docs/limits.md", import.meta.url);

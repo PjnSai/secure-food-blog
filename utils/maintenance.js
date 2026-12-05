@@ -9,6 +9,7 @@ import { cacheDelete } from "./imageCache.js";
 import { limit } from "./settings.js";
 import { saveQuotaState } from "./quotaState.js";
 import { checkStorage } from "./storageGuard.js";
+import { BUDGET_COUNTERS } from "./monthlyPace.js";
 import { audit } from "./audit.js";
 import { mail, sendInBackground } from "./mailer.js";
 import { decryptField } from "../db/users.js";
@@ -81,7 +82,11 @@ export async function runMaintenance() {
   } catch (err) {
     console.error("Maintenance task orphanImages failed:", err.message);
   }
-  await run("oldCounters", `DELETE FROM daily_counters WHERE day < CURRENT_DATE - $1::int`, [limit("counterKeepDays")]);
+  // The monthly budgets' daily rows are kept for 40 days: carry-over sums
+  // them back to the start of the provider's month (utils/monthlyPace.js).
+  await run("oldCounters", `DELETE FROM daily_counters
+     WHERE (name <> ALL($2::text[]) AND day < CURRENT_DATE - $1::int) OR day < CURRENT_DATE - 40`,
+    [limit("counterKeepDays"), BUDGET_COUNTERS]);
   // The app role cannot delete audit rows directly; this database function
   // does it with hard minimum ages (see migration 004). Batched.
   try {

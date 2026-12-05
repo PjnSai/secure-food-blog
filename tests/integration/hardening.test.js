@@ -306,7 +306,15 @@ test("HD-14 when the day's photo budget is used up, a placeholder is shown (not 
     [config.limits.photoDbMbPerDay * 1024],
   );
   resetPhotoBudget();
-  const res = await fetch(`${server.base}/uploads/${name}`);
+  // One day's share on its own (carry-over has its own tests, QT-13).
+  const carry = config.limits.carryMaxDays;
+  config.limits.carryMaxDays = 1;
+  let res;
+  try {
+    res = await fetch(`${server.base}/uploads/${name}`);
+  } finally {
+    config.limits.carryMaxDays = carry;
+  }
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type").split(";")[0], "image/svg+xml");
   assert.equal(res.headers.get("cache-control"), "no-store");

@@ -85,6 +85,11 @@ message, so they don't help an attacker.
 | `outMbPerDay` | Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month) | **150** | 30000 | 20-100000 | no | Render Hobby includes 5 GB of outbound data a month and suspends the site for the rest of the month when it runs out (no payment method). 150 MB x 31 days = 4.65 GB, so the worst case is a paused day, never a lost month (API4). |
 | `outMbPerAddressDay` | Data the site sends to one address per day, in MB (then its photos become placeholders; at twice this the address is paused) | **25** | 1000 | 2-5000 | yes | A real visit is a few MB (pages, styles, photos, mostly cached by the browser); 25 MB stops one address using a sixth of the day (API4, NCSC DoS guidance). |
 | `outSignedOutPct` | Share of the daily data budget visitors without a session may use (the rest is kept for members), % | **80** | 100 | 20-100 | no | Visitors with no session can use 80% of the day; the last 20% is kept so members can still sign in and use the site during a scraping run. |
+| `renderResetDay` | Day of the month Render's data allowance resets (see its usage page) | **1** | 1 | 1-28 | yes | Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page. |
+| `neonResetDay` | Day of the month Neon's compute and data allowances reset (see its usage page) | **1** | 1 | 1-28 | yes | As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page. |
+| `carryMaxDays` | Most daily shares of a monthly allowance one day may use (unused days carry over up to this) | **3** | 3 | 1-7 | yes | Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings. |
+| `budgetWarnPct` | Share of a day's data or database time (%) at which admins are emailed | **70** | 70 | 50-90 | no | Admins hear about a busy day while there is still room to act (switch features off, find the cause). |
+| `budgetMembersPct` | Share of a day's data or database time (%) after which only admins can use the site | **90** | 90 | 70-95 | no | The last part of each day is kept for admins, so they can always sign in and see what happened; it is inside the safe daily figure, so it can't push a month over. |
 | `dbAwakeMinutesPerDay` | Minutes a day anything may keep the database awake (Neon free: 100 CU-hours a month) | **720** | 1440 | 60-1440 | no | Neon free: 100 CU-hours a month = 400 hours at 0.25 CU, about 12.9 hours a day. 12 hours (counted pessimistically) keeps a month under the cap, so the database is never suspended mid-month (API4). |
 | `dbSizeMb` | Database size the host plan allows, in MB | **1024** | 10240 | 256-100000 | no | Neon free allows 1 GB per project; inserts fail once it is full. |
 | `dbWarnPct` | Database fullness (%) at which admins are emailed | **80** | 80 | 50-95 | no | Admins get a day's notice to clear space before anything pauses. |
@@ -98,14 +103,14 @@ message, so they don't help an attacker.
 | `reportsPerPage` | Reports shown on one page of the admin report queue | **25** | 25 | 10-100 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
 | `auditRowsPerPage` | Rows shown on one page of the admin audit log | **50** | 50 | 10-200 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
 | `dbPoolMax` | Database connections the app keeps open | **5** | 10 | 2-20 | no | Neon free allows a limited number of connections; 5 is enough for one small server. |
-| `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **250** | 400 | 20-5000 | no | Brevo free sends 300 a day; stopping at 250 leaves a margin. |
+| `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **250** | 400 | 20-5000 | no | Brevo free sends 300 a day, Mailjet 200: set it below your provider's cap (LIMIT_EMAIL_DAILY_BUDGET=150 with Mailjet). |
 | `emailReserve` | Part of the budget kept for sign-in codes and security mail | **60** | 60 | 0-1000 | no | 60 kept for sign-in codes and security mail so bots can't stop people signing in. |
 | `orphanImageHours` | Hours before a photo not attached to any recipe is deleted | **2** | 24 | 1-72 | no | A photo not attached within 2 hours belongs to a failed or abandoned save; photos are the largest rows (UK GDPR data minimisation). |
 | `unconfirmedDays` | Days before a sign-up whose email was never confirmed is deleted (links last 24 hours) | **2** | 7 | 2-30 | no | Confirmation links last 24 hours; an unconfirmed sign-up is removed a day after its last link died, so bots can't fill the users table and nobody holds an email they don't own. |
 | `closedReportDays` | Days a dismissed or actioned report is kept | **90** | 365 | 30-730 | no | Closed reports are kept 90 days for appeals and repeat-offender checks, then removed (UK GDPR storage limitation); the audit log keeps the decision. |
 | `closedRequestDays` | Days a decided or expired two-admin request is kept | **90** | 365 | 30-730 | no | Decided two-admin requests are kept 90 days; the audit log keeps the record after that. |
 | `deletionGraceDays` | Days after a member asks for deletion before the account is erased automatically (UK GDPR: within a month) | **30** | 30 | 7-30 | no | UK GDPR Article 12(3)/17: erasure without undue delay and within one month; 30 days lets a member change their mind and admins act first. Admins are never removed automatically. |
-| `counterKeepDays` | Days daily counters are kept | **3** | 7 | 2-30 | no | Only today's counters are used; 3 days kept for checking a spike, then removed. |
+| `counterKeepDays` | Days daily counters are kept | **3** | 7 | 2-30 | no | Only today's counters are used; 3 days kept for checking a spike, then removed. The monthly budgets' rows (data, database time, photo reads) are kept 40 days for carry-over. |
 | `auditKeepDays` | Days ordinary audit-log rows are kept (database floor: 30) | **30** | 90 | 30-365 | no | UK GDPR storage limitation: keep ordinary logs no longer than needed (database floor 30 days). |
 | `auditKeepFlaggedDays` | Days flagged audit-log rows are kept (database floor: 90) | **120** | 365 | 90-730 | no | Flagged security events kept longer for investigations (database floor 90 days). |
 | `auditAnonPerMin` | Audit rows per minute from one signed-out address | **30** | 60 | 5-600 | no | Failed or blocked requests from one address can't fill the 1 GB database with log rows. |
@@ -117,3 +122,34 @@ message, so they don't help an attacker.
 | `formKb` | Largest ordinary form, in KB | **100** | 100 | 20-500 | no | Ordinary forms are short text; larger bodies are refused before parsing. |
 | `headersTimeoutSec` | Seconds a client has to send its request headers (Slowloris) | **20** | 20 | 5-60 | no | Slowloris protection: a client must send its headers promptly. |
 | `requestTimeoutSec` | Seconds a client has to send a whole request | **60** | 60 | 10-300 | no | A whole request must arrive within a minute. |
+
+## Daily budgets from the free plans
+
+Each provider's monthly allowance is split into a safe daily share (about 7-10%
+spare, so a busy day can't tip the month over). Admins see today's use of each
+one on the admin dashboard.
+
+| Free plan | Monthly | Daily share used by the app | Carries over? |
+|---|---|---|---|
+| Render data out | 5 GB | 150 MB (`outMbPerDay`) | Yes |
+| Neon compute | 100 CU-hours (400 h at 0.25 CU) | 12 hours (`dbAwakeMinutesPerDay`) | Yes |
+| Neon data transfer | 5 GB | 120 MB of photo reads (`photoDbMbPerDay`) | Yes |
+| Neon storage | 1 GB in total | warn at 80%, pause growth at 90% | Not daily |
+| Email provider | Brevo 300 a day / Mailjet 200 a day | 250 (`emailDailyBudget`) | No: the cap is daily |
+| Render running time | 750 hours | always on fits (744 h) | Nothing to limit |
+
+**Carry-over (monthly plans only).** Each day may use what the month has earned
+so far and not used: daily share x days so far this period, minus what was used
+before today, but never more than 3 daily shares in one day
+(`carryMaxDays`). The period starts on each provider's reset day
+(`renderResetDay`, `neonResetDay`, set on the admin Settings page). Daily
+limits such as emails, sign-ups and sign-in codes are never carried over.
+
+**Stages of each day's data and database time:**
+
+| Used today | What happens |
+|---|---|
+| 70% | Admins are emailed (once a day) |
+| 80% of data | Visitors without a session are refused (sign-in stays open) |
+| 90% | Only admins can use the site; members see "Resting until midnight" |
+| 100% | Everything that needs the budget pauses until midnight UTC |

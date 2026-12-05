@@ -23,6 +23,46 @@ import { ROLE_PERMISSIONS, MAJOR_ACTIONS } from "../utils/permissions.js";
 import { forgetTrustedBrowsers } from "../utils/trustedDevices.js";
 import { limit, isOn, saveSetting, clearSetting, changedKeys } from "../utils/settings.js";
 import { ADMIN_EDITABLE, SWITCH_KEYS, limitDefinition, switchDefinition } from "../utils/limitConfig.js";
+import { paceDetails } from "../utils/monthlyPace.js";
+import { outboundStats } from "../utils/outboundBudget.js";
+import { awakeMinutesToday } from "../utils/dbAwake.js";
+import { photoReadStats } from "../utils/imageCache.js";
+import { anonymousBudgetStats } from "../utils/anonymousBudget.js";
+import { checkStorage } from "../utils/storageGuard.js";
+
+// Today's use of every free-plan budget, for the dashboard. Monthly plans
+// (Render data, Neon time and transfer) carry unused days over
+// (utils/monthlyPace.js); daily ones (emails, sign-ups) don't.
+async function usageToday() {
+  const row = (label, used, max, unit, extra = {}) => ({
+    label, used: Math.round(used * 10) / 10, max: Math.round(max * 10) / 10, unit,
+    pct: max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 100, ...extra,
+  });
+  const monthly = (label, name, used, toUnit, unit) => {
+    const p = paceDetails(name);
+    return row(label, used, p.today / toUnit, unit, {
+      monthly: true, daily: p.daily / toUnit, carried: Math.max(0, (p.today - p.daily) / toUnit),
+      periodUsed: p.usedBefore === null ? null : Math.round((p.usedBefore / toUnit + used) * 10) / 10,
+      periodCap: Math.round(p.periodCap / toUnit), nextReset: p.nextReset,
+    });
+  };
+  const { rows: [counts] } = await db.query(`SELECT
+      (SELECT COALESCE(MAX(count), 0) FROM daily_counters WHERE day = (NOW() AT TIME ZONE 'UTC')::date AND name = 'email')::int AS emails,
+      (SELECT COUNT(*) FROM users WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int AS signups,
+      (SELECT COALESCE(SUM(size_bytes), 0) FROM images)::bigint AS photo_bytes`);
+  let storage = { mb: 0 };
+  try { storage = await checkStorage(); } catch { /* shown as 0 */ }
+  return [
+    monthly("Data sent to visitors (Render)", "out", outboundStats().mbToday, 1024, "MB"),
+    monthly("Database awake time (Neon)", "awake", awakeMinutesToday() / 60, 60, "hours"),
+    monthly("Photos read from the database (Neon)", "photo", photoReadStats().mbToday, 1024, "MB"),
+    row("Emails sent", counts.emails, limit("emailDailyBudget"), "emails"),
+    row("Sign-ups", counts.signups, limit("rateSignupSiteDay"), "sign-ups"),
+    row("Signed-out pages built from the database", anonymousBudgetStats().views, limit("anonPagesPerDay"), "pages"),
+    row("Database size", storage.mb, limit("dbSizeMb"), "MB", { total: true }),
+    row("Photo storage", Number(counts.photo_bytes) / 1024 / 1024, limit("maxTotalImageMb"), "MB", { total: true }),
+  ];
+}
 
 const router = express.Router();
 router.use(requireAdmin, noStore);
@@ -96,7 +136,10 @@ router.get("/", async (req, res) => {
       (SELECT COUNT(*) FROM reports WHERE status = 'open')::int AS open_reports,
       (SELECT COUNT(*) FROM admin_requests WHERE status = 'pending')::int AS pending_requests,
       (SELECT COUNT(*) FROM audit_log WHERE flagged AND created_at > NOW() - INTERVAL '24 hours')::int AS flagged_24h`);
-  res.render("admin/dashboard.ejs", { stats: rows[0], section: "dashboard", usesApp: req.user.totp_enabled });
+  res.render("admin/dashboard.ejs", {
+    stats: rows[0], section: "dashboard", usesApp: req.user.totp_enabled, usage: await usageToday(),
+    stages: { warn: limit("budgetWarnPct"), signedOut: limit("outSignedOutPct"), members: limit("budgetMembersPct"), carryDays: limit("carryMaxDays") },
+  });
 });
 
 // ---------------------------------------------------------------- users

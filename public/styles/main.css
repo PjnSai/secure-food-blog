@@ -238,6 +238,10 @@ details.report form { margin-top: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { background: #f6f1ef; font-weight: 600; white-space: nowrap; }
+.usage tbody th { background: none; white-space: normal; }
+.usage meter { width: 80px; vertical-align: middle; }
+.usage-warn td { background: var(--warn-bg); }
+.usage-stop td { background: #fbebeb; }
 tr:last-child td { border-bottom: 0; }
 tr.flagged td { background: #fff5f6; }
 code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85em; }

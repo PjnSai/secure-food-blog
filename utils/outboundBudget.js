@@ -24,7 +24,8 @@
 import { db } from "../db/pool.js";
 import { limit } from "./settings.js";
 import { ipBucket } from "./rateLimiter.js";
-import { audit } from "./audit.js";
+import { audit, alertAdmins } from "./audit.js";
+import { allowance } from "./monthlyPace.js";
 
 const MB = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60_000;
@@ -63,10 +64,17 @@ export function recordSent(address, bytes, now = Date.now()) {
 
 // Why a request must be refused, or null. `hasSession`: the request carries
 // a session cookie (people signed in), so the members' share is open to it.
+//
+// Stages of the day's allowance (the daily share plus any carried over):
+//   outSignedOutPct (80%): visitors without a session are refused;
+//   budgetMembersPct (90%): "admins" - requests with a session go on, and
+//     only admins get past the gate after the session loads (index.js);
+//   100%: everyone is refused until midnight UTC.
 export function outboundRefusal(address, { hasSession = false, now = Date.now() } = {}) {
   rollOver(now);
-  const site = limit("outMbPerDay") * MB;
+  const site = allowance("out", now) * 1024;
   if (siteBytes >= site) return "site";
+  if (siteBytes >= site * limit("budgetMembersPct") / 100) return hasSession ? "admins" : "signed-out";
   if (!hasSession && siteBytes >= site * limit("outSignedOutPct") / 100) return "signed-out";
   const used = perAddress.get(address);
   if (used === undefined && perAddress.size >= MAX_ADDRESSES) return "address";
@@ -126,7 +134,24 @@ export async function saveOutboundTotal() {
   return saving;
 }
 
-export const outboundStats = () => ({ mbToday: siteBytes / MB, unsavedMb: unsaved / MB });
+export const outboundStats = (now = Date.now()) => { rollOver(now); return { mbToday: siteBytes / MB, unsavedMb: unsaved / MB }; };
+
+// True once the day has passed the admins-only stage.
+export function outboundMembersStage(now = Date.now()) {
+  rollOver(now);
+  return siteBytes >= allowance("out", now) * 1024 * limit("budgetMembersPct") / 100;
+}
+
+// Emails the admins (once a day) when the day's data passes budgetWarnPct.
+let warnedDay = -1;
+function warnIfHigh(now) {
+  if (warnedDay === day) return;
+  const site = allowance("out", now) * 1024;
+  if (siteBytes < site * limit("budgetWarnPct") / 100) return;
+  warnedDay = day;
+  alertAdmins("Data allowance running low today",
+    `The site has sent ${Math.round(siteBytes / MB)} MB of today's ${Math.round(site / MB)} MB. Signed-out visitors stop at ${limit("outSignedOutPct")}%, members at ${limit("budgetMembersPct")}%, and admins can carry on until 100%. It resets at midnight UTC.`);
+}
 
 const SIGN_IN = /^\/login(?:\/verify|\/resend)?$/;
 
@@ -151,9 +176,17 @@ export function outboundBudget(cookieName) {
 
     if (process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test") return next();
     const hasSession = String(req.get("Cookie") ?? "").includes(`${cookieName}=`);
+    warnIfHigh(Date.now());
     const reason = outboundRefusal(address, { hasSession });
-    // Members must still be able to sign in once only the members' share is left.
-    if (!reason || (reason === "signed-out" && SIGN_IN.test(req.path))) return next();
+    // Past the members' stage, requests with a session go on to the
+    // admins-only gate (index.js), which lets only admins through.
+    if (reason === "admins") { req.budgetStage = "admins"; return next(); }
+    // Sign-in always stays open while any share is left, so an admin can get in.
+    if (reason === "signed-out" && SIGN_IN.test(req.path)) {
+      if (outboundMembersStage()) req.budgetStage = "admins";
+      return next();
+    }
+    if (!reason) return next();
     if (reason !== "address" && firstSiteRefusal()) {
       Promise.resolve(audit(req, "bandwidth.budget_reached", { actorId: null, flagged: true, details: { reason } })).catch(() => {});
     }

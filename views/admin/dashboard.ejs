@@ -20,6 +20,25 @@
       <div class="stat"><strong><%= stats.recipes %></strong>Recipes</div>
     </div>
     <section class="card">
+      <h2>Today's usage</h2>
+      <p class="muted small">Daily figures reset at midnight UTC. The first three come from monthly free plans: unused days carry over (up to <%= stages.carryDays %> days' worth in one day). At <%= stages.warn %>% admins are emailed, at <%= stages.signedOut %>% of data signed-out visitors are stopped, and past <%= stages.members %>% only admins can use the site.</p>
+      <table class="usage">
+        <thead><tr><th scope="col">Budget</th><th scope="col">Used</th><th scope="col">Allowed</th><th scope="col">%</th></tr></thead>
+        <tbody>
+        <% for (const u of usage) { %>
+          <tr class="<%= u.pct >= stages.members ? "usage-stop" : u.pct >= stages.warn ? "usage-warn" : "" %>">
+            <th scope="row"><%= u.label %><% if (u.total) { %> <span class="muted small">(in total, not daily)</span><% } %>
+              <% if (u.monthly) { %><span class="hint">Daily share <%= u.daily %> <%= u.unit %><% if (u.carried > 0) { %> + <%= Math.round(u.carried * 10) / 10 %> carried over<% } %>. This month<% if (u.periodUsed !== null) { %> <%= u.periodUsed %> of<% } %> <%= u.periodCap %> <%= u.unit %>; resets <%= u.nextReset %>.</span><% } %></th>
+            <td><%= u.used %> <%= u.unit %></td>
+            <td><%= u.max %> <%= u.unit %></td>
+            <td><meter min="0" max="100" low="<%= stages.warn %>" high="<%= stages.members %>" optimum="0" value="<%= u.pct %>"><%= u.pct %>%</meter> <%= u.pct %>%</td>
+          </tr>
+        <% } %>
+        </tbody>
+      </table>
+      <p class="muted small">The app counts what it sends itself; check the Render and Neon dashboards weekly too. Set the reset days to match them in <a href="/admin/settings">Settings</a>.</p>
+    </section>
+    <section class="card">
       <h2>How admin changes work</h2>
       <p>There <%= stats.admins === 1 ? "is 1 admin" : `are ${stats.admins} admins` %>.
         <% if (stats.admins === 1) { %>As the only admin you can make another admin on your own. Once there are two, major changes need a second admin's approval.<% } else { %>Making an admin, removing an admin (including stepping down) and deleting an admin's account need one admin to ask and a different admin to approve within 72 hours.<% } %></p>

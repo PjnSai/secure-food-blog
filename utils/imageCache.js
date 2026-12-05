@@ -12,6 +12,7 @@
 // so a restart doesn't hand out a fresh budget.
 import { db } from "../db/pool.js";
 import { limit } from "./settings.js";
+import { allowance } from "./monthlyPace.js";
 
 const MB = 1024 * 1024;
 
@@ -95,7 +96,7 @@ async function loadSiteTotal() {
 export async function budgetRefusal(address) {
   rollDay();
   await loadSiteTotal();
-  if (siteBytes >= limit("photoDbMbPerDay") * MB) return "site";
+  if (siteBytes >= allowance("photo") * 1024) return "site";
   // Fail closed when the table is full: someone is cycling through addresses.
   if (!perAddress.has(address) && perAddress.size >= MAX_ADDRESSES) return "address";
   if ((perAddress.get(address) ?? 0) >= limit("photoDbMbPerAddressDay") * MB) return "address";
@@ -119,12 +120,14 @@ export async function recordRead(address, bytes) {
   } catch {
     // Counting is best effort; the in-memory total still applies.
   }
-  if (!warned && siteBytes >= limit("photoDbMbPerDay") * MB) {
+  if (!warned && siteBytes >= allowance("photo") * 1024) {
     warned = true;
     return true;
   }
   return false;
 }
+
+export const photoReadStats = () => { rollDay(); return { mbToday: siteBytes / MB }; };
 
 // Seconds until the budgets reset (midnight UTC), for Retry-After.
 export function secondsToReset(now = new Date()) {

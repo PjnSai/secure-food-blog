@@ -10,11 +10,13 @@ import { db } from "../db/pool.js";
 import { RateLimiter } from "./rateLimiter.js";
 import { loadOutboundTotal, saveOutboundTotal } from "./outboundBudget.js";
 import { awakeLoaded, restoreAwakeMinutes, awakeMinutesToday } from "./dbAwake.js";
+import { loadPace } from "./monthlyPace.js";
 
 let limitersRestored = false;
 
 export async function loadQuotaState() {
   await loadOutboundTotal();
+  await loadPace(); // this month's use so far, for carry-over (once a day)
   if (!awakeLoaded()) {
     try {
       const { rows } = await db.query(

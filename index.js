@@ -15,14 +15,15 @@ import { refreshSettingsIfStale, isOn } from "./utils/settings.js";
 import { flash } from "./utils/flash.js";
 import { runMaintenanceIfDue } from "./utils/maintenance.js";
 import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOLDER_SVG } from "./utils/imageCache.js";
-import { audit } from "./utils/audit.js";
+import { audit, alertAdmins } from "./utils/audit.js";
 import { TERMS_VERSION } from "./utils/legal.js";
 import { MIN_PASSWORD_LENGTH } from "./utils/passwords.js";
 import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
 import { anonymousPageCache } from "./middleware/pageCache.js";
 import { outboundBudget, photosOverShare } from "./utils/outboundBudget.js";
 import { originCheck } from "./middleware/originCheck.js";
-import { dbAwakeRefused, firstAwakeRefusal, secondsToReset as awakeReset } from "./utils/dbAwake.js";
+import { dbAwakeRefused, firstAwakeRefusal, awakeMinutesToday, secondsToReset as awakeReset } from "./utils/dbAwake.js";
+import { allowance } from "./utils/monthlyPace.js";
 import { loadQuotaState, saveQuotaState } from "./utils/quotaState.js";
 import { limit } from "./utils/settings.js";
 import { emailProviderNotice } from "./utils/mailer.js";
@@ -74,8 +75,23 @@ app.use(outboundBudget(cookieName));
 // is used, anything that would wake the database gets a calm page instead;
 // cached pages, styles and cached photos still work (utils/dbAwake.js).
 const quotaChecksOff = () => process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test";
+// Stages as for data (utils/outboundBudget.js): past budgetMembersPct of the
+// day's database time only admins get past the gate below; at 100% everyone
+// gets the "back at midnight" page.
+let awakeWarnedOn = "";
 function dbAwakeGate(req, res, next) {
-  if (quotaChecksOff() || req.path === "/healthz" || !dbAwakeRefused(limit("dbAwakeMinutesPerDay"))) return next();
+  if (quotaChecksOff() || req.path === "/healthz") return next();
+  const max = allowance("awake");
+  const today = new Date().toISOString().slice(0, 10);
+  if (awakeWarnedOn !== today && awakeMinutesToday() >= max * limit("budgetWarnPct") / 100) {
+    awakeWarnedOn = today;
+    alertAdmins("Database time running low today",
+      `The database has been awake ${Math.round(awakeMinutesToday() / 60 * 10) / 10} hours of today's ${Math.round(max / 60 * 10) / 10}. Members stop at ${limit("budgetMembersPct")}%, and admins can carry on until 100%. It resets at midnight UTC.`);
+  }
+  if (!dbAwakeRefused(max)) {
+    if (dbAwakeRefused(max * limit("budgetMembersPct") / 100)) req.budgetStage = "admins";
+    return next();
+  }
   if (firstAwakeRefusal()) console.warn("Database time for today used up; pausing pages that need it until midnight UTC.");
   const hours = Math.max(1, Math.round(awakeReset() / 3600));
   res.set({ "Retry-After": String(awakeReset()), "Cache-Control": "no-store" });
@@ -248,6 +264,21 @@ app.use(session({
 app.use(loadUser);
 app.use(flash);
 app.use(exposeCsrfToken);
+
+// Admins-only stage: once most of the day's data or database time is used,
+// only admins can carry on (so they can see what happened and act). Signing
+// in and out stay open, so an admin can always get in.
+const ALWAYS_OPEN = /^\/(?:login(?:\/verify|\/resend)?|logout)$/;
+app.use((req, res, next) => {
+  if (req.budgetStage !== "admins" || req.user?.role === "admin" || ALWAYS_OPEN.test(req.path)) return next();
+  const seconds = awakeReset();
+  const hours = Math.max(1, Math.round(seconds / 3600));
+  res.set({ "Retry-After": String(seconds), "Cache-Control": "no-store" });
+  return res.status(503).render("error.ejs", {
+    title: "Resting until midnight",
+    message: `This free site has nearly used its allowance for today, so it's resting until midnight UTC (about ${hours} ${hours === 1 ? "hour" : "hours"}). Nothing you've saved is lost.`,
+  });
+});
 
 // Signed-out page views that need the database have a daily budget
 // (middleware/botControl.js). Placed after loadUser so members are never counted.

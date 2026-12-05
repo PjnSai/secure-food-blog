@@ -17,6 +17,7 @@ import { clearPageCache } from "../../middleware/pageCache.js";
 import { resetAdminAlerts } from "../../utils/audit.js";
 import { outbox } from "../../utils/mailer.js";
 import { limits } from "../../middleware/rateLimit.js";
+import { resetPace, loadPace, allowance, periodOf, paceAllowance } from "../../utils/monthlyPace.js";
 
 process.env.RATE_LIMIT = ""; // limits on for this whole file (it runs in its own process)
 
@@ -33,6 +34,9 @@ beforeEach(async () => {
   resetAdminAlerts();
   for (const limiter of RateLimiter.saved().values()) limiter.hits.clear();
   for (const middleware of Object.values(limits)) middleware.limiter?.hits.clear();
+  // Most tests check one day's share on its own; carry-over has its own tests (QT-13).
+  config.limits.carryMaxDays = 1;
+  resetPace();
 });
 
 const client = () => new Client(server.base);
@@ -135,8 +139,17 @@ test("QT-06 once today's database time is used, pages that would wake it are pau
     assert.match(page.text, /used its database time for today/);
     assert.equal((await fetch(`${server.base}/healthz`)).status, 200);
     assert.equal((await fetch(`${server.base}/styles/main.css`)).status, 200, "static files don't need the database");
-    await db.query("SELECT 1"); // the database is awake now (someone was mid-way through)
-    assert.equal((await client().get("/about")).status, 200, "requests while it is already awake are never cut off");
+  });
+  // Someone mid-way isn't cut off: while the database is already awake, a
+  // stage only applies once the current few minutes are used.
+  await withLimits({ dbAwakeMinutesPerDay: 100 }, async () => {
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(82); // waking it now would pass the members' 90%
+    assert.equal((await client().get("/about")).status, 503);
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(82);
+    await db.query("SELECT 1"); // awake now: 92 minutes counted
+    assert.equal((await client().get("/about")).status, 200, "requests while it is already awake carry on for the current few minutes");
   });
 });
 
@@ -292,4 +305,110 @@ test("QT-11 search uses the trigram indexes, and an ingredient search never matc
   } finally {
     client2.release();
   }
+});
+
+// ------------------------------------------------------------ carry-over and the admins-only stage
+
+const DAY_MS = 24 * 60 * 60_000;
+const isoDay = n => new Date(n * DAY_MS).toISOString().slice(0, 10);
+
+test("QT-13 unused days of a monthly allowance carry over (summed from this period's saved rows only), up to carryMaxDays shares in one day", async () => {
+  config.limits.carryMaxDays = 3;
+  const today = Math.floor(Date.now() / DAY_MS);
+  const period = periodOf(today, config.limits.renderResetDay);
+  const dailyKb = config.limits.outMbPerDay * 1024;
+  // Used before today in this period, plus a big row from before the period that must be ignored.
+  let usedBefore = 0;
+  if (period.elapsed > 1) {
+    usedBefore = Math.round(dailyKb * 0.4);
+    await db.query("INSERT INTO daily_counters (day, name, count) VALUES ($1::date, 'out_kb', $2)", [isoDay(today - 1), usedBefore]);
+  }
+  await db.query("INSERT INTO daily_counters (day, name, count) VALUES ($1::date, 'out_kb', $2)", [isoDay(period.start - 1), dailyKb * 20]);
+  resetPace();
+  await loadPace();
+  const expected = paceAllowance({ daily: dailyKb, elapsed: period.elapsed, usedBefore, carryMaxDays: 3 });
+  assert.equal(allowance("out"), expected);
+  assert.ok(allowance("out") <= dailyKb * 3, "never more than 3 days' worth in one day");
+  if (period.elapsed >= 4) assert.equal(allowance("out"), dailyKb * 3, "quiet days earned the full ceiling");
+  // A day past the ceiling is refused even with savings left.
+  recordSent("203.0.113.40", dailyKb * 3 * 1024);
+  assert.equal((await client().get("/about")).status, 503);
+});
+
+test("QT-14 past budgetMembersPct of the day's data only admins can use the site; members see a calm notice and signing in stays open", async () => {
+  const member = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const m = client();
+  const a = client();
+  await m.login(member);
+  await a.login(admin);
+  recordSent("203.0.113.41", Math.ceil(config.limits.outMbPerDay * config.limits.budgetMembersPct / 100 * MB) + MB);
+  const blocked = await m.get("/account");
+  assert.equal(blocked.status, 503);
+  assert.match(blocked.text, /Resting until midnight/);
+  assert.ok(Number(blocked.headers.get("retry-after")) > 0);
+  assert.equal((await a.get("/admin")).status, 200, "an admin carries on");
+  assert.equal((await a.get("/browse")).status, 200);
+  assert.equal((await client().get("/login")).status, 200, "the sign-in page stays open so an admin can get in");
+  const anon = await client().get("/browse");
+  assert.equal(anon.status, 503, "signed-out visitors are refused");
+});
+
+test("QT-15 past budgetMembersPct of the day's database time only admins get through; at 100% everyone waits", async () => {
+  const member = await createUser();
+  const admin = await createUser({ role: "admin" });
+  const m = client();
+  const a = client();
+  await m.login(member);
+  await a.login(admin);
+  await withLimits({ dbAwakeMinutesPerDay: 100 }, async () => {
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(85); // 85 of 100: the next 5-minute slot passes 90%
+    const blocked = await m.get("/account");
+    assert.equal(blocked.status, 503);
+    assert.match(blocked.text, /Resting until midnight/);
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(85);
+    assert.equal((await a.get("/admin")).status, 200, "an admin carries on");
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(100);
+    assert.equal((await a.get("/admin")).status, 503, "at 100% even admins wait, so the month stays safe");
+  });
+});
+
+test("QT-16 steady traffic can't keep the database awake past the day's allowance (each query marks the next slot too)", async () => {
+  await withLimits({ dbAwakeMinutesPerDay: 60 }, async () => {
+    resetDbAwake({ restart: true });
+    restoreAwakeMinutes(60);
+    await db.query("SELECT 1"); // awake now: this slot and the next are counted (70 minutes)
+    const res = await client().get("/about");
+    assert.equal(res.status, 503, "past the allowance plus the current few minutes, pages that need the database stop");
+  });
+});
+
+test("QT-17 the admin dashboard shows today's use of every free-plan budget, with the monthly ones' carry-over", async () => {
+  const admin = await createUser({ role: "admin" });
+  const a = client();
+  await a.login(admin);
+  recordSent("203.0.113.42", 3 * MB);
+  const page = await a.get("/admin");
+  assert.equal(page.status, 200);
+  for (const label of [/Today&#39;s usage|Today's usage/, /Data sent to visitors/, /Database awake time/, /Photos read from the database/,
+    /Emails sent/, /Sign-ups/, /Signed-out pages built from the database/, /Database size/, /Photo storage/, /resets \d{4}-\d{2}-\d{2}/]) {
+    assert.match(page.text, label);
+  }
+  const member = await createUser();
+  const m = client();
+  await m.login(member);
+  assert.equal((await m.get("/admin")).status, 403, "members can't see it");
+});
+
+test("QT-18 housekeeping keeps the monthly budgets' daily rows for 40 days (for carry-over) and other counters only 3", async () => {
+  const today = Math.floor(Date.now() / DAY_MS);
+  for (const [days, name] of [[10, "out_kb"], [10, "awake_min"], [10, "photo_kb"], [10, "email"], [45, "out_kb"]]) {
+    await db.query("INSERT INTO daily_counters (day, name, count) VALUES ($1::date, $2, 1)", [isoDay(today - days), name]);
+  }
+  await runMaintenance();
+  const { rows } = await db.query("SELECT name, (CURRENT_DATE - day) AS age FROM daily_counters WHERE day < CURRENT_DATE - 3 ORDER BY name");
+  assert.deepEqual(rows.map(r => `${r.name}:${r.age}`).sort(), ["awake_min:10", "out_kb:10", "photo_kb:10"]);
 });

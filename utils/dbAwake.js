@@ -54,8 +54,12 @@ export const awakeMinutesToday = (now = Date.now()) => {
 // True when a request that needs the database must be refused now.
 export function dbAwakeRefused(maxMinutes, now = Date.now()) {
   rollOver(now);
-  if (slots.has(slotOf(now))) return false;              // already awake and counted
-  return awakeMinutesToday(now) + 2 * SLOT_MIN > maxMinutes;
+  const used = awakeMinutesToday(now);
+  // Already awake and counted: let it finish the current few minutes, but no
+  // further, or steady traffic (each query marks the next slot too) would
+  // never be stopped.
+  if (slots.has(slotOf(now))) return used > maxMinutes + SLOT_MIN;
+  return used + 2 * SLOT_MIN > maxMinutes;
 }
 
 export function firstAwakeRefusal() {
