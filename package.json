@@ -31,7 +31,7 @@
   "dependencies": {
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.5.0",
-    "ejs": "^3.1.10",
+    "ejs": "^7.0.2",
     "express": "^5.1.0",
     "express-session": "^1.18.1",
     "multer": "^2.0.2",
