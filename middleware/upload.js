@@ -24,13 +24,14 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_EXTRA_IMAGES = 5;
 export const MAX_IMAGE_SIDE = 12_000;
 export const MAX_IMAGE_PIXELS = 50_000_000;
+export const MAX_THUMB_SIDE = 640;
 function buildParser() {
   const extras = Math.min(MAX_EXTRA_IMAGES, limit("maxExtraImages"));
   return multer({
     storage: multer.memoryStorage(),
     limits: {
       fileSize: Math.min(MAX_FILE_BYTES, limit("maxImageKb") * 1024),
-      files: 1 + extras,
+      files: 2 * (1 + extras),
       fields: 250,
       fieldSize: 20 * 1024,
       parts: 260,
@@ -39,6 +40,10 @@ function buildParser() {
   }).fields([
     { name: "main_image", maxCount: 1 },
     { name: "extra_images", maxCount: extras },
+    // Small card thumbnails the browser makes from each photo (optional:
+    // without JavaScript the photo itself is used on cards).
+    { name: "main_thumb", maxCount: 1 },
+    { name: "extra_thumbs", maxCount: extras },
   ]);
 }
 
@@ -66,12 +71,12 @@ export function parseRecipeForm(req, res, next) {
   buildParser()(req, res, err => {
     if (!err) return next();
     const tooBig = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
-    const maxMb = Math.round(limit("maxImageKb") / 1024 * 10) / 10;
+
     audit(req, "upload.rejected", { details: { reason: err.code ?? "parse-error" } });
     return res.status(tooBig ? 413 : 400).render("error.ejs", {
       title: "Upload problem",
       message: tooBig
-        ? `Each image must be ${maxMb} MB or smaller.`
+        ? `Each photo must be ${limit("maxImageKb")} KB or smaller. Choose a JPG or PNG and the page shrinks it for you (GIFs aren't shrunk).`
         : `Please upload at most ${1 + limit("maxExtraImages")} images (JPG, PNG, GIF or WebP).`,
     });
   });
@@ -85,9 +90,16 @@ export function checkUploadedImages(files = {}) {
     error.uploadRejected = true;
     throw error;
   }
-  for (const file of Object.values(files).flat()) {
+  for (const [field, list] of Object.entries(files)) for (const file of list ?? []) {
+    const thumb = field.endsWith("_thumb") || field.endsWith("_thumbs");
+    if (thumb && (file.size > limit("maxThumbKb") * 1024)) {
+      const error = new Error(`Each thumbnail must be ${limit("maxThumbKb")} KB or smaller.`);
+      error.expose = true;
+      error.uploadRejected = true;
+      throw error;
+    }
     if (file.size > limit("maxImageKb") * 1024) {
-      const error = new Error(`Each image must be ${Math.round(limit("maxImageKb") / 1024 * 10) / 10} MB or smaller.`);
+      const error = new Error(`Each photo must be ${limit("maxImageKb")} KB or smaller. Choose a JPG or PNG and the page shrinks it for you (GIFs aren't shrunk).`);
       error.expose = true;
       error.uploadRejected = true;
       throw error;
@@ -102,7 +114,8 @@ export function checkUploadedImages(files = {}) {
     // Refuse "pixel flood" images (tiny file, enormous picture) and files
     // whose size can't be read. Phone photos are well inside these limits.
     const size = imageDimensions(file.buffer, type);
-    if (!size || size.width < 1 || size.height < 1 || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE
+    const side = thumb ? MAX_THUMB_SIDE : MAX_IMAGE_SIDE;
+    if (!size || size.width < 1 || size.height < 1 || size.width > side || size.height > side
         || size.width * size.height > MAX_IMAGE_PIXELS) {
       const error = new Error(`Photos can be at most ${MAX_IMAGE_SIDE} pixels wide or tall (${MAX_IMAGE_PIXELS / 1_000_000} megapixels).`);
       error.expose = true;
@@ -116,7 +129,9 @@ export function checkUploadedImages(files = {}) {
 // Refuses an upload that would push this account, or the whole site, over
 // its photo storage allowance (the site-wide cap protects the small free
 // database). Throws a user-safe error. Call after checkUploadedImages().
-export async function checkImageQuota(ownerId, files = {}) {
+// `freeing`: bytes this change removes (photos being replaced or removed in
+// the same edit), so swapping a photo near the limit still works.
+export async function checkImageQuota(ownerId, files = {}, freeing = 0) {
   const incoming = Object.values(files).flat().reduce((sum, file) => sum + file.size, 0);
   if (!incoming) return;
   const { rows: [used] } = await db.query(
@@ -131,10 +146,14 @@ export async function checkImageQuota(ownerId, files = {}) {
     error.expose = true;
     throw error;
   };
-  if (used.mine + incoming > limit("maxUserImageMb") * MB) {
-    fail(`Your photo storage is full (${limit("maxUserImageMb")} MB per account). Delete some photos or recipes you no longer need, then try again.`);
+  const max = limit("maxUserImageMb") * MB;
+  if (used.mine - freeing + incoming > max) {
+    const kb = b => `${Math.max(0, Math.round(b / 1024))} KB`;
+    fail(`These photos need ${kb(incoming)} but your photo space has ${kb(max - used.mine + freeing)} left `
+      + `(${limit("maxUserImageMb")} MB per account, ${kb(used.mine)} used). Nothing was saved. `
+      + "Delete some photos or recipes you no longer need, or choose fewer photos, then try again.");
   }
-  if (used.total + incoming > limit("maxTotalImageMb") * MB) {
+  if (used.total - freeing + incoming > limit("maxTotalImageMb") * MB) {
     fail("The site has run out of room for new photos right now. Please try again later.");
   }
 }
@@ -142,14 +161,33 @@ export async function checkImageQuota(ownerId, files = {}) {
 // Stores one checked file in the database with a random server-chosen name.
 // The name is a fresh UUID, so it can never overwrite an existing image
 // (and the primary key would refuse it if it somehow did).
-export async function saveImage(file, ownerId) {
+// A thumbnail, if given, is stored as its own row pointing at the photo.
+export async function saveImage(file, ownerId, thumb = null) {
   const name = `${crypto.randomUUID()}.${EXTENSIONS[file.detectedType]}`;
   const data = stripMetadata(file.buffer, file.detectedType);
   await db.query(
     "INSERT INTO images (name, content_type, data, size_bytes, owner_id) VALUES ($1, $2, $3, $4, $5)",
     [name, file.detectedType, data, data.length, ownerId],
   );
+  if (thumb) {
+    const small = stripMetadata(thumb.buffer, thumb.detectedType);
+    await db.query(
+      "INSERT INTO images (name, content_type, data, size_bytes, owner_id, thumb_of) VALUES ($1, $2, $3, $4, $5, $6)",
+      [`${crypto.randomUUID()}.${EXTENSIONS[thumb.detectedType]}`, thumb.detectedType, small, small.length, ownerId, name],
+    );
+  }
   return name;
+}
+
+// Pairs each uploaded photo with its thumbnail. Extra photos' thumbnails are
+// only used when there is exactly one per photo (otherwise none are).
+export function thumbsFor(files = {}) {
+  const extras = files.extra_images ?? [];
+  const extraThumbs = files.extra_thumbs ?? [];
+  return {
+    main: files.main_thumb?.[0] ?? null,
+    extras: extras.map((_, i) => (extraThumbs.length === extras.length ? extraThumbs[i] : null)),
+  };
 }
 
 // Removes stored images by name. Anything that isn't a server-made name is
@@ -158,7 +196,7 @@ export async function saveImage(file, ownerId) {
 export async function deleteImages(names) {
   const valid = [...new Set(names)].filter(isStoredImageName);
   if (!valid.length) return;
-  cacheDelete(valid);
+  cacheDelete([...valid, ...valid.map(n => `t/${n}`)]);
   try {
     await db.query("DELETE FROM images WHERE name = ANY($1::text[])", [valid]);
   } catch (err) {

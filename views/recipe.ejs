@@ -131,8 +131,9 @@
       <form action="/recipes/<%= recipe.recipe_id %>/comments" method="POST">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
         <div class="field">
-          <label for="comment-body">Add a comment</label>
-          <textarea id="comment-body" name="body" maxlength="1000" required></textarea>
+          <label for="comment-body">Add a comment
+            <% if (commentUsage) { %><span class="hint">Up to <%= textLimits.commentChars %> characters. You have <%= commentUsage.comments %> of <%= commentUsage.commentsMax %> comments<%= commentUsage.comments >= commentUsage.commentsMax * 0.8 ? " (nearly full: delete old ones to make room)" : "" %>; today <%= commentUsage.commentsToday %> of <%= commentUsage.commentsTodayMax %>, this hour <%= commentUsage.commentsHour %> of <%= commentUsage.commentsHourMax %>.</span><% } %></label>
+          <textarea id="comment-body" name="body" maxlength="<%= textLimits.commentChars %>" required></textarea>
         </div>
         <button class="btn" type="submit">Post comment</button>
       </form>

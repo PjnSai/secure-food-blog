@@ -15,7 +15,12 @@ const std = resolveLimits({ DEPLOY_PROFILE: "standard" }).values;
 const WHY = {
   dailyRecipes: "A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage.",
   dailyComments: "20 comments a day is far above normal use but stops comment spam (API6).",
-  maxRecipesPerUser: "40 recipes with photos fits inside one account's 20 MB photo allowance.",
+  maxRecipesPerUser: "20 recipes, each with a photo and thumbnail (about 100 KB), fill one account's 2 MB photo allowance. Sized so 200 full accounts fit the free database (see Per-account storage).",
+  maxCommentsPerUser: "300 comments of up to 1 KB is at most about 0.4 MB per account with indexes; deleting an old comment makes room, so the database can't grow without end.",
+  hourlyRecipes: "A burst of new recipes is spread over the day, so one account can't post its whole daily allowance (and its photo data) in minutes.",
+  hourlyRecipeEdits: "Stops scripted rewriting: editing a recipe costs database writes and, with photos, upload data.",
+  hourlyComments: "Spreads comments out (with the 15-second gap) so a thread can't be flooded in one go.",
+  dailyPhotoSaves: "Each save with photos sends up to about 400 KB (4 photos); 12 a day stops churning photos (upload, delete, upload) from using the data allowance.",
   maxOpenReports: "Stops one account burying admins in reports (admin workload is the scarce resource).",
   maxFollowing: "Caps feed query cost and follow-spam.",
   maxBlocked: "Blocks are cheap rows, but without a cap one account could add thousands a day.",
@@ -58,9 +63,10 @@ const WHY = {
   maxFailedCodes: "Per-account code failures across sessions and addresses.",
   codeLockMinutes: "As for passwords.",
   maxCodeStreak: "NIST SP 800-63B-4 allows at most 100 consecutive failures; 30 then a 24-hour pause.",
-  maxImageKb: "The browser resizes phone photos to about 400 KB (1600 px) before upload; 600 KB keeps each photo view cheap against Render's 5 GB a month and the 1 GB database.",
-  maxUserImageMb: "20 MB per account means 20 heavy users can't fill the site's photo allowance.",
-  maxTotalImageMb: "400 MB is 40% of Neon's 1 GB, leaving room for data, sessions and the audit log.",
+  maxImageKb: "The browser shrinks photos to 1000 px and just under 90 KB before upload, so about 20 fit in an account's 2 MB and each view is cheap against Render's 5 GB a month.",
+  maxThumbKb: "Recipe cards load a 360 px thumbnail of about 10 KB instead of the photo, so a page of 12 cards costs about 120 KB instead of about 1 MB.",
+  maxUserImageMb: "2 MB per account (photos and thumbnails): 200 full accounts use 400 MB of the 450 MB photo cap.",
+  maxTotalImageMb: "450 MB holds 200 full accounts' photos plus 50 MB for everyone else, and stays under half of the room before the database pauses growth (90% of 1 GB).",
   maxExtraImages: "1 main + 3 extra photos per recipe.",
   maxConcurrentUploads: "Uploads are parsed in memory; 2 at once keeps peak memory a few MB on 512 MB RAM.",
   photoCacheMb: "Popular photos are read from Neon once, not once per visitor (transfer budget).",
@@ -123,6 +129,8 @@ if (missing.length) {
 }
 
 const v = free.values;
+const { TEXT_LIMITS: TL } = await import("../utils/validation.js");
+const fullMb = Math.round((v.maxUserImageMb + (v.maxRecipesPerUser * TL.recipeBytes * 1.3 + v.maxCommentsPerUser * TL.commentBytes * 1.3) / 1048576 + 0.25) * 100) / 100;
 const rows = Object.entries(free.defs).map(([key, def]) =>
   `| \`${key}\` | ${def.text} | **${free.values[key]}** | ${std[key]} | ${def.min}-${def.max} | ${def.admin ? "yes" : "no"} | ${WHY[key]} |`);
 
@@ -152,6 +160,24 @@ message, so they don't help an attacker.
 | Name | What it limits | Free tier | Standard | Range | Admin | Why |
 |---|---|---|---|---|---|---|
 ${rows.join("\n")}
+
+## Per-account storage (200 full accounts)
+
+Each account has lifetime maximums, so one person can't fill the free 1 GB
+database: to add more, they delete something old. People see their use on the
+recipe and comment forms and in the message after every save or delete.
+
+| What | Most per account | Most per account in bytes |
+|---|---|---|
+| Recipes | ${v.maxRecipesPerUser} | text at most ${TL.recipeBytes / 1000} KB each (title ${TL.title}, description ${TL.description}, ${TL.ingredients} ingredients of ${TL.ingredientChars}, ${TL.steps} steps of ${TL.stepChars} characters) |
+| Photos and thumbnails | ${v.maxUserImageMb} MB | each photo up to ${v.maxImageKb} KB, each thumbnail up to ${v.maxThumbKb} KB, 1 main + ${v.maxExtraImages} extra per recipe |
+| Comments | ${v.maxCommentsPerUser} | ${TL.commentChars} characters and ${TL.commentBytes} bytes each |
+| Following / blocked | ${v.maxFollowing} / ${v.maxBlocked} | a few bytes each |
+
+A completely full account is about ${fullMb} MB with indexes, so 200 of them
+take about ${Math.round(fullMb * 200)} MB of the ${Math.round(1024 * v.dbFullPct / 100)} MB the database
+may grow to before posting pauses (test LC-22). Photos for 200 full accounts
+use ${200 * v.maxUserImageMb} MB of the ${v.maxTotalImageMb} MB photo cap.
 
 ## Daily budgets from the free plans
 

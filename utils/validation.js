@@ -102,21 +102,47 @@ export function extractYouTubeId(input) {
   return id;
 }
 
+// Text sizes. Characters are what people see; bytes are what the database
+// stores (an emoji is up to 4 bytes), so each piece of text also has a byte
+// cap. Together they keep a full account small enough for 200 full accounts
+// to fit the free 1 GB database (docs/limits.md, Per-account storage).
+export const TEXT_LIMITS = {
+  title: 120,
+  description: 1000,
+  ingredients: 40,
+  ingredientChars: 150,
+  steps: 25,
+  stepChars: 600,
+  recipeBytes: 24_000,   // all of a recipe's text together
+  commentChars: 500,
+  commentBytes: 1000,
+};
+export const textBytes = value => Buffer.byteLength(String(value ?? ""), "utf8");
+export const recipeTextBytes = r =>
+  textBytes(r.title) + textBytes(r.description) + [...(r.ingredients ?? []), ...(r.steps ?? [])].reduce((n, v) => n + textBytes(v), 0);
+
 export function validateRecipe(body) {
+  const L = TEXT_LIMITS;
   const title = asString(body.title).trim();
-  if (title.length < 3 || title.length > 200) fail("The title must be between 3 and 200 characters.");
+  if (title.length < 3 || title.length > L.title) fail(`The title must be between 3 and ${L.title} characters.`);
   const description = asString(body.description).trim();
-  if (description.length < 10 || description.length > 2000) {
-    fail("The description must be between 10 and 2000 characters.");
+  if (description.length < 10 || description.length > L.description) {
+    fail(`The description must be between 10 and ${L.description} characters.`);
   }
   const tags = [...new Set(toList(body.tags).map(asString))];
   if (tags.some(tag => !Object.hasOwn(ALLOWED_TAGS, tag))) fail("Choose tags from the list.");
 
+  const ingredients = textList(body.ingredients, "ingredient", L.ingredients, L.ingredientChars);
+  const steps = textList(body.steps, "step", L.steps, L.stepChars);
+  const bytes = recipeTextBytes({ title, description, ingredients, steps });
+  if (bytes > L.recipeBytes) {
+    fail(`This recipe's text is ${Math.ceil(bytes / 1024)} KB; the most is ${Math.floor(L.recipeBytes / 1024)} KB (emoji and some symbols count as several characters). Shorten it a little.`);
+  }
   return {
     title,
     description,
-    ingredients: textList(body.ingredients, "ingredient", 60, 300),
-    steps: textList(body.steps, "step", 40, 1500),
+    ingredients,
+    steps,
     prepTime: boundedInt(body.prep_time, "Preparation time", 0, 10000),
     cookTime: boundedInt(body.cook_time, "Cooking time", 0, 10000),
     servings: boundedInt(body.servings, "Servings", 1, 100),
@@ -128,7 +154,9 @@ export function validateRecipe(body) {
 
 export function validateComment(text) {
   const value = asString(text).trim();
-  if (value.length < 1 || value.length > 1000) fail("Comments must be between 1 and 1000 characters.");
+  const L = TEXT_LIMITS;
+  if (value.length < 1 || value.length > L.commentChars) fail(`Comments must be between 1 and ${L.commentChars} characters.`);
+  if (textBytes(value) > L.commentBytes) fail("That comment is too long once emoji are counted. Shorten it a little.");
   return value;
 }
 

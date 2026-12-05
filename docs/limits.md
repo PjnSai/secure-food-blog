@@ -25,7 +25,12 @@ message, so they don't help an attacker.
 |---|---|---|---|---|---|---|
 | `dailyRecipes` | New recipes per account per 24 hours | **5** | 20 | 1-20 | yes | A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage. |
 | `dailyComments` | Comments per account per 24 hours | **20** | 100 | 5-100 | yes | 20 comments a day is far above normal use but stops comment spam (API6). |
-| `maxRecipesPerUser` | Recipes one account can own in total | **40** | 200 | 5-200 | yes | 40 recipes with photos fits inside one account's 20 MB photo allowance. |
+| `maxRecipesPerUser` | Recipes one account can own in total | **20** | 200 | 5-200 | yes | 20 recipes, each with a photo and thumbnail (about 100 KB), fill one account's 2 MB photo allowance. Sized so 200 full accounts fit the free database (see Per-account storage). |
+| `maxCommentsPerUser` | Comments one account can keep in total (delete an old one to post more) | **300** | 2000 | 20-5000 | yes | 300 comments of up to 1 KB is at most about 0.4 MB per account with indexes; deleting an old comment makes room, so the database can't grow without end. |
+| `hourlyRecipes` | New recipes per account per hour | **2** | 10 | 1-20 | yes | A burst of new recipes is spread over the day, so one account can't post its whole daily allowance (and its photo data) in minutes. |
+| `hourlyRecipeEdits` | Recipe edits per account per hour | **10** | 50 | 2-100 | yes | Stops scripted rewriting: editing a recipe costs database writes and, with photos, upload data. |
+| `hourlyComments` | Comments per account per hour | **10** | 60 | 2-100 | yes | Spreads comments out (with the 15-second gap) so a thread can't be flooded in one go. |
+| `dailyPhotoSaves` | Recipe saves with photos (new or edited) per account per 24 hours | **12** | 60 | 3-200 | yes | Each save with photos sends up to about 400 KB (4 photos); 12 a day stops churning photos (upload, delete, upload) from using the data allowance. |
 | `trustedBrowserDays` | Days a member can trust a browser to skip the sign-in code (0 turns the feature off) | **14** | 14 | 0-14 | yes | NIST SP 800-63B-4 allows remembering a second factor on a browser for a limited time. 14 days is the longest allowed; an admin can lower it, or set 0 to switch the feature off for everyone. Lowering it applies at once to browsers already trusted, and 0 makes every sign-in need a code. Members only; admins never get it. |
 | `maxOpenReports` | Unreviewed reports one account can have open | **5** | 20 | 3-20 | no | Stops one account burying admins in reports (admin workload is the scarce resource). |
 | `maxFollowing` | People one account can follow | **200** | 1000 | 20-1000 | yes | Caps feed query cost and follow-spam. |
@@ -69,9 +74,10 @@ message, so they don't help an attacker.
 | `maxFailedCodes` | Wrong 2FA codes (per account) before code entry pauses | **8** | 10 | 3-10 | no | Per-account code failures across sessions and addresses. |
 | `codeLockMinutes` | Minutes code entry pauses after too many wrong codes | **15** | 15 | 5-60 | no | As for passwords. |
 | `maxCodeStreak` | Consecutive wrong codes before a 24-hour pause (NIST: at most 100) | **30** | 50 | 10-100 | no | NIST SP 800-63B-4 allows at most 100 consecutive failures; 30 then a 24-hour pause. |
-| `maxImageKb` | Largest accepted image, in KB | **600** | 5120 | 256-5120 | yes | The browser resizes phone photos to about 400 KB (1600 px) before upload; 600 KB keeps each photo view cheap against Render's 5 GB a month and the 1 GB database. |
-| `maxUserImageMb` | Photos one account can store in total, in MB | **20** | 100 | 1-500 | yes | 20 MB per account means 20 heavy users can't fill the site's photo allowance. |
-| `maxTotalImageMb` | Photos the whole site can store in the database, in MB (free database: 1 GB in all) | **400** | 2000 | 20-20000 | yes | 400 MB is 40% of Neon's 1 GB, leaving room for data, sessions and the audit log. |
+| `maxImageKb` | Largest accepted photo, in KB (the browser shrinks photos to fit) | **90** | 5120 | 50-5120 | yes | The browser shrinks photos to 1000 px and just under 90 KB before upload, so about 20 fit in an account's 2 MB and each view is cheap against Render's 5 GB a month. |
+| `maxThumbKb` | Largest accepted thumbnail (the small picture on recipe cards), in KB | **12** | 40 | 4-100 | no | Recipe cards load a 360 px thumbnail of about 10 KB instead of the photo, so a page of 12 cards costs about 120 KB instead of about 1 MB. |
+| `maxUserImageMb` | Photos (and their thumbnails) one account can store in total, in MB | **2** | 100 | 1-500 | yes | 2 MB per account (photos and thumbnails): 200 full accounts use 400 MB of the 450 MB photo cap. |
+| `maxTotalImageMb` | Photos the whole site can store in the database, in MB (free database: 1 GB in all) | **450** | 2000 | 20-20000 | yes | 450 MB holds 200 full accounts' photos plus 50 MB for everyone else, and stays under half of the room before the database pauses growth (90% of 1 GB). |
 | `maxExtraImages` | Extra photos per recipe (plus one main photo) | **3** | 5 | 0-5 | yes | 1 main + 3 extra photos per recipe. |
 | `maxConcurrentUploads` | Uploads being read at the same time | **2** | 4 | 1-4 | no | Uploads are parsed in memory; 2 at once keeps peak memory a few MB on 512 MB RAM. |
 | `photoCacheMb` | Recently viewed photos kept in memory, in MB (served without the database) | **64** | 128 | 0-512 | no | Popular photos are read from Neon once, not once per visitor (transfer budget). |
@@ -124,6 +130,24 @@ message, so they don't help an attacker.
 | `formKb` | Largest ordinary form, in KB | **100** | 100 | 20-500 | no | Ordinary forms are short text; larger bodies are refused before parsing. |
 | `headersTimeoutSec` | Seconds a client has to send its request headers (Slowloris) | **20** | 20 | 5-60 | no | Slowloris protection: a client must send its headers promptly. |
 | `requestTimeoutSec` | Seconds a client has to send a whole request | **60** | 60 | 10-300 | no | A whole request must arrive within a minute. |
+
+## Per-account storage (200 full accounts)
+
+Each account has lifetime maximums, so one person can't fill the free 1 GB
+database: to add more, they delete something old. People see their use on the
+recipe and comment forms and in the message after every save or delete.
+
+| What | Most per account | Most per account in bytes |
+|---|---|---|
+| Recipes | 20 | text at most 24 KB each (title 120, description 1000, 40 ingredients of 150, 25 steps of 600 characters) |
+| Photos and thumbnails | 2 MB | each photo up to 90 KB, each thumbnail up to 12 KB, 1 main + 3 extra per recipe |
+| Comments | 300 | 500 characters and 1000 bytes each |
+| Following / blocked | 200 / 100 | a few bytes each |
+
+A completely full account is about 3.22 MB with indexes, so 200 of them
+take about 644 MB of the 922 MB the database
+may grow to before posting pauses (test LC-22). Photos for 200 full accounts
+use 400 MB of the 450 MB photo cap.
 
 ## Daily budgets from the free plans
 

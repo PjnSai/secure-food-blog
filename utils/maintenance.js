@@ -48,7 +48,7 @@ export async function runMaintenance() {
       const { rows: [gone] } = await db.query(`DELETE FROM users WHERE user_id = $1 AND role = 'member'
          AND deletion_requested_at IS NOT NULL RETURNING user_id, email_enc, first_name_enc`, [id]);
       if (!gone) continue;
-      cacheDelete(photos.map(p => p.name)); // photos went with the account (ON DELETE CASCADE)
+      cacheDelete(photos.flatMap(p => [p.name, `t/${p.name}`])); // photos went with the account (ON DELETE CASCADE)
       rows.push(gone);
     }
     results.requestedDeletions = rows.length;
@@ -75,10 +75,11 @@ export async function runMaintenance() {
   try {
     const { rows } = await db.query(`DELETE FROM images i
        WHERE i.created_at < NOW() - make_interval(hours => $1::int)
+         AND i.thumb_of IS NULL   -- thumbnails go with their photo (ON DELETE CASCADE)
          AND NOT EXISTS (SELECT 1 FROM recipes r WHERE r.main_image = i.name OR i.name = ANY(r.extra_images))
        RETURNING i.name`, [limit("orphanImageHours")]);
     results.orphanImages = rows.length;
-    cacheDelete(rows.map(r => r.name));
+    cacheDelete([...rows.map(r => r.name), ...rows.map(r => `t/${r.name}`)]);
   } catch (err) {
     console.error("Maintenance task orphanImages failed:", err.message);
   }

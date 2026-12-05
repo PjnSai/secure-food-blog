@@ -68,7 +68,7 @@ test("LC-08 photo storage limits: per account fits inside the site cap, both adj
   }
   const free = resolveLimits({}).values;
   assert.ok(free.maxTotalImageMb <= 512, "free-tier photo cap leaves room in a 1 GB database for everything else");
-  assert.equal(free.maxImageKb, 600, "each photo view is cheap against Render's 5 GB a month (the browser shrinks photos to about 400 KB)");
+  assert.equal(free.maxImageKb, 90, "about 20 photos fit in an account's 2 MB, and each view is cheap against Render's 5 GB a month");
   assert.ok(ADMIN_EDITABLE.includes("maxUserImageMb") && ADMIN_EDITABLE.includes("maxTotalImageMb"));
   assert.equal(clampLimit("maxTotalImageMb", 1), resolveLimits({}).defs.maxTotalImageMb.min, "can't be set so low that uploads silently stop");
 });
@@ -80,7 +80,12 @@ test("LC-08 photo storage limits: per account fits inside the site cap, both adj
 const FREE_TIER_CEILINGS = {
   dailyRecipes: 5,
   dailyComments: 20,
-  maxRecipesPerUser: 40,
+  maxRecipesPerUser: 20,
+  maxCommentsPerUser: 300,
+  hourlyRecipes: 2,
+  hourlyRecipeEdits: 10,
+  hourlyComments: 10,
+  dailyPhotoSaves: 12,
   maxOpenReports: 5,
   maxFollowing: 200,
   maxBlocked: 100,
@@ -114,9 +119,12 @@ const FREE_TIER_CEILINGS = {
   maxFailedLogins: 5,
   maxFailedCodes: 8,
   maxCodeStreak: 30,
-  maxImageKb: 600,
-  maxUserImageMb: 20,
-  maxTotalImageMb: 400,
+  maxImageKb: 90,
+  maxThumbKb: 12,
+  maxUserImageMb: 2,
+  // Raised from 400 on purpose: 200 full accounts take 400 MB, and 50 MB is
+  // left for everyone else (still under half the room before growth pauses, LC-21).
+  maxTotalImageMb: 450,
   maxExtraImages: 3,
   maxConcurrentUploads: 2,
   photoCacheMb: 64,
@@ -179,4 +187,21 @@ test("LC-21 the free-tier limits keep a 31-day month inside every free plan, so 
   for (const key of ["outMbPerDay", "dbAwakeMinutesPerDay"]) {
     assert.equal(resolveLimits({}).defs[key].admin, false, `${key} can't be raised from a (possibly hijacked) admin session`);
   }
+});
+
+test("LC-22 the free-tier limits let 200 completely full accounts fit the free 1 GB database, with room left for everything else", async () => {
+  const { TEXT_LIMITS } = await import("../../utils/validation.js");
+  const L = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
+  const MB = 1024 * 1024;
+  const OVERHEAD = 1.3;                 // row headers and index entries on top of the text itself
+  const smallRowsMb = 0.25;             // follows, blocks, trusted browsers, sessions, activity rows
+  const fullAccountMb = L.maxUserImageMb
+    + (L.maxRecipesPerUser * TEXT_LIMITS.recipeBytes * OVERHEAD) / MB
+    + (L.maxCommentsPerUser * TEXT_LIMITS.commentBytes * OVERHEAD) / MB
+    + smallRowsMb;
+  const systemMb = 120;                 // audit log, settings, counters, indexes, free space
+  const usableMb = FREE_PLANS.neonStorageMb * L.dbFullPct / 100;
+  assert.ok(200 * L.maxUserImageMb <= L.maxTotalImageMb, `200 full photo allowances (${200 * L.maxUserImageMb} MB) fit the site's photo cap (${L.maxTotalImageMb} MB)`);
+  assert.ok(200 * fullAccountMb + systemMb < usableMb, `200 full accounts (${Math.round(200 * fullAccountMb)} MB) + ${systemMb} MB fit before growth pauses (${usableMb} MB)`);
+  assert.ok(L.maxRecipesPerUser * (L.maxImageKb + L.maxThumbKb) / 1024 <= L.maxUserImageMb * 1.1, "one photo per recipe, for every recipe, roughly fits the photo allowance");
 });

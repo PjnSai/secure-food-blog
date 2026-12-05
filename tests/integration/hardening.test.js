@@ -253,7 +253,7 @@ test("HD-11 a photo over the size limit, or too many photos, is refused before a
   const big = Buffer.concat([PNG, Buffer.alloc(config.limits.maxImageKb * 1024 + 1)]);
   const tooBig = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("big.png", big) }) });
   assert.equal(tooBig.status, 413);
-  assert.match(tooBig.text, /MB or smaller/);
+  assert.match(tooBig.text, new RegExp(`${config.limits.maxImageKb} KB or smaller`));
   const extras = Array.from({ length: config.limits.maxExtraImages + 1 }, (_, i) => png(`e${i}.png`));
   const tooMany = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png"), extra_images: extras }) });
   assert.equal(tooMany.status, 400);

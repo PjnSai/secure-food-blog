@@ -199,7 +199,7 @@ database) is up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for th
 
 ### Limits for free hosting
 
-The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `006_terms_acceptance.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `009_photo_thumbnails.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
 
 ### Sleeping and waking
 

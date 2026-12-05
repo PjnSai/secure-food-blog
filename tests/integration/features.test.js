@@ -977,7 +977,7 @@ test("FT-42 daily limits per account: recipes, comments and open reports (deploy
   const c = client();
   await c.login(user);
   const form = await c.get("/recipes/new");
-  assert.match(form.text, /You can share 0 more recipes today/, "the form shows what's left today");
+  assert.match(form.text, new RegExp(`Today: ${dailyRecipes} of ${dailyRecipes}`), "the form shows what's used today");
   const recipe = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), {}, { main_image: png("m.png") }) });
   assert.equal(recipe.status, 429);
   assert.match(recipe.text, new RegExp(`limit of ${dailyRecipes} recipes`));

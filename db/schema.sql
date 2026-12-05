@@ -241,9 +241,11 @@ CREATE TABLE images (
     data         BYTEA       NOT NULL,
     size_bytes   INTEGER     NOT NULL,
     owner_id     UUID REFERENCES users(user_id) ON DELETE CASCADE,
+    thumb_of     VARCHAR(60) REFERENCES images(name) ON DELETE CASCADE,  -- set on a photo's small card thumbnail
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX images_owner_idx ON images (owner_id);
+CREATE UNIQUE INDEX images_thumb_of_idx ON images (thumb_of) WHERE thumb_of IS NOT NULL;
 
 -- Long-window rate-limit counters, saved so a restart doesn't reset them
 -- (migration 007, utils/quotaState.js).

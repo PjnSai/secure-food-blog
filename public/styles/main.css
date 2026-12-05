@@ -241,6 +241,9 @@ th { background: #f6f1ef; font-weight: 600; white-space: nowrap; }
 .usage tbody th { background: none; white-space: normal; }
 .usage meter { width: 80px; vertical-align: middle; }
 .usage-warn td { background: var(--warn-bg); }
+.usage-box { margin-bottom: 16px; padding: 12px 16px; }
+.usage-box h2 { margin: 0 0 4px; }
+.usage-box p { margin: 4px 0; }
 .usage-stop td { background: #fbebeb; }
 tr:last-child td { border-bottom: 0; }
 tr.flagged td { background: #fff5f6; }

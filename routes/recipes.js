@@ -7,8 +7,9 @@ import { limit, isOn } from "../utils/settings.js";
 import { limits, both } from "../middleware/rateLimit.js";
 import { RateLimiter } from "../utils/rateLimiter.js";
 import {
-  parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName,
+  parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName, thumbsFor,
 } from "../middleware/upload.js";
+import { accountUsage, recipeFootprint, photosBytes, formatBytes, usageLine } from "../utils/usage.js";
 import {
   validateRecipe, validateComment, validateReason, searchTerm, pageNumber, escapeLike,
   isUuid, ALLOWED_TAGS,
@@ -38,15 +39,29 @@ export const DAILY_LIMITS = {
 };
 const maxOpenReports = () => limit("maxOpenReports");
 
-async function createdToday(table, userId) {
+async function createdToday(table, userId, hours = 24) {
   // table is one of two fixed names chosen by the code, never user input.
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS n FROM ${table === "recipes" ? "recipes" : "comments"}
-     WHERE user_id = $1 AND created_at > NOW() - INTERVAL '24 hours'`,
-    [userId],
+     WHERE user_id = $1 AND created_at > NOW() - make_interval(hours => $2::int)`,
+    [userId, hours],
   );
   return rows[0].n;
 }
+
+const hourlyLimitPage = (res, what, max) => res.status(429).set("Retry-After", "3600").render("error.ejs", {
+  title: "Hourly limit reached",
+  message: `You can add ${max} ${what} an hour. Please try again a little later; nothing you've saved is lost.`,
+});
+
+// Recipe saves that carry photos, per account per day (the hourly limit is
+// limits.upload). A save without photos never counts.
+const photoSavesPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyPhotoSaves"), id: "photo-saves-day" });
+const hasPhotos = files => Boolean(files.main_image?.length || files.extra_images?.length);
+const photoDayLimitPage = res => res.status(429).render("error.ejs", {
+  title: "Daily photo limit reached",
+  message: `You can save recipes with new photos ${limit("dailyPhotoSaves")} times a day. Text-only edits still work. Please add photos again tomorrow.`,
+});
 
 const dailyLimitPage = (res, what) => res.status(429).render("error.ejs", {
   title: "Daily limit reached",
@@ -71,7 +86,29 @@ async function recipeQuota(req, res, next) {
     await audit(req, "limit.daily_recipes", { flagged: true });
     return dailyLimitPage(res, "recipes");
   }
+  if ((await createdToday("recipes", req.user.user_id, 1)) >= limit("hourlyRecipes")) {
+    return hourlyLimitPage(res, "recipes", limit("hourlyRecipes"));
+  }
+  if (photoSavesPerDay.isBlocked(req.user.user_id)) return photoDayLimitPage(res);
   return next();
+}
+
+// What the recipe form shows: the account's allowances and, when editing,
+// what this recipe uses now (with each photo's size, so the page can say
+// what removing one frees).
+async function formUsage(userId, recipe = null) {
+  const usage = await accountUsage(userId);
+  let footprint = null;
+  let photoSizes = {};
+  if (recipe) {
+    footprint = await recipeFootprint(recipe);
+    const names = [recipe.main_image, ...recipe.extra_images];
+    const { rows } = await db.query(
+      `SELECT COALESCE(thumb_of, name) AS photo, SUM(size_bytes)::int AS bytes FROM images
+       WHERE name = ANY($1::text[]) OR thumb_of = ANY($1::text[]) GROUP BY 1`, [names]);
+    photoSizes = Object.fromEntries(rows.map(r => [r.photo, r.bytes]));
+  }
+  return { usage, footprint, photoSizes, formatBytes, maxImageKb: limit("maxImageKb"), maxThumbKb: limit("maxThumbKb") };
 }
 
 // SQL fragment: hide content between two people when either has blocked
@@ -170,7 +207,7 @@ router.get("/recipes/new", requireAuth, async (req, res) => {
   }
   res.render("recipe-form.ejs", {
     recipe: null, values: { allow_comments: "on" }, error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
-    allowance: await recipeAllowance(req.user.user_id),
+    allowance: await recipeAllowance(req.user.user_id), ...(await formUsage(req.user.user_id)),
   });
 });
 
@@ -205,6 +242,7 @@ router.get("/recipes/:id", async (req, res) => {
     commentPages,
     isOwner: viewer === recipe.user_id,
     tags: ALLOWED_TAGS,
+    commentUsage: viewer ? await accountUsage(viewer) : null,
   });
 });
 
@@ -215,8 +253,8 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
   let recipe;
   try {
     checkUploadedImages(files);
-    await checkImageQuota(req.user.user_id, files);
     recipe = validateRecipe(req.body);
+    await checkImageQuota(req.user.user_id, files);
     if (!files.main_image?.length) {
       const err = new Error("Add a main photo of the dish.");
       err.expose = true;
@@ -227,14 +265,16 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
     if (err.uploadRejected) audit(req, "upload.rejected", { details: { reason: "content" } });
     return res.status(400).render("recipe-form.ejs", {
       recipe: null, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
+      ...(await formUsage(req.user.user_id)),
     });
   }
 
   const saved = [];
+  const thumbs = thumbsFor(files);
   try {
-    const mainImage = await saveImage(files.main_image[0], req.user.user_id);
+    const mainImage = await saveImage(files.main_image[0], req.user.user_id, thumbs.main);
     saved.push(mainImage);
-    for (const file of files.extra_images ?? []) saved.push(await saveImage(file, req.user.user_id));
+    for (const [i, file] of (files.extra_images ?? []).entries()) saved.push(await saveImage(file, req.user.user_id, thumbs.extras[i]));
 
     const { rows } = await db.query(
       `INSERT INTO recipes (user_id, title, description, ingredients, steps, prep_time, cook_time,
@@ -245,7 +285,9 @@ router.post("/recipes", requireAuth, limits.upload, recipeQuota, parseRecipeForm
         recipe.videoId, recipe.allowComments],
     );
     await audit(req, "recipe.created", { targetId: rows[0].recipe_id });
-    setFlash(req, "success", "Recipe published.", { clearDrafts: true });
+    photoSavesPerDay.hit(req.user.user_id);
+    const footprint = await recipeFootprint({ ...recipe, main_image: mainImage, extra_images: saved.slice(1) });
+    setFlash(req, "success", `Recipe published. It uses ${formatBytes(footprint.total)} (${footprint.photos} photo${footprint.photos === 1 ? "" : "s"} ${formatBytes(footprint.photoBytes)}, text ${formatBytes(footprint.textBytes)}). ${usageLine(await accountUsage(req.user.user_id))}`, { clearDrafts: true });
     return res.redirect(303, `/recipes/${rows[0].recipe_id}`);
   } catch (err) {
     await deleteImages(saved); // don't leave orphaned images behind
@@ -285,9 +327,10 @@ function formValues(recipe) {
   };
 }
 
-router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, (req, res) => {
+router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, async (req, res) => {
   res.render("recipe-form.ejs", {
     recipe: req.recipe, values: formValues(req.recipe), error: null, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
+    ...(await formUsage(req.user.user_id, req.recipe)),
   });
 });
 
@@ -295,6 +338,7 @@ router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, (req, res) => {
 // and each account has a daily number of edits, so the edit form can't be
 // used to rewrite content or churn photos without end.
 const editsPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyRecipeEdits"), id: "recipe-edits-day" });
+const editsPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: () => limit("hourlyRecipeEdits"), id: "recipe-edits-hour" });
 function editAllowed(req, res, next) {
   if (!isOn("uploadsOpen")) {
     return res.status(503).render("error.ejs", { title: "Editing paused", message: "Editing recipes is paused for a short while. Your recipe hasn't changed. Please try again later." });
@@ -305,6 +349,12 @@ function editAllowed(req, res, next) {
       message: `You've reached today's limit of ${limit("dailyRecipeEdits")} recipe edits. Please try again tomorrow.`,
     });
   }
+  if (editsPerHour.isBlocked(req.user.user_id)) {
+    return res.status(429).set("Retry-After", "3600").render("error.ejs", {
+      title: "Hourly limit reached",
+      message: `You can make ${limit("hourlyRecipeEdits")} recipe edits an hour. Your recipe hasn't changed. Please try again a little later.`,
+    });
+  }
   return next();
 }
 
@@ -313,17 +363,21 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits
   const files = req.files ?? {};
   // The hourly upload limit is for photos: an edit that sends none (fixing a
   // typo) gives its attempt back. The daily edit limit still applies.
-  if (!Object.values(files).some(list => list?.length)) limits.upload.refund(req);
+  if (!hasPhotos(files)) limits.upload.refund(req);
+  else if (photoSavesPerDay.isBlocked(req.user.user_id)) return photoDayLimitPage(res);
   const toList = v => (Array.isArray(v) ? v : v ? [v] : []);
   // Only images that really belong to this recipe can be removed.
   const removeExtras = toList(req.body.delete_images).filter(name => current.extra_images.includes(name));
   const keptExtras = current.extra_images.filter(name => !removeExtras.includes(name));
 
+  const before = await recipeFootprint(current);
   let recipe;
   try {
     checkUploadedImages(files);
-    await checkImageQuota(req.user.user_id, files);
     recipe = validateRecipe(req.body);
+    // Photos replaced or removed in this edit free their space first.
+    const freeing = await photosBytes([...removeExtras, ...(files.main_image?.length ? [current.main_image] : [])]);
+    await checkImageQuota(req.user.user_id, files, freeing);
     if (keptExtras.length + (files.extra_images?.length ?? 0) > limit("maxExtraImages")) {
       const err = new Error(`A recipe can have at most ${limit("maxExtraImages")} extra photos. Remove some first.`);
       err.expose = true;
@@ -333,19 +387,21 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits
     if (!err.expose) throw err;
     return res.status(400).render("recipe-form.ejs", {
       recipe: current, values: req.body, error: err.message, tags: ALLOWED_TAGS, maxExtra: limit("maxExtraImages"),
+      ...(await formUsage(req.user.user_id, current)),
     });
   }
 
   const saved = [];
+  const thumbs = thumbsFor(files);
   try {
     let mainImage = current.main_image;
     if (files.main_image?.length) {
-      mainImage = await saveImage(files.main_image[0], req.user.user_id);
+      mainImage = await saveImage(files.main_image[0], req.user.user_id, thumbs.main);
       saved.push(mainImage);
     }
     const newExtras = [];
-    for (const file of files.extra_images ?? []) {
-      const name = await saveImage(file, req.user.user_id);
+    for (const [i, file] of (files.extra_images ?? []).entries()) {
+      const name = await saveImage(file, req.user.user_id, thumbs.extras[i]);
       saved.push(name);
       newExtras.push(name);
     }
@@ -364,10 +420,15 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits
       return notFound(res);
     }
     editsPerDay.hit(req.user.user_id);
+    editsPerHour.hit(req.user.user_id);
+    if (hasPhotos(files)) photoSavesPerDay.hit(req.user.user_id);
     const replacedMain = mainImage !== current.main_image ? [current.main_image] : [];
     await deleteImages([...removeExtras, ...replacedMain]);
     await audit(req, "recipe.updated", { targetId: current.recipe_id });
-    setFlash(req, "success", "Recipe updated.", { clearDrafts: true });
+    const after = await recipeFootprint({ ...recipe, main_image: mainImage, extra_images: [...keptExtras, ...newExtras] });
+    const change = after.total - before.total;
+    const changeText = change === 0 ? "no change" : `${change > 0 ? "+" : "-"}${formatBytes(Math.abs(change))}`;
+    setFlash(req, "success", `Recipe updated. It now uses ${formatBytes(after.total)} (was ${formatBytes(before.total)}, ${changeText}). ${usageLine(await accountUsage(req.user.user_id))}`, { clearDrafts: true });
     return res.redirect(303, `/recipes/${current.recipe_id}`);
   } catch (err) {
     await deleteImages(saved);
@@ -379,6 +440,8 @@ router.post("/recipes/:id/edit", requireAuth, loadOwnRecipe, editAllowed, limits
 
 router.post("/recipes/:id/delete", requireAuth, limits.write, async (req, res) => {
   // The owner check is part of the DELETE itself.
+  const { rows: [own] } = await db.query("SELECT * FROM recipes WHERE recipe_id = $1 AND user_id = $2", [req.params.id, req.user.user_id]);
+  const freed = own ? await recipeFootprint(own) : null;
   const { rows } = await db.query(
     "DELETE FROM recipes WHERE recipe_id = $1 AND user_id = $2 RETURNING main_image, extra_images",
     [req.params.id, req.user.user_id],
@@ -389,7 +452,7 @@ router.post("/recipes/:id/delete", requireAuth, limits.write, async (req, res) =
   }
   await deleteImages([rows[0].main_image, ...rows[0].extra_images].filter(isStoredImageName));
   await audit(req, "recipe.deleted", { targetId: req.params.id });
-  setFlash(req, "success", "Recipe deleted.", { clearDrafts: true });
+  setFlash(req, "success", `Recipe deleted, freeing ${formatBytes(freed?.total ?? 0)}. ${usageLine(await accountUsage(req.user.user_id))}`, { clearDrafts: true });
   return res.redirect(303, `/u/${req.user.handle}`);
 });
 
@@ -409,6 +472,14 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
   if ((await createdToday("comments", req.user.user_id)) >= DAILY_LIMITS.comments) {
     await audit(req, "limit.daily_comments", { flagged: true });
     return dailyLimitPage(res, "comments");
+  }
+  if ((await createdToday("comments", req.user.user_id, 1)) >= limit("hourlyComments")) {
+    return hourlyLimitPage(res, "comments", limit("hourlyComments"));
+  }
+  const { rows: [{ n: kept }] } = await db.query("SELECT COUNT(*)::int AS n FROM comments WHERE user_id = $1", [req.user.user_id]);
+  if (kept >= limit("maxCommentsPerUser")) {
+    setFlash(req, "warning", `You have ${kept} comments, the most an account can keep (${limit("maxCommentsPerUser")}). Delete an old comment to post a new one. Nothing was posted.`);
+    return res.redirect(303, `/recipes/${recipe.recipe_id}#comments`);
   }
   let body;
   try {
@@ -435,7 +506,10 @@ router.post("/recipes/:id/comments", requireAuth, limits.write, async (req, res)
     [recipe.recipe_id, req.user.user_id, body, recipe.user_id],
   );
   if (rowCount) await audit(req, "comment.created", { targetId: recipe.recipe_id });
-  setFlash(req, rowCount ? "success" : "warning", rowCount ? "Comment posted." : "You can't comment on this recipe.");
+  const u = rowCount ? await accountUsage(req.user.user_id) : null;
+  setFlash(req, rowCount ? "success" : "warning", rowCount
+    ? `Comment posted (${formatBytes(Buffer.byteLength(body, "utf8"))}). Comments: ${u.comments} of ${u.commentsMax} kept, ${u.commentsToday} of ${u.commentsTodayMax} today.`
+    : "You can't comment on this recipe.");
   return res.redirect(303, `/recipes/${recipe.recipe_id}?cpage=last#comments`);
 });
 
@@ -446,12 +520,17 @@ router.post("/comments/:commentId/delete", requireAuth, limits.write, async (req
     `DELETE FROM comments c USING recipes r
      WHERE c.comment_id = $1 AND r.recipe_id = c.recipe_id
        AND (c.user_id = $2 OR r.user_id = $2)
-     RETURNING c.recipe_id`,
+     RETURNING c.recipe_id, c.user_id`,
     [req.params.commentId, req.user.user_id],
   );
   if (!rows.length) return notFound(res);
   await audit(req, "comment.deleted", { targetId: req.params.commentId });
-  setFlash(req, "success", "Comment removed.");
+  if (rows[0].user_id === req.user.user_id) {
+    const u = await accountUsage(req.user.user_id);
+    setFlash(req, "success", `Comment removed. Comments: ${u.comments} of ${u.commentsMax} kept.`);
+  } else {
+    setFlash(req, "success", "Comment removed.");
+  }
   return res.redirect(303, `/recipes/${rows[0].recipe_id}#comments`);
 });
 

@@ -18,6 +18,7 @@ import { cacheGet, cachePut, budgetRefusal, recordRead, secondsToReset, PLACEHOL
 import { audit, alertAdmins } from "./utils/audit.js";
 import { TERMS_VERSION } from "./utils/legal.js";
 import { MIN_PASSWORD_LENGTH } from "./utils/passwords.js";
+import { TEXT_LIMITS } from "./utils/validation.js";
 import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
 import { anonymousPageCache } from "./middleware/pageCache.js";
 import { outboundBudget, photosOverShare } from "./utils/outboundBudget.js";
@@ -46,7 +47,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
 // Defaults so templates also render on early errors (before the session loads).
-Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH, emailProvider: emailProviderNotice(config.mail.provider) });
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH, emailProvider: emailProviderNotice(config.mail.provider), textLimits: TEXT_LIMITS });
 app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>
@@ -124,11 +125,15 @@ app.get("/robots.txt", robotsTxt);
 // cache; reads from the database have a daily byte budget for the whole
 // site and for each address (utils/imageCache.js). Over budget, a small
 // placeholder is shown until midnight UTC.
-app.get("/uploads/:name", limits.photos, async (req, res) => {
+//
+// /uploads/t/<name> is the photo's small card thumbnail (about 10 KB), or
+// the photo itself for one saved without a thumbnail.
+const servePhoto = thumb => async (req, res) => {
   const { name } = req.params;
   const notFound = () => res.status(404).type("text/plain").send("Not found");
   if (!isStoredImageName(name)) return notFound();
-  const etag = `"${name}"`;
+  const key = thumb ? `t/${name}` : name;
+  const etag = `"${key}"`;
   res.set({
     "Content-Security-Policy": "default-src 'none'; img-src 'self'; sandbox",
     "X-Content-Type-Options": "nosniff",
@@ -142,23 +147,28 @@ app.get("/uploads/:name", limits.photos, async (req, res) => {
     res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
     return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
   }
-  const cached = cacheGet(name);
+  const cached = cacheGet(key);
   if (cached) return send(cached);
 
-  const refusal = (!quotaChecksOff() && dbAwakeRefused(limit("dbAwakeMinutesPerDay"))) ? "awake" : await budgetRefusal(address);
+  const refusal = (!quotaChecksOff() && dbAwakeRefused(allowance("awake"))) ? "awake" : await budgetRefusal(address);
   if (refusal) {
     res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
     return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
   }
-  const { rows } = await db.query("SELECT content_type, data FROM images WHERE name = $1", [name]);
+  const { rows } = thumb
+    ? await db.query(
+      "SELECT content_type, data FROM images WHERE thumb_of = $1 OR (name = $1 AND thumb_of IS NULL) ORDER BY (thumb_of IS NULL) LIMIT 1", [name])
+    : await db.query("SELECT content_type, data FROM images WHERE name = $1", [name]);
   if (!rows.length || !Object.hasOwn(EXTENSIONS, rows[0].content_type)) return notFound();
   const photo = { type: rows[0].content_type, data: rows[0].data };
   if (await recordRead(address, photo.data.length)) {
     audit(req, "photos.budget_reached", { actorId: null, flagged: true, details: { mbPerDay: config.limits.photoDbMbPerDay } });
   }
-  cachePut(name, photo.type, photo.data);
+  cachePut(key, photo.type, photo.data);
   return send(photo);
-});
+};
+app.get("/uploads/t/:name", limits.photos, servePhoto(true));
+app.get("/uploads/:name", limits.photos, servePhoto(false));
 
 app.use(express.static(path.join(__dirname, "public"), {
   dotfiles: "ignore",

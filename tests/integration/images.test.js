@@ -122,7 +122,9 @@ test("IM-06 an account that has used up its photo storage is refused, with a fri
   await c.get("/recipes/new");
   const res = await c.request("POST", "/recipes", { formData: recipeForm(c.csrf(), { main_image: "m.png" }) });
   assert.equal(res.status, 400);
-  assert.match(res.text, /photo storage is full/);
+  assert.match(res.text, /your photo space has 0 KB left/, "says how much is left");
+  assert.match(res.text, /1 MB per account, 1024 KB used/, "and how much is used of the allowance");
+  assert.match(res.text, /Nothing was saved/);
   const { rows: [{ n }] } = await db.query("SELECT COUNT(*)::int AS n FROM images");
   assert.equal(n, 1, "the new photo was not stored");
   const { rows: [{ r }] } = await db.query("SELECT COUNT(*)::int AS r FROM recipes");

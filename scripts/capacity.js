@@ -36,7 +36,7 @@ const A = {
   outboundMbMonth: num("CAP_OUT_MB", 5 * 1024), // Render Hobby: 5 GB outbound a month
   firstVisitMb: num("CAP_FIRST_VISIT_MB", 3),   // new visitor: ~40 KB of pages, 21 KB CSS/JS, 96 KB home photo, ~12 recipe photos at ~250 KB
   repeatVisitMb: num("CAP_REPEAT_VISIT_MB", 0.75), // returning visitor: browser keeps photos 7 days, CSS/JS 1 day
-  photoKb: num("CAP_PHOTO_KB", 250),       // a typical phone photo after the browser shrinks it (1600 px, ~400 KB at most)
+  photoKb: num("CAP_PHOTO_KB", 85),        // a photo after the browser shrinks it (1000 px, under 90 KB)
 };
 // ---- Per-person footprint in the database (bytes).
 const TYPICAL = { recipes: 3, comments: 20, follows: 10 };

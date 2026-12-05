@@ -9,8 +9,22 @@
 <%- include("partials/header", { title: editing ? "Edit recipe" : "New recipe" }) %>
 <div class="medium">
   <h1><%= editing ? "Edit recipe" : "Share a recipe" %></h1>
-  <% if (typeof allowance !== "undefined" && allowance) { %>
-    <p class="hint">You can share <%= allowance.todayLeft %> more recipe<%= allowance.todayLeft === 1 ? "" : "s" %> today (<%= allowance.todayMax %> a day)<% if (allowance.totalLeft <= 5) { %>, and <%= allowance.totalLeft %> more in total on this account<% } %>.</p>
+  <% if (typeof usage !== "undefined" && usage) { %>
+    <section class="card usage-box" id="usage-box" aria-live="polite"
+      data-photo-used="<%= usage.photoBytes %>" data-photo-max="<%= usage.photoMaxBytes %>"
+      data-main-bytes="<%= editing ? (photoSizes[recipe.main_image] || 0) : 0 %>"
+      data-text-max="<%= textLimits.recipeBytes %>" data-photo-max-kb="<%= maxImageKb %>" data-thumb-max-kb="<%= maxThumbKb %>">
+      <h2 class="small">Your allowance</h2>
+      <p class="small">Photo space: <strong><%= formatBytes(usage.photoBytes) %></strong> of <%= formatBytes(usage.photoMaxBytes) %> used
+        (<%= formatBytes(Math.max(0, usage.photoMaxBytes - usage.photoBytes)) %> left).
+        Recipes: <strong><%= usage.recipes %></strong> of <%= usage.recipesMax %>.
+        <% if (!editing) { %>Today: <%= usage.recipesToday %> of <%= usage.recipesTodayMax %>, this hour: <%= usage.recipesHour %> of <%= usage.recipesHourMax %>.<% } %></p>
+      <% if (editing && footprint) { %><p class="small">This recipe uses <strong><%= formatBytes(footprint.total) %></strong> now (photos <%= formatBytes(footprint.photoBytes) %>, text <%= formatBytes(footprint.textBytes) %>).</p><% } %>
+      <p class="small" data-usage-live hidden></p>
+      <% if (usage.photoBytes >= usage.photoMaxBytes * 0.8 || usage.recipes >= usage.recipesMax * 0.8) { %>
+        <p class="small alert alert-warning">Nearly full. Delete recipes or photos you no longer need to make room.</p>
+      <% } %>
+    </section>
   <% } %>
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
 
@@ -25,11 +39,11 @@
 
     <div class="field">
       <label for="title">Title</label>
-      <input id="title" type="text" name="title" minlength="3" maxlength="200" required value="<%= values.title || "" %>">
+      <input id="title" type="text" name="title" minlength="3" maxlength="<%= textLimits.title %>" required value="<%= values.title || "" %>">
     </div>
     <div class="field">
       <label for="description">Short description</label>
-      <textarea id="description" name="description" minlength="10" maxlength="2000" required><%= values.description || "" %></textarea>
+      <textarea id="description" name="description" minlength="10" maxlength="<%= textLimits.description %>" required><%= values.description || "" %></textarea>
     </div>
 
     <fieldset>
@@ -38,7 +52,7 @@
         <% ingredients.forEach((item, i) => { %>
           <div class="list-row">
             <label class="visually-hidden" for="ing-<%= i %>">Ingredient</label>
-            <input id="ing-<%= i %>" type="text" name="ingredients" maxlength="300" placeholder="e.g. 200 g plain flour" value="<%= item %>">
+            <input id="ing-<%= i %>" type="text" name="ingredients" maxlength="<%= textLimits.ingredientChars %>" placeholder="e.g. 200 g plain flour" value="<%= item %>">
             <button class="btn btn-secondary btn-small" type="button" data-remove-row aria-label="Remove ingredient">✕</button>
           </div>
         <% }) %>
@@ -52,7 +66,7 @@
         <% steps.forEach((step, i) => { %>
           <div class="list-row">
             <label class="visually-hidden" for="step-<%= i %>">Step</label>
-            <textarea id="step-<%= i %>" name="steps" maxlength="1500" placeholder="Describe this step"><%= step %></textarea>
+            <textarea id="step-<%= i %>" name="steps" maxlength="<%= textLimits.stepChars %>" placeholder="Describe this step"><%= step %></textarea>
             <button class="btn btn-secondary btn-small" type="button" data-remove-row aria-label="Remove step">✕</button>
           </div>
         <% }) %>
@@ -86,8 +100,9 @@
 
     <div class="field">
       <label for="main_image"><%= editing ? "Replace main photo (optional)" : "Main photo" %>
-        <span class="hint">JPG, PNG, GIF or WebP. Large phone photos are resized automatically.</span></label>
-      <input id="main_image" type="file" name="main_image" accept="image/*" data-max-files="1" <%= editing ? "" : "required" %>>
+        <span class="hint">JPG, PNG, GIF or WebP. Photos are shrunk to about <%= maxImageKb %> KB in your browser, with a small thumbnail for recipe cards.</span></label>
+      <input id="main_image" type="file" name="main_image" accept="image/*" data-max-files="1" data-thumbs="main_thumb" <%= editing ? "" : "required" %>>
+      <input type="file" name="main_thumb" id="main_thumb" hidden tabindex="-1" aria-hidden="true">
       <span class="hint" id="main_image-status" aria-live="polite"></span>
     </div>
 
@@ -96,7 +111,7 @@
         <legend>Current extra photos</legend>
         <div class="existing">
           <% recipe.extra_images.forEach(img => { %>
-            <label><img src="/uploads/<%= img %>" alt=""><input type="checkbox" name="delete_images" value="<%= img %>"> Remove</label>
+            <label><img src="/uploads/t/<%= img %>" alt=""><input type="checkbox" name="delete_images" value="<%= img %>" data-bytes="<%= photoSizes[img] || 0 %>"> Remove <span class="muted small">(frees <%= formatBytes(photoSizes[img] || 0) %>)</span></label>
           <% }) %>
         </div>
       </fieldset>
@@ -105,7 +120,8 @@
     <div class="field">
       <label for="extra_images">Extra photos (optional)
         <span class="hint">Up to <%= maxExtra %> photos in total.</span></label>
-      <input id="extra_images" type="file" name="extra_images" accept="image/*" multiple data-max-files="<%= maxExtra %>">
+      <input id="extra_images" type="file" name="extra_images" accept="image/*" multiple data-max-files="<%= maxExtra %>" data-thumbs="extra_thumbs">
+      <input type="file" name="extra_thumbs" id="extra_thumbs" multiple hidden tabindex="-1" aria-hidden="true">
       <span class="hint" id="extra_images-status" aria-live="polite"></span>
     </div>
 

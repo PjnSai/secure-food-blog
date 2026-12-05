@@ -18,7 +18,12 @@ const DEFS = {
   // ---- Per-account daily and total quotas (checked in the database) ----
   dailyRecipes:        { free: 5,   std: 20,   min: 1,  max: 20,   admin: true,  text: "New recipes per account per 24 hours" },
   dailyComments:       { free: 20,  std: 100,  min: 5,  max: 100,  admin: true,  text: "Comments per account per 24 hours" },
-  maxRecipesPerUser:   { free: 40,  std: 200,  min: 5,  max: 200,  admin: true,  text: "Recipes one account can own in total" },
+  maxRecipesPerUser:   { free: 20,  std: 200,  min: 5,  max: 200,  admin: true,  text: "Recipes one account can own in total" },
+  maxCommentsPerUser:  { free: 300, std: 2000, min: 20, max: 5000, admin: true,  text: "Comments one account can keep in total (delete an old one to post more)" },
+  hourlyRecipes:       { free: 2,   std: 10,   min: 1,  max: 20,   admin: true,  text: "New recipes per account per hour" },
+  hourlyRecipeEdits:   { free: 10,  std: 50,   min: 2,  max: 100,  admin: true,  text: "Recipe edits per account per hour" },
+  hourlyComments:      { free: 10,  std: 60,   min: 2,  max: 100,  admin: true,  text: "Comments per account per hour" },
+  dailyPhotoSaves:     { free: 12,  std: 60,   min: 3,  max: 200,  admin: true,  text: "Recipe saves with photos (new or edited) per account per 24 hours" },
   trustedBrowserDays:  { free: 14, std: 14,   min: 0,  max: 14,   admin: true,  text: "Days a member can trust a browser to skip the sign-in code (0 turns the feature off)" },
   maxOpenReports:      { free: 5,  std: 20,   min: 3,  max: 20,   admin: false, text: "Unreviewed reports one account can have open" },
   maxFollowing:        { free: 200, std: 1000, min: 20, max: 1000, admin: true,  text: "People one account can follow" },
@@ -68,9 +73,10 @@ const DEFS = {
   codeLockMinutes:     { free: 15,  std: 15,   min: 5,  max: 60,   admin: false, text: "Minutes code entry pauses after too many wrong codes" },
   maxCodeStreak:       { free: 30,  std: 50,   min: 10, max: 100,  admin: false, text: "Consecutive wrong codes before a 24-hour pause (NIST: at most 100)" },
   // ---- Uploads and memory ----
-  maxImageKb:          { free: 600, std: 5120, min: 256, max: 5120, admin: true, text: "Largest accepted image, in KB" },
-  maxUserImageMb:      { free: 20,  std: 100,  min: 1,  max: 500,  admin: true,  text: "Photos one account can store in total, in MB" },
-  maxTotalImageMb:     { free: 400, std: 2000, min: 20, max: 20000, admin: true, text: "Photos the whole site can store in the database, in MB (free database: 1 GB in all)" },
+  maxImageKb:          { free: 90,  std: 5120, min: 50, max: 5120, admin: true, text: "Largest accepted photo, in KB (the browser shrinks photos to fit)" },
+  maxThumbKb:          { free: 12,  std: 40,   min: 4,  max: 100,  admin: false, text: "Largest accepted thumbnail (the small picture on recipe cards), in KB" },
+  maxUserImageMb:      { free: 2,   std: 100,  min: 1,  max: 500,  admin: true,  text: "Photos (and their thumbnails) one account can store in total, in MB" },
+  maxTotalImageMb:     { free: 450, std: 2000, min: 20, max: 20000, admin: true, text: "Photos the whole site can store in the database, in MB (free database: 1 GB in all)" },
   maxExtraImages:      { free: 3,   std: 5,    min: 0,  max: 5,    admin: true,  text: "Extra photos per recipe (plus one main photo)" },
   maxConcurrentUploads:{ free: 2,   std: 4,    min: 1,  max: 4,    admin: false, text: "Uploads being read at the same time" },
   // ---- Photo serving (Neon free: 5 GB transfer a month; every photo read from the database counts) ----
