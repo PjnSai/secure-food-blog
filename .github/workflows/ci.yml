@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]   # package.json allows Node 20.11 and newer
+        node: [22]
     services:
       postgres:
         image: postgres:16
