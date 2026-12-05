@@ -17,7 +17,7 @@ import { clearPageCache } from "../../middleware/pageCache.js";
 import { resetAdminAlerts } from "../../utils/audit.js";
 import { outbox } from "../../utils/mailer.js";
 import { limits } from "../../middleware/rateLimit.js";
-import { resetPace, loadPace, allowance, periodOf, paceAllowance } from "../../utils/monthlyPace.js";
+import { resetPace, loadPace, allowance, periodOf, paceAllowance, weeklyAllowance } from "../../utils/monthlyPace.js";
 
 process.env.RATE_LIMIT = ""; // limits on for this whole file (it runs in its own process)
 
@@ -36,6 +36,7 @@ beforeEach(async () => {
   for (const middleware of Object.values(limits)) middleware.limiter?.hits.clear();
   // Most tests check one day's share on its own; carry-over has its own tests (QT-13).
   config.limits.carryMaxDays = 1;
+  config.limits.carryMode = 1;
   resetPace();
 });
 
@@ -312,8 +313,9 @@ test("QT-11 search uses the trigram indexes, and an ingredient search never matc
 const DAY_MS = 24 * 60 * 60_000;
 const isoDay = n => new Date(n * DAY_MS).toISOString().slice(0, 10);
 
-test("QT-13 unused days of a monthly allowance carry over (summed from this period's saved rows only), up to carryMaxDays shares in one day", async () => {
+test("QT-13 unused days of a monthly allowance carry over (read from this period's saved rows only), up to carryMaxDays shares in one day, in each carry mode", async () => {
   config.limits.carryMaxDays = 3;
+  config.limits.carryMode = 2; // pot
   const today = Math.floor(Date.now() / DAY_MS);
   const period = periodOf(today, config.limits.renderResetDay);
   const dailyKb = config.limits.outMbPerDay * 1024;
@@ -330,6 +332,15 @@ test("QT-13 unused days of a monthly allowance carry over (summed from this peri
   assert.equal(allowance("out"), expected);
   assert.ok(allowance("out") <= dailyKb * 3, "never more than 3 days' worth in one day");
   if (period.elapsed >= 4) assert.equal(allowance("out"), dailyKb * 3, "quiet days earned the full ceiling");
+  // Weekly spread (the default) reads the same rows day by day.
+  config.limits.carryMode = 1;
+  const days = Array(period.elapsed - 1).fill(0);
+  if (period.elapsed > 1) days[days.length - 1] = usedBefore;
+  assert.equal(allowance("out"), weeklyAllowance({ daily: dailyKb, usedByDay: days, carryMaxDays: 3, spreadDays: config.limits.carrySpreadDays }));
+  // Off: every day gets the plain share.
+  config.limits.carryMode = 0;
+  assert.equal(allowance("out"), dailyKb);
+  config.limits.carryMode = 2;
   // A day past the ceiling is refused even with savings left.
   recordSent("203.0.113.40", dailyKb * 3 * 1024);
   assert.equal((await client().get("/about")).status, 503);

@@ -2,14 +2,20 @@
 //
 // Render's 5 GB of data out and Neon's compute hours and data transfer are
 // monthly. Splitting them into equal days wastes every quiet day; letting the
-// whole month be spent at once risks a suspended site for weeks. So each day
-// gets what the month has earned so far and not used:
+// whole month be spent at once risks a suspended site for weeks. An admin
+// chooses how unused allowance is carried (carryMode):
 //
-//   today's allowance = daily share x days so far this period - used before today
+//  1 weekly spread (default): within a week, what a day doesn't use moves to
+//    the next day; at the end of a week the leftover is shared equally over
+//    the first carrySpreadDays days of the next week. Once it is used up,
+//    days go back to the plain daily share.
+//  2 pot: everything unused so far this period can be drawn on by any later
+//    day (daily share x days so far - used before today).
+//  0 off: every day gets the daily share.
 //
-// capped at carryMaxDays daily shares, so a pile of unused days can't all be
-// spent in one bad day. The total can never pass daily share x days in the
-// period, which the daily shares are sized to keep under each plan.
+// In every mode one day may use at most carryMaxDays daily shares, and the
+// total can never pass daily share x days so far, which the daily shares are
+// sized to keep under each plan. Weeks count from the period's start.
 //
 // Each provider's period starts on its own reset day (renderResetDay,
 // neonResetDay), set by an admin to match the provider's dashboard.
@@ -49,15 +55,40 @@ export function periodOf(today, resetDay) {
   return { start, length: next - start, elapsed: today - start + 1 };
 }
 
-// Pure: today's allowance from the daily share, days elapsed (today counts as
-// one) and what was used before today in this period.
+// Pure: pot mode. Today's allowance from the daily share, days elapsed
+// (today counts as one) and what was used before today in this period.
 export function paceAllowance({ daily, elapsed, usedBefore, carryMaxDays }) {
   const earned = daily * elapsed - usedBefore;
   return Math.max(0, Math.min(earned, daily * carryMaxDays));
 }
 
+// Pure: weekly-spread mode. usedByDay[i] is what day i of the period used
+// (today is the last index + 1). Walks the period day by day.
+export function weeklyAllowance({ daily, usedByDay, carryMaxDays, spreadDays }) {
+  const cap = daily * carryMaxDays;
+  // carry can go below zero: a day that used more than it was given (counts
+  // arrive a little late) is paid back by the following days, so the period
+  // never ends up over its share.
+  let carry = 0;           // moved on from yesterday (same week)
+  let spread = 0;          // last week's leftover (or debt) per day, for the first spreadDays days
+  let allowanceToday = daily;
+  for (let day = 0; day <= usedByDay.length; day++) {
+    const weekDay = day % 7;
+    if (day > 0 && weekDay === 0) {   // a new week: share out last week's leftover
+      spread = carry / spreadDays;
+      carry = 0;
+    }
+    const available = daily + carry + (weekDay < spreadDays ? spread : 0);
+    allowanceToday = Math.max(0, Math.min(available, cap));
+    if (day === usedByDay.length) break;
+    carry = available - usedByDay[day];
+  }
+  return allowanceToday;
+}
+
 let loadedFor = "";          // "<day>|<render reset>|<neon reset>" of the last successful load
 const usedBefore = {};       // budget key -> used this period before today (budget unit)
+const usedByDay = {};        // budget key -> [used on day 0, day 1, ...] before today
 
 const loadKey = now => `${dayNumber(now)}|${limit("renderResetDay")}|${limit("neonResetDay")}`;
 
@@ -70,11 +101,14 @@ export async function loadPace(now = Date.now()) {
   try {
     for (const [name, budget] of Object.entries(MONTHLY_BUDGETS)) {
       const { start } = periodOf(today, limit(budget.resetSetting));
-      const { rows: [row] } = await db.query(
-        "SELECT COALESCE(SUM(count), 0)::bigint AS used FROM daily_counters WHERE name = $1 AND day >= $2::date AND day < $3::date",
+      const { rows } = await db.query(
+        "SELECT (day - $2::date) AS i, count FROM daily_counters WHERE name = $1 AND day >= $2::date AND day < $3::date",
         [budget.counter, isoDay(start), isoDay(today)],
       );
-      usedBefore[name] = Number(row.used);
+      const days = Array(today - start).fill(0);
+      for (const r of rows) days[Number(r.i)] = Number(r.count);
+      usedByDay[name] = days;
+      usedBefore[name] = days.reduce((a, b) => a + b, 0);
     }
     loadedFor = key;
   } catch {
@@ -88,9 +122,13 @@ export const paceLoaded = (now = Date.now()) => loadedFor === loadKey(now);
 export function allowance(name, now = Date.now()) {
   const budget = MONTHLY_BUDGETS[name];
   const daily = budget.daily();
-  if (!paceLoaded(now)) return daily;
+  const mode = limit("carryMode");
+  if (!paceLoaded(now) || mode === 0) return daily;
   const { elapsed } = periodOf(dayNumber(now), limit(budget.resetSetting));
-  return paceAllowance({ daily, elapsed, usedBefore: usedBefore[name] ?? 0, carryMaxDays: limit("carryMaxDays") });
+  if (mode === 2) return paceAllowance({ daily, elapsed, usedBefore: usedBefore[name] ?? 0, carryMaxDays: limit("carryMaxDays") });
+  const days = (usedByDay[name] ?? []).slice(0, elapsed - 1);
+  while (days.length < elapsed - 1) days.push(0);
+  return weeklyAllowance({ daily, usedByDay: days, carryMaxDays: limit("carryMaxDays"), spreadDays: limit("carrySpreadDays") });
 }
 
 // For the admin usage panel.
@@ -111,11 +149,8 @@ export function paceDetails(name, now = Date.now()) {
 }
 
 // For tests.
-export function resetPace(values = null) {
+export function resetPace() {
   loadedFor = "";
   for (const k of Object.keys(usedBefore)) delete usedBefore[k];
-  if (values) {
-    Object.assign(usedBefore, values);
-    loadedFor = loadKey(Date.now());
-  }
+  for (const k of Object.keys(usedByDay)) delete usedByDay[k];
 }

@@ -98,6 +98,8 @@ const WHY = {
   renderResetDay: "Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page.",
   neonResetDay: "As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page.",
   carryMaxDays: "Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings.",
+  carryMode: "Lets the owner choose how saved-up allowance is used: spread over the next week (smooth, the default), a pot any day can draw on (best for one planned busy day), or off.",
+  carrySpreadDays: "How many days of the next week share last week's leftover: 7 spreads it evenly, fewer front-loads it.",
   budgetWarnPct: "Admins hear about a busy day while there is still room to act (switch features off, find the cause).",
   budgetMembersPct: "The last part of each day is kept for admins, so they can always sign in and see what happened; it is inside the safe daily figure, so it can't push a month over.",
   emailReserve: "60 kept for sign-in codes and security mail so bots can't stop people signing in.",
@@ -166,12 +168,27 @@ one on the admin dashboard.
 | Email provider | Brevo 300 a day / Mailjet 200 a day | ${v.emailDailyBudget} (\`emailDailyBudget\`) | No: the cap is daily |
 | Render running time | 750 hours | always on fits (744 h) | Nothing to limit |
 
-**Carry-over (monthly plans only).** Each day may use what the month has earned
-so far and not used: daily share x days so far this period, minus what was used
-before today, but never more than ${v.carryMaxDays} daily shares in one day
-(\`carryMaxDays\`). The period starts on each provider's reset day
-(\`renderResetDay\`, \`neonResetDay\`, set on the admin Settings page). Daily
-limits such as emails, sign-ups and sign-in codes are never carried over.
+**Carry-over (monthly plans only).** Chosen on the admin Settings page
+(\`carryMode\`):
+
+- **Weekly spread (1, default):** within a week, what a day doesn't use moves to
+  the next day. At the end of a week, the leftover is shared equally over the
+  first ${v.carrySpreadDays} days of the next week (\`carrySpreadDays\`). Once it is
+  used, days go back to the plain daily share. A day that overshoots is paid
+  back by the next days.
+- **Pot (2):** everything unused so far this period can be drawn on by any
+  later day.
+- **Off (0):** every day gets the plain daily share.
+
+In every mode one day may use at most ${v.carryMaxDays} daily shares
+(\`carryMaxDays\`), and a period can never pass daily share x its days. Weeks
+count from each provider's reset day (\`renderResetDay\`, \`neonResetDay\`, set
+on the admin Settings page); anything left at the reset is dropped. Daily limits
+such as emails, sign-ups and sign-in codes are never carried over.
+
+Example (Render, 150 MB a day, weekly spread): Monday uses 50 MB, so Tuesday may
+use 250 MB. Week 1 uses 600 of its 1,050 MB, so each day of week 2 gets
+150 + 450/7 = about 214 MB; once week 2 has used that, week 3 is back to 150 MB.
 
 **Stages of each day's data and database time:**
 

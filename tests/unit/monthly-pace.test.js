@@ -31,3 +31,35 @@ test("MP-03 whatever the pattern of use, a period never passes its daily share t
     assert.ok(used <= 150 * 31, `${used} <= ${150 * 31}`);
   }
 });
+
+test("MP-04 weekly spread: a day's leftover moves to the next day, last week's leftover is shared equally over the next week, then days return to the plain share", async () => {
+  const { weeklyAllowance } = await import("../../utils/monthlyPace.js");
+  const w = (usedByDay, extra = {}) => weeklyAllowance({ daily: 150, usedByDay, carryMaxDays: 3, spreadDays: 7, ...extra });
+  assert.equal(w([]), 150, "day one: one share");
+  assert.equal(w([50]), 250, "yesterday's 100 unused moves to today");
+  assert.equal(w([50, 250]), 150, "once it is used, back to one share");
+  assert.equal(w([0, 0, 0, 0]), 450, "never more than 3 shares in one day");
+  assert.equal(w([0, 0, 0, 0, 0]), 450, "the rest stays carried, not lost");
+  // Week 1 used 600 of 1,050: 450 is shared over week 2 (about 64 a day).
+  const week1 = [100, 100, 100, 100, 100, 50, 50];
+  assert.equal(Math.round(w(week1)), 214, "week 2, day 1: 150 + 450/7");
+  const fullWeek2 = week1.concat([214, 214, 214, 214, 214, 214, 214].map(x => x + 0.3));
+  assert.equal(Math.round(w(fullWeek2)), 150, "week 3 after week 2 used everything: back to the plain share");
+  assert.equal(Math.round(w(week1, { spreadDays: 3 })), 300, "spread over 3 days instead: 150 + 150");
+  assert.equal(w([400]), 0, "a day that overshot is paid back the next day");
+});
+
+test("MP-05 whatever the pattern, weekly spread never lets a period pass its daily share times its length", async () => {
+  const { weeklyAllowance } = await import("../../utils/monthlyPace.js");
+  for (const pattern of [() => 0, () => 1e9, d => (d % 7 === 0 ? 1e9 : 10), d => (d % 3 ? 5 : 1e9)]) {
+    for (const spreadDays of [1, 3, 7]) {
+      const used = [];
+      for (let day = 0; day < 31; day++) {
+        const today = weeklyAllowance({ daily: 150, usedByDay: used, carryMaxDays: 3, spreadDays });
+        used.push(Math.min(today, pattern(day)));
+      }
+      const total = used.reduce((a, b) => a + b, 0);
+      assert.ok(total <= 150 * 31 + 1e-9, `${total} <= ${150 * 31} (spread ${spreadDays})`);
+    }
+  }
+});

@@ -138,7 +138,8 @@ router.get("/", async (req, res) => {
       (SELECT COUNT(*) FROM audit_log WHERE flagged AND created_at > NOW() - INTERVAL '24 hours')::int AS flagged_24h`);
   res.render("admin/dashboard.ejs", {
     stats: rows[0], section: "dashboard", usesApp: req.user.totp_enabled, usage: await usageToday(),
-    stages: { warn: limit("budgetWarnPct"), signedOut: limit("outSignedOutPct"), members: limit("budgetMembersPct"), carryDays: limit("carryMaxDays") },
+    stages: { warn: limit("budgetWarnPct"), signedOut: limit("outSignedOutPct"), members: limit("budgetMembersPct"), carryDays: limit("carryMaxDays"),
+      carryMode: ["switched off", "spread over the next week", "kept in a pot"][limit("carryMode")] },
   });
 });
 

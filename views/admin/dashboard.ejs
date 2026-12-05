@@ -21,7 +21,7 @@
     </div>
     <section class="card">
       <h2>Today's usage</h2>
-      <p class="muted small">Daily figures reset at midnight UTC. The first three come from monthly free plans: unused days carry over (up to <%= stages.carryDays %> days' worth in one day). At <%= stages.warn %>% admins are emailed, at <%= stages.signedOut %>% of data signed-out visitors are stopped, and past <%= stages.members %>% only admins can use the site.</p>
+      <p class="muted small">Daily figures reset at midnight UTC. The first three come from monthly free plans: unused allowance carries over (<%= stages.carryMode %>, at most <%= stages.carryDays %> days' worth in one day). At <%= stages.warn %>% admins are emailed, at <%= stages.signedOut %>% of data signed-out visitors are stopped, and past <%= stages.members %>% only admins can use the site.</p>
       <table class="usage">
         <thead><tr><th scope="col">Budget</th><th scope="col">Used</th><th scope="col">Allowed</th><th scope="col">%</th></tr></thead>
         <tbody>
