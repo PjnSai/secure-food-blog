@@ -98,7 +98,7 @@ const WHY = {
   renderResetDay: "Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page.",
   neonResetDay: "As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page.",
   carryMaxDays: "Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings.",
-  carryMode: "Lets the owner choose how saved-up allowance is used: spread over the next week (smooth, the default), a pot any day can draw on (best for one planned busy day), or off.",
+  carryMode: "Lets the owner choose how saved-up allowance is used: spread over the next week (the default), a pot any day can draw on (best for one planned busy day), spread over the rest of the month (smoothest), or off.",
   carrySpreadDays: "How many days of the next week share last week's leftover: 7 spreads it evenly, fewer front-loads it.",
   budgetWarnPct: "Admins hear about a busy day while there is still room to act (switch features off, find the cause).",
   budgetMembersPct: "The last part of each day is kept for admins, so they can always sign in and see what happened; it is inside the safe daily figure, so it can't push a month over.",
@@ -178,6 +178,9 @@ one on the admin dashboard.
   back by the next days.
 - **Pot (2):** everything unused so far this period can be drawn on by any
   later day.
+- **Rest of the month (3):** as weekly spread, but each week's leftover is
+  shared equally over every day left until the provider's reset, adding to what
+  earlier weeks are already spreading. Smoother, with smaller boosts.
 - **Off (0):** every day gets the plain daily share.
 
 In every mode one day may use at most ${v.carryMaxDays} daily shares

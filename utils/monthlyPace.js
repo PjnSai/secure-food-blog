@@ -11,6 +11,9 @@
 //    days go back to the plain daily share.
 //  2 pot: everything unused so far this period can be drawn on by any later
 //    day (daily share x days so far - used before today).
+//  3 rest of the month: as weekly spread, but each week's leftover is shared
+//    equally over every remaining day until the provider's reset, adding to
+//    what earlier weeks are already spreading.
 //  0 off: every day gets the daily share.
 //
 // In every mode one day may use at most carryMaxDays daily shares, and the
@@ -64,21 +67,26 @@ export function paceAllowance({ daily, elapsed, usedBefore, carryMaxDays }) {
 
 // Pure: weekly-spread mode. usedByDay[i] is what day i of the period used
 // (today is the last index + 1). Walks the period day by day.
-export function weeklyAllowance({ daily, usedByDay, carryMaxDays, spreadDays }) {
+// spreadOver "week": last week's leftover goes to the first spreadDays days
+// of the next week. "rest": it is shared over every day left in the period
+// (periodLength days), on top of what earlier weeks are spreading.
+export function weeklyAllowance({ daily, usedByDay, carryMaxDays, spreadDays = 7, spreadOver = "week", periodLength = 31 }) {
   const cap = daily * carryMaxDays;
   // carry can go below zero: a day that used more than it was given (counts
   // arrive a little late) is paid back by the following days, so the period
   // never ends up over its share.
   let carry = 0;           // moved on from yesterday (same week)
   let spread = 0;          // last week's leftover (or debt) per day, for the first spreadDays days
+  let ongoing = 0;         // "rest" mode: leftover per day for every remaining day
   let allowanceToday = daily;
   for (let day = 0; day <= usedByDay.length; day++) {
     const weekDay = day % 7;
     if (day > 0 && weekDay === 0) {   // a new week: share out last week's leftover
-      spread = carry / spreadDays;
+      if (spreadOver === "rest") ongoing += carry / Math.max(1, periodLength - day);
+      else spread = carry / spreadDays;
       carry = 0;
     }
-    const available = daily + carry + (weekDay < spreadDays ? spread : 0);
+    const available = daily + carry + ongoing + (weekDay < spreadDays ? spread : 0);
     allowanceToday = Math.max(0, Math.min(available, cap));
     if (day === usedByDay.length) break;
     carry = available - usedByDay[day];
@@ -126,9 +134,13 @@ export function allowance(name, now = Date.now()) {
   if (!paceLoaded(now) || mode === 0) return daily;
   const { elapsed } = periodOf(dayNumber(now), limit(budget.resetSetting));
   if (mode === 2) return paceAllowance({ daily, elapsed, usedBefore: usedBefore[name] ?? 0, carryMaxDays: limit("carryMaxDays") });
+  const { length } = periodOf(dayNumber(now), limit(budget.resetSetting));
   const days = (usedByDay[name] ?? []).slice(0, elapsed - 1);
   while (days.length < elapsed - 1) days.push(0);
-  return weeklyAllowance({ daily, usedByDay: days, carryMaxDays: limit("carryMaxDays"), spreadDays: limit("carrySpreadDays") });
+  return weeklyAllowance({
+    daily, usedByDay: days, carryMaxDays: limit("carryMaxDays"), spreadDays: limit("carrySpreadDays"),
+    spreadOver: mode === 3 ? "rest" : "week", periodLength: length,
+  });
 }
 
 // For the admin usage panel.

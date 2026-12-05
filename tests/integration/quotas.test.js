@@ -337,6 +337,9 @@ test("QT-13 unused days of a monthly allowance carry over (read from this period
   const days = Array(period.elapsed - 1).fill(0);
   if (period.elapsed > 1) days[days.length - 1] = usedBefore;
   assert.equal(allowance("out"), weeklyAllowance({ daily: dailyKb, usedByDay: days, carryMaxDays: 3, spreadDays: config.limits.carrySpreadDays }));
+  // Rest of the month (mode 3) reads the same rows.
+  config.limits.carryMode = 3;
+  assert.equal(allowance("out"), weeklyAllowance({ daily: dailyKb, usedByDay: days, carryMaxDays: 3, spreadOver: "rest", periodLength: period.length }));
   // Off: every day gets the plain share.
   config.limits.carryMode = 0;
   assert.equal(allowance("out"), dailyKb);
@@ -422,4 +425,32 @@ test("QT-18 housekeeping keeps the monthly budgets' daily rows for 40 days (for 
   await runMaintenance();
   const { rows } = await db.query("SELECT name, (CURRENT_DATE - day) AS age FROM daily_counters WHERE day < CURRENT_DATE - 3 ORDER BY name");
   assert.deepEqual(rows.map(r => `${r.name}:${r.age}`).sort(), ["awake_min:10", "out_kb:10", "photo_kb:10"]);
+});
+
+test("QT-19 each carry mode gives its own allowance once a week has ended (the reset day is set so today is about day 10)", async () => {
+  const today = Math.floor(Date.now() / DAY_MS);
+  const dom = new Date((today - 9) * DAY_MS).getUTCDate();
+  config.limits.renderResetDay = Math.min(dom, 28);
+  config.limits.carryMaxDays = 7; // high enough that no mode hits the ceiling
+  const period = periodOf(today, config.limits.renderResetDay);
+  assert.ok(period.elapsed >= 8, "a week has ended");
+  const dailyKb = config.limits.outMbPerDay * 1024;
+  await db.query("INSERT INTO daily_counters (day, name, count) VALUES ($1::date, 'out_kb', $2)", [isoDay(period.start), dailyKb]);
+  resetPace();
+  await loadPace();
+  const days = Array(period.elapsed - 1).fill(0);
+  days[0] = dailyKb;
+  const results = {};
+  for (const [mode, expected] of [
+    [1, weeklyAllowance({ daily: dailyKb, usedByDay: days, carryMaxDays: 7, spreadDays: config.limits.carrySpreadDays })],
+    [3, weeklyAllowance({ daily: dailyKb, usedByDay: days, carryMaxDays: 7, spreadOver: "rest", periodLength: period.length })],
+    [2, paceAllowance({ daily: dailyKb, elapsed: period.elapsed, usedBefore: dailyKb, carryMaxDays: 7 })],
+    [0, dailyKb],
+  ]) {
+    config.limits.carryMode = mode;
+    results[mode] = allowance("out");
+    assert.equal(results[mode], expected, `mode ${mode}`);
+  }
+  assert.notEqual(results[1], results[3], "weekly spread and rest-of-month differ once a week has ended");
+  config.limits.renderResetDay = 1;
 });

@@ -139,7 +139,7 @@ router.get("/", async (req, res) => {
   res.render("admin/dashboard.ejs", {
     stats: rows[0], section: "dashboard", usesApp: req.user.totp_enabled, usage: await usageToday(),
     stages: { warn: limit("budgetWarnPct"), signedOut: limit("outSignedOutPct"), members: limit("budgetMembersPct"), carryDays: limit("carryMaxDays"),
-      carryMode: ["switched off", "spread over the next week", "kept in a pot"][limit("carryMode")] },
+      carryMode: ["switched off", "spread over the next week", "kept in a pot", "spread over the rest of the month"][limit("carryMode")] },
   });
 });
 

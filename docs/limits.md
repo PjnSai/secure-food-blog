@@ -87,7 +87,7 @@ message, so they don't help an attacker.
 | `outSignedOutPct` | Share of the daily data budget visitors without a session may use (the rest is kept for members), % | **80** | 100 | 20-100 | no | Visitors with no session can use 80% of the day; the last 20% is kept so members can still sign in and use the site during a scraping run. |
 | `renderResetDay` | Day of the month Render's data allowance resets (see its usage page) | **1** | 1 | 1-28 | yes | Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page. |
 | `neonResetDay` | Day of the month Neon's compute and data allowances reset (see its usage page) | **1** | 1 | 1-28 | yes | As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page. |
-| `carryMode` | Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it) | **1** | 1 | 0-2 | yes | Lets the owner choose how saved-up allowance is used: spread over the next week (smooth, the default), a pot any day can draw on (best for one planned busy day), or off. |
+| `carryMode` | Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it), 3 = each week's leftover spread over the rest of the month | **1** | 1 | 0-3 | yes | Lets the owner choose how saved-up allowance is used: spread over the next week (the default), a pot any day can draw on (best for one planned busy day), spread over the rest of the month (smoothest), or off. |
 | `carryMaxDays` | Most daily shares of a monthly allowance one day may use (unused days carry over up to this) | **3** | 3 | 1-7 | yes | Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings. |
 | `carrySpreadDays` | Weekly spread: last week's leftover is shared equally over this many days of the next week | **7** | 7 | 1-7 | yes | How many days of the next week share last week's leftover: 7 spreads it evenly, fewer front-loads it. |
 | `budgetWarnPct` | Share of a day's data or database time (%) at which admins are emailed | **70** | 70 | 50-90 | no | Admins hear about a busy day while there is still room to act (switch features off, find the cause). |
@@ -150,6 +150,9 @@ one on the admin dashboard.
   back by the next days.
 - **Pot (2):** everything unused so far this period can be drawn on by any
   later day.
+- **Rest of the month (3):** as weekly spread, but each week's leftover is
+  shared equally over every day left until the provider's reset, adding to what
+  earlier weeks are already spreading. Smoother, with smaller boosts.
 - **Off (0):** every day gets the plain daily share.
 
 In every mode one day may use at most 3 daily shares

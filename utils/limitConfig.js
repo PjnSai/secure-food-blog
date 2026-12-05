@@ -89,7 +89,7 @@ const DEFS = {
   outSignedOutPct:     { free: 80,  std: 100,  min: 20, max: 100,  admin: false, text: "Share of the daily data budget visitors without a session may use (the rest is kept for members), %" },
   renderResetDay:      { free: 1,   std: 1,    min: 1,  max: 28,   admin: true,  text: "Day of the month Render's data allowance resets (see its usage page)" },
   neonResetDay:        { free: 1,   std: 1,    min: 1,  max: 28,   admin: true,  text: "Day of the month Neon's compute and data allowances reset (see its usage page)" },
-  carryMode:           { free: 1,   std: 1,    min: 0,  max: 2,    admin: true,  text: "Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it)" },
+  carryMode:           { free: 1,   std: 1,    min: 0,  max: 3,    admin: true,  text: "Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it), 3 = each week's leftover spread over the rest of the month" },
   carryMaxDays:        { free: 3,   std: 3,    min: 1,  max: 7,    admin: true,  text: "Most daily shares of a monthly allowance one day may use (unused days carry over up to this)" },
   carrySpreadDays:     { free: 7,   std: 7,    min: 1,  max: 7,    admin: true,  text: "Weekly spread: last week's leftover is shared equally over this many days of the next week" },
   budgetWarnPct:       { free: 70,  std: 70,   min: 50, max: 90,   admin: false, text: "Share of a day's data or database time (%) at which admins are emailed" },

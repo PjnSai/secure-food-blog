@@ -63,3 +63,29 @@ test("MP-05 whatever the pattern, weekly spread never lets a period pass its dai
     }
   }
 });
+
+test("MP-06 rest-of-month spread: each week's leftover is shared over every remaining day, and later weeks add to it", async () => {
+  const { weeklyAllowance } = await import("../../utils/monthlyPace.js");
+  const r = usedByDay => weeklyAllowance({ daily: 150, usedByDay, carryMaxDays: 3, spreadOver: "rest", periodLength: 31 });
+  const week1 = [100, 100, 100, 100, 100, 50, 50]; // 450 left
+  assert.equal(r(week1), 150 + 450 / 24, "day 8: 450 over the 24 days left");
+  const week2 = week1.concat(Array(7).fill(150 + 450 / 24 - 300 / 7)); // week 2 leaves 300
+  assert.ok(Math.abs(r(week2) - (150 + 450 / 24 + 300 / 17)) < 1e-6, "day 15: week 2's 300 over the 17 days left, added on");
+  const later = week1.concat(Array(10).fill(150 + 450 / 24));
+  assert.ok(Math.abs(r(later) - (150 + 450 / 24)) < 1e-6, "mid-week the spread amount stays the same");
+});
+
+test("MP-07 rest-of-month spread never lets a period pass its daily share times its length", async () => {
+  const { weeklyAllowance } = await import("../../utils/monthlyPace.js");
+  for (const length of [28, 30, 31]) {
+    for (const pattern of [() => 0, () => 1e9, d => (d % 7 === 6 ? 1e9 : 10), d => (d % 3 ? 5 : 1e9)]) {
+      const used = [];
+      for (let day = 0; day < length; day++) {
+        const today = weeklyAllowance({ daily: 150, usedByDay: used, carryMaxDays: 3, spreadOver: "rest", periodLength: length });
+        used.push(Math.min(today, pattern(day)));
+      }
+      const total = used.reduce((a, b) => a + b, 0);
+      assert.ok(total <= 150 * length + 1e-6, `${total} <= ${150 * length}`);
+    }
+  }
+});
