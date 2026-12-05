@@ -7,7 +7,8 @@
     <p>Email: <span class="mono"><%= email %></span> <span class="hint">Shown partly hidden for privacy.</span></p>
     <p>Role: <span class="badge <%= role === "admin" ? "badge-blue" : "" %>"><%= role === "admin" ? "Admin" : "Member" %></span>
       · Public profile: <a href="/u/<%= user.handle %>">@<%= user.handle %></a></p>
-    <p>Photo storage: <%= photoStorage.usedMb %> MB of <%= photoStorage.maxMb %> MB used<% if (photoStorage.usedMb >= photoStorage.maxMb * 0.8) { %> <span class="hint">Nearly full: delete photos or recipes you no longer need to add new ones.</span><% } %></p>
+    <p>Photo storage: <%= photoStorage.usedMb %> MB of <%= photoStorage.maxMb %> MB used<% if (photoStorage.usedMb >= photoStorage.maxMb * 0.8) { %> <span class="hint">Nearly full: delete photos or recipes you no longer need to add new ones.</span><% } %>
+      · <a href="/activity">See all your usage on My activity</a></p>
   </section>
 
   <section class="card">

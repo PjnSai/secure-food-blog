@@ -32,6 +32,7 @@ import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
 import accountRoutes from "./routes/account.js";
+import activityRoutes from "./routes/activity.js";
 import adminRoutes from "./routes/admin.js";
 import cspRoutes from "./routes/csp.js";
 
@@ -315,6 +316,7 @@ app.use(authRoutes);
 app.use(recipeRoutes);
 app.use(userRoutes);
 app.use("/account", accountRoutes);
+app.use(activityRoutes);
 app.use("/admin", adminRoutes);
 
 app.get("/about", (req, res) => res.render("about.ejs"));

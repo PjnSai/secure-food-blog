@@ -1,7 +1,7 @@
 // Public profiles, following, blocking and the personal feed.
 import express from "express";
 import { db } from "../db/pool.js";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, backToActivity } from "../middleware/auth.js";
 import { limits } from "../middleware/rateLimit.js";
 import { findByHandle, displayName } from "../db/users.js";
 import { isHandle, pageNumber } from "../utils/validation.js";
@@ -104,7 +104,7 @@ router.post("/u/:handle/follow", requireAuth, limits.write, async (req, res) => 
      ON CONFLICT DO NOTHING`,
     [req.user.user_id, target.user_id],
   );
-  setFlash(req, "success", rowCount ? "You're now following this cook." : "Nothing changed.");
+  setFlash(req, "success", `${rowCount ? "You're now following this cook." : "Nothing changed."} Following: ${followingCount + (rowCount ? 1 : 0)} of ${limit("maxFollowing")}.`);
   res.redirect(303, `/u/${target.handle}`);
 });
 
@@ -112,8 +112,9 @@ router.post("/u/:handle/unfollow", requireAuth, limits.write, async (req, res) =
   const target = await targetUser(req, res);
   if (!target) return;
   await db.query("DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2", [req.user.user_id, target.user_id]);
-  setFlash(req, "success", "Unfollowed.");
-  res.redirect(303, `/u/${target.handle}`);
+  const { rows: [{ n }] } = await db.query("SELECT COUNT(*)::int AS n FROM follows WHERE follower_id = $1", [req.user.user_id]);
+  setFlash(req, "success", `Unfollowed. Following: ${n} of ${limit("maxFollowing")}.`);
+  res.redirect(303, backToActivity(req) ?? `/u/${target.handle}`);
 });
 
 router.post("/u/:handle/block", requireAuth, limits.write, async (req, res) => {
@@ -143,7 +144,7 @@ router.post("/u/:handle/unblock", requireAuth, limits.write, async (req, res) =>
   if (!target) return;
   await db.query("DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2", [req.user.user_id, target.user_id]);
   setFlash(req, "success", "Unblocked.");
-  res.redirect(303, `/u/${target.handle}`);
+  res.redirect(303, backToActivity(req) ?? `/u/${target.handle}`);
 });
 
 router.get("/feed", requireAuth, async (req, res) => {

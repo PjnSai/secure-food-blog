@@ -242,6 +242,10 @@ th { background: #f6f1ef; font-weight: 600; white-space: nowrap; }
 .usage meter { width: 80px; vertical-align: middle; }
 .usage-warn td { background: var(--warn-bg); }
 .usage-box { margin-bottom: 16px; padding: 12px 16px; }
+.manage-list { list-style: none; padding: 0; margin: 8px 0; }
+.manage-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.manage-list .actions { display: flex; gap: 6px; align-items: center; }
+.manage-list form { margin: 0; }
 .usage-box h2 { margin: 0 0 4px; }
 .usage-box p { margin: 4px 0; }
 .usage-stop td { background: #fbebeb; }

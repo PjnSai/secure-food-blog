@@ -70,6 +70,17 @@ export async function runMaintenance() {
   await run("closedAdminRequests", `DELETE FROM admin_requests WHERE status <> 'pending'
      AND COALESCE(decided_at, expires_at) < NOW() - make_interval(days => $1::int)`, [limit("closedRequestDays")]);
   await run("oldLimiterState", "DELETE FROM limiter_state WHERE saved_at < NOW() - INTERVAL '1 day'");
+  // Saves of recipes an admin has hidden: the saver can't see them any more.
+  await run("savesOfHiddenRecipes", `DELETE FROM saved_recipes s USING recipes r
+     WHERE s.recipe_id = r.recipe_id AND r.is_hidden`);
+  // My activity keeps each account's newest recipe and comment events only
+  // (a database function; security events follow the audit log's floors).
+  try {
+    const { rows: [r] } = await db.query("SELECT prune_member_activity($1) AS n", [limit("activityRowsPerUser")]);
+    results.oldActivityRows = r.n;
+  } catch (err) {
+    console.error("Maintenance task oldActivityRows failed:", err.message);
+  }
   // Photos uploaded but never attached to a recipe (a failed save, an
   // abandoned form). The short grace period protects uploads in progress.
   try {

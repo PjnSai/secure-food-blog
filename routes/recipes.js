@@ -10,6 +10,8 @@ import {
   parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName, thumbsFor,
 } from "../middleware/upload.js";
 import { accountUsage, recipeFootprint, photosBytes, formatBytes, usageLine } from "../utils/usage.js";
+import { editsPerDay, editsPerHour, photoSavesPerDay, savesPerHour, savesPerDay } from "../utils/accountLimiters.js";
+import { backToActivity } from "../middleware/auth.js";
 import {
   validateRecipe, validateComment, validateReason, searchTerm, pageNumber, escapeLike,
   isUuid, ALLOWED_TAGS,
@@ -56,7 +58,6 @@ const hourlyLimitPage = (res, what, max) => res.status(429).set("Retry-After", "
 
 // Recipe saves that carry photos, per account per day (the hourly limit is
 // limits.upload). A save without photos never counts.
-const photoSavesPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyPhotoSaves"), id: "photo-saves-day" });
 const hasPhotos = files => Boolean(files.main_image?.length || files.extra_images?.length);
 const photoDayLimitPage = res => res.status(429).render("error.ejs", {
   title: "Daily photo limit reached",
@@ -243,6 +244,7 @@ router.get("/recipes/:id", async (req, res) => {
     isOwner: viewer === recipe.user_id,
     tags: ALLOWED_TAGS,
     commentUsage: viewer ? await accountUsage(viewer) : null,
+    saved: viewer ? (await db.query("SELECT 1 FROM saved_recipes WHERE user_id = $1 AND recipe_id = $2", [viewer, recipe.recipe_id])).rows.length > 0 : false,
   });
 });
 
@@ -337,8 +339,7 @@ router.get("/recipes/:id/edit", requireAuth, loadOwnRecipe, async (req, res) => 
 // Edits: the uploads switch applies to them too (an edit can add photos),
 // and each account has a daily number of edits, so the edit form can't be
 // used to rewrite content or churn photos without end.
-const editsPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: () => limit("dailyRecipeEdits"), id: "recipe-edits-day" });
-const editsPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: () => limit("hourlyRecipeEdits"), id: "recipe-edits-hour" });
+
 function editAllowed(req, res, next) {
   if (!isOn("uploadsOpen")) {
     return res.status(503).render("error.ejs", { title: "Editing paused", message: "Editing recipes is paused for a short while. Your recipe hasn't changed. Please try again later." });
@@ -453,7 +454,7 @@ router.post("/recipes/:id/delete", requireAuth, limits.write, async (req, res) =
   await deleteImages([rows[0].main_image, ...rows[0].extra_images].filter(isStoredImageName));
   await audit(req, "recipe.deleted", { targetId: req.params.id });
   setFlash(req, "success", `Recipe deleted, freeing ${formatBytes(freed?.total ?? 0)}. ${usageLine(await accountUsage(req.user.user_id))}`, { clearDrafts: true });
-  return res.redirect(303, `/u/${req.user.handle}`);
+  return res.redirect(303, backToActivity(req) ?? `/u/${req.user.handle}`);
 });
 
 // ------------------------------------------------------------ comments
@@ -531,7 +532,45 @@ router.post("/comments/:commentId/delete", requireAuth, limits.write, async (req
   } else {
     setFlash(req, "success", "Comment removed.");
   }
-  return res.redirect(303, `/recipes/${rows[0].recipe_id}#comments`);
+  return res.redirect(303, backToActivity(req) ?? `/recipes/${rows[0].recipe_id}#comments`);
+});
+
+// ------------------------------------------------------------ saved recipes
+
+const savedLine = async userId => {
+  const { rows: [{ n }] } = await db.query("SELECT COUNT(*)::int AS n FROM saved_recipes WHERE user_id = $1", [userId]);
+  return `Saved recipes: ${n} of ${limit("maxSavedRecipes")}${n >= limit("maxSavedRecipes") * 0.8 ? " (nearly full: remove some you no longer need)" : ""}.`;
+};
+
+router.post("/recipes/:id/save", requireAuth, limits.write, async (req, res) => {
+  const recipe = await loadVisibleRecipe(req, req.params.id);
+  if (!recipe) return notFound(res);
+  const back = `/recipes/${recipe.recipe_id}`;
+  const userId = req.user.user_id;
+  if (savesPerHour.isBlocked(userId) || savesPerDay.isBlocked(userId)) {
+    const hourly = savesPerHour.isBlocked(userId);
+    setFlash(req, "warning", hourly
+      ? `You can save ${limit("hourlySaves")} recipes an hour. Please try again a little later.`
+      : `You can save ${limit("dailySaves")} recipes a day. Please try again tomorrow.`);
+    return res.redirect(303, back);
+  }
+  const { rows: [{ n }] } = await db.query("SELECT COUNT(*)::int AS n FROM saved_recipes WHERE user_id = $1", [userId]);
+  if (n >= limit("maxSavedRecipes")) {
+    setFlash(req, "warning", `Your saved list is full (${limit("maxSavedRecipes")} recipes). Remove one on My activity to save another. Nothing was saved.`);
+    return res.redirect(303, back);
+  }
+  const { rowCount } = await db.query(
+    "INSERT INTO saved_recipes (user_id, recipe_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [userId, recipe.recipe_id]);
+  if (rowCount) { savesPerHour.hit(userId); savesPerDay.hit(userId); }
+  setFlash(req, "success", `${rowCount ? "Saved." : "Already saved."} ${await savedLine(userId)}`);
+  return res.redirect(303, back);
+});
+
+router.post("/recipes/:id/unsave", requireAuth, limits.write, async (req, res) => {
+  const { rowCount } = await db.query(
+    "DELETE FROM saved_recipes WHERE user_id = $1 AND recipe_id = $2", [req.user.user_id, req.params.id]);
+  setFlash(req, "success", `${rowCount ? "Removed from your saved recipes." : "That recipe wasn't saved."} ${await savedLine(req.user.user_id)}`);
+  return res.redirect(303, backToActivity(req) ?? `/recipes/${req.params.id}`);
 });
 
 // ------------------------------------------------------------ reports

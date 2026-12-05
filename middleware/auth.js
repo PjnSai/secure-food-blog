@@ -19,6 +19,14 @@ export function safeNext(value) {
     : null;
 }
 
+// A form on the My activity page sends back=/activity... so the person
+// returns there after removing something. Only that page is accepted (no
+// open redirect).
+export function backToActivity(req) {
+  const next = req.body?.back;
+  return typeof next === "string" && /^\/activity(?:\?[a-z]+=\d{1,4})?(?:#[a-z]+)?$/.test(next) ? next : null;
+}
+
 function loginUrl(req, notice) {
   const params = new URLSearchParams();
   if (notice) params.set("notice", notice);

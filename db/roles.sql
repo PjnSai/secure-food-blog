@@ -34,6 +34,10 @@ GRANT SELECT, INSERT, DELETE ON images TO blog_app;
 
 -- Lets the app delete OLD audit rows only (hard floor inside the function).
 GRANT EXECUTE ON FUNCTION purge_audit_log(INTEGER, INTEGER) TO blog_app;
+GRANT EXECUTE ON FUNCTION prune_member_activity(INTEGER) TO blog_app;
+
+-- Saved recipes are added and removed, never edited.
+GRANT SELECT, INSERT, DELETE ON saved_recipes TO blog_app;
 
 -- Audit log: append and read only. No UPDATE, no DELETE, no TRUNCATE.
 GRANT SELECT, INSERT ON audit_log TO blog_app;

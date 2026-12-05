@@ -21,6 +21,7 @@
         <a href="/feed">Following</a>
         <a href="/recipes/new">New recipe</a>
         <a href="/u/<%= user.handle %>">My recipes</a>
+        <a href="/activity">My activity</a>
         <a href="/account">Account</a>
         <% if (user.isAdmin) { %><a href="/admin">Admin</a><% } %>
         <form action="/logout" method="POST">

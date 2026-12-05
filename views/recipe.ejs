@@ -12,6 +12,12 @@
     <% if (recipe.tags.length) { %>
       <p class="actions"><% recipe.tags.forEach(t => { %><a class="chip" href="/browse?tag=<%= t %>"><%= tags[t] || t %></a><% }) %></p>
     <% } %>
+    <% if (user) { %>
+      <form action="/recipes/<%= recipe.recipe_id %>/<%= saved ? "unsave" : "save" %>" method="POST">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn btn-secondary btn-small" type="submit"><%= saved ? "Saved ✓ (remove)" : "Save recipe" %></button>
+      </form>
+    <% } %>
   </header>
 
   <div class="facts">

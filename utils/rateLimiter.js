@@ -100,6 +100,12 @@ export class RateLimiter {
     this.hits.delete(key);
   }
 
+  // How many attempts the key has used in the current window (0 when none).
+  used(key) {
+    const entry = this.hits.get(key);
+    return entry && entry.resetAt > this.now() ? entry.count : 0;
+  }
+
   // Gives one attempt back (for example after a correct password), so the
   // limit counts mistakes and real costs, not people using the site normally.
   // Never goes below zero, so it can't be used to bank extra attempts.

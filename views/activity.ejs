@@ -1,0 +1,133 @@
+<%
+  const pager = (key, p, hasNext, anchor) => {
+    const link = n => `?${new URLSearchParams({ [key]: n })}#${anchor}`;
+    if (p <= 1 && !hasNext) return "";
+    return `<nav class="pager" aria-label="Pages"><span>${p > 1 ? `<a class="btn btn-secondary btn-small" href="${link(p - 1)}">← Previous</a>` : ""}</span>`
+      + `<span>${hasNext ? `<a class="btn btn-secondary btn-small" href="${link(p + 1)}">Next →</a>` : ""}</span></nav>`;
+  };
+  const bar = row => `<meter min="0" max="100" low="80" high="95" optimum="0" value="${row.pct}">${row.pct}%</meter>`;
+%>
+<%- include("partials/header", { title: "My activity" }) %>
+<div class="medium stack">
+  <h1>My activity</h1>
+  <p class="muted">What you're using of your allowances, everything that takes up space, and what you've done recently. Deleting is always allowed, even at a limit.</p>
+
+  <section class="card" id="usage">
+    <h2>Usage</h2>
+    <p class="small muted">Lifetime limits: to add more, delete something you no longer need.</p>
+    <table class="usage">
+      <thead><tr><th scope="col">Kept on your account</th><th scope="col">Used</th><th scope="col">Most</th><th scope="col">%</th></tr></thead>
+      <tbody>
+      <% for (const r of usage.kept) { %>
+        <tr class="<%= r.pct >= 100 ? "usage-stop" : r.pct >= 80 ? "usage-warn" : "" %>">
+          <th scope="row"><%= r.label %><% if (r.pct >= 100) { %> <span class="hint">Full: delete something to add more.</span><% } else if (r.pct >= 80) { %> <span class="hint">Nearly full.</span><% } %></th>
+          <td><%= r.used %></td><td><%= r.max %></td><td><%- bar(r) %> <%= r.pct %>%</td>
+        </tr>
+      <% } %>
+      </tbody>
+    </table>
+    <p class="small muted">Timed limits: these reset by themselves (hourly ones within the hour, daily ones within 24 hours).</p>
+    <table class="usage">
+      <thead><tr><th scope="col">Recently</th><th scope="col">Used</th><th scope="col">Most</th><th scope="col">%</th></tr></thead>
+      <tbody>
+      <% for (const r of usage.timed) { %>
+        <tr class="<%= r.pct >= 100 ? "usage-stop" : r.pct >= 80 ? "usage-warn" : "" %>">
+          <th scope="row"><%= r.label %></th><td><%= r.used %></td><td><%= r.max %></td><td><%- bar(r) %> <%= r.pct %>%</td>
+        </tr>
+      <% } %>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card" id="recipes">
+    <h2>Your recipes</h2>
+    <p class="small muted">Biggest first. Deleting a recipe frees its photos and text; to remove one photo, edit the recipe.</p>
+    <% if (!recipes.rows.length) { %><p>No recipes yet. <a href="/recipes/new">Share one</a>.</p><% } %>
+    <ul class="manage-list">
+      <% for (const r of recipes.rows) { %>
+        <li>
+          <span><a href="/recipes/<%= r.recipe_id %>"><%= r.title %></a>
+            <span class="muted small">· <%= formatBytes(r.total) %> (<%= r.photos %> photo<%= r.photos === 1 ? "" : "s" %> <%= formatBytes(r.photo_bytes) %>, text <%= formatBytes(r.textBytes) %>) · <%= formatDate(r.created_at) %></span></span>
+          <span class="actions">
+            <a class="btn btn-secondary btn-small" href="/recipes/<%= r.recipe_id %>/edit">Edit</a>
+            <form action="/recipes/<%= r.recipe_id %>/delete" method="POST" data-confirm="Delete “<%= r.title %>”? This frees <%= formatBytes(r.total) %> and can't be undone.">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/activity#recipes">
+              <button class="btn btn-danger btn-small" type="submit">Delete (frees <%= formatBytes(r.total) %>)</button>
+            </form>
+          </span>
+        </li>
+      <% } %>
+    </ul>
+    <%- pager("rpage", recipes.page, recipes.hasNext, "recipes") %>
+  </section>
+
+  <section class="card" id="comments">
+    <h2>Your comments</h2>
+    <p class="small muted">Oldest first. Tick up to <%= bulkMax %> and delete them together.</p>
+    <% if (!comments.rows.length) { %><p>No comments.</p><% } else { %>
+      <form action="/activity/comments/delete" method="POST" data-confirm="Delete the ticked comments? This can't be undone.">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <ul class="manage-list">
+          <% for (const c of comments.rows) { %>
+            <li><label class="check"><input type="checkbox" name="ids" value="<%= c.comment_id %>">
+              <span>“<%= c.body.length > 120 ? c.body.slice(0, 120) + "…" : c.body %>”
+                <span class="muted small">on <a href="/recipes/<%= c.recipe_id %>#comments"><%= c.title %></a> · <%= formatBytes(Buffer.byteLength(c.body, "utf8")) %> · <%= formatDate(c.created_at) %></span></span></label></li>
+          <% } %>
+        </ul>
+        <button class="btn btn-danger btn-small" type="submit">Delete ticked comments</button>
+      </form>
+    <% } %>
+    <%- pager("cpage", comments.page, comments.hasNext, "comments") %>
+  </section>
+
+  <section class="card" id="saved">
+    <h2>Saved recipes</h2>
+    <% if (!saved.rows.length) { %><p>Nothing saved yet. Use "Save recipe" on any recipe.</p><% } %>
+    <ul class="manage-list">
+      <% for (const s of saved.rows) { %>
+        <li><span><a href="/recipes/<%= s.recipe_id %>"><%= s.title %></a> <span class="muted small">by @<%= s.handle %> · saved <%= formatDate(s.created_at) %></span></span>
+          <form action="/recipes/<%= s.recipe_id %>/unsave" method="POST">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/activity#saved">
+            <button class="btn btn-secondary btn-small" type="submit">Remove</button>
+          </form></li>
+      <% } %>
+    </ul>
+    <%- pager("spage", saved.page, saved.hasNext, "saved") %>
+  </section>
+
+  <section class="card" id="following">
+    <h2>Following and blocked</h2>
+    <% if (!following.length && !blocked.length) { %><p>You aren't following or blocking anyone.</p><% } %>
+    <ul class="manage-list">
+      <% for (const f of following) { %>
+        <li><span>Following <a href="/u/<%= f.handle %>">@<%= f.handle %></a></span>
+          <form action="/u/<%= f.handle %>/unfollow" method="POST">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/activity#following">
+            <button class="btn btn-secondary btn-small" type="submit">Unfollow</button>
+          </form></li>
+      <% } %>
+      <% for (const b of blocked) { %>
+        <li><span>Blocked @<%= b.handle %></span>
+          <form action="/u/<%= b.handle %>/unblock" method="POST">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="back" value="/activity#following">
+            <button class="btn btn-secondary btn-small" type="submit">Unblock</button>
+          </form></li>
+      <% } %>
+    </ul>
+  </section>
+
+  <section class="card" id="history">
+    <h2>Recent activity</h2>
+    <p class="small muted">The last 30 days, newest first. Your newest <%= activityKeep %> recipe and comment events are kept; sign-in and security events are kept separately. Entries can't be edited and are removed automatically.</p>
+    <% if (!events.rows.length) { %><p>Nothing in the last 30 days.</p><% } %>
+    <ul class="manage-list">
+      <% for (const e of events.rows) { %>
+        <li><span><%= EVENTS[e.action] %><% if (e.action === "comment.deleted" && e.details && e.details.count > 1) { %> (<%= e.details.count %>)<% } %>
+          <% if (RECIPE_TARGET.has(e.action)) { %><% if (e.recipe_title) { %>: <a href="/recipes/<%= e.target_id %>"><%= e.recipe_title %></a><% } else { %> <span class="muted small">(since deleted)</span><% } %><% } %></span>
+          <span class="muted small"><%= formatDateTime(e.created_at) %></span></li>
+      <% } %>
+    </ul>
+    <%- pager("apage", events.page, events.hasNext, "history") %>
+  </section>
+</div>
+<%- include("partials/footer") %>
