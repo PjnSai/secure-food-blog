@@ -192,3 +192,31 @@ test("AB-07 only admins can see or change the settings page", async () => {
   await a.post("/admin/settings", { _csrf: a.csrf(), key: "maxFailedLogins", value: "1000", currentPassword: admin.password });
   assert.equal((await db.query("SELECT 1 FROM site_settings WHERE key = 'maxFailedLogins'")).rows.length, 0);
 });
+
+test("AB-11 the Settings page groups limits into sections that say what they affect; saving one limit changes only that one and returns to its section", async () => {
+  const { ADMIN_SECTIONS } = await import("../../utils/limitConfig.js");
+  const admin = await createUser({ role: "admin" });
+  const a = client();
+  await a.login(admin);
+  const page = await a.get("/admin/settings");
+  let last = -1;
+  for (const s of ADMIN_SECTIONS) {
+    const at = page.text.indexOf(`id="limits-${s.id}"`);
+    assert.ok(at > last, `section ${s.id} is on the page, in order`);
+    const next = ADMIN_SECTIONS[ADMIN_SECTIONS.indexOf(s) + 1];
+    const end = next ? page.text.indexOf(`id="limits-${next.id}"`) : page.text.length;
+    const block = page.text.slice(at, end);
+    assert.ok(block.includes(s.title) && block.includes("Affects:"), `${s.id} has its title and what it affects`);
+    for (const key of s.keys) assert.ok(block.includes(`name="key" value="${key}"`), `${key} is in the ${s.id} section`);
+    last = at;
+  }
+  const { rows: before } = await db.query("SELECT key, value FROM site_settings ORDER BY key");
+  const res = await a.post("/admin/settings", { _csrf: a.csrf(), key: "hourlyComments", value: "7", currentPassword: admin.password });
+  assert.equal(res.location, "/admin/settings#limits-comments", "back to the section that was changed");
+  const { rows: after } = await db.query("SELECT key, value FROM site_settings ORDER BY key");
+  assert.deepEqual(after.filter(r => r.key !== "hourlyComments"), before.filter(r => r.key !== "hourlyComments"), "no other limit changed");
+  assert.equal(after.find(r => r.key === "hourlyComments").value, 7);
+  const text = (await a.get("/admin/settings")).text;
+  assert.match(text, /Saved Comments per account per hour: 7\. It takes effect within a minute\./);
+  await clearSetting("hourlyComments");
+});

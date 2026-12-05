@@ -209,3 +209,14 @@ test("LC-22 the free-tier limits let 200 completely full accounts fit the free 1
   assert.ok(200 * fullAccountMb + systemMb < usableMb, `200 full accounts (${Math.round(200 * fullAccountMb)} MB) + ${systemMb} MB fit before growth pauses (${usableMb} MB)`);
   assert.ok(L.maxRecipesPerUser * (L.maxImageKb + L.maxThumbKb) / 1024 <= L.maxUserImageMb * 1.1, "one photo per recipe, for every recipe, roughly fits the photo allowance");
 });
+
+test("LC-23 every limit an admin can change is in exactly one Settings section, and every section has a title and says what it affects", async () => {
+  const { ADMIN_SECTIONS } = await import("../../utils/limitConfig.js");
+  const listed = ADMIN_SECTIONS.flatMap(s => s.keys);
+  assert.deepEqual([...listed].sort(), [...ADMIN_EDITABLE].sort(), "no admin limit is missing from a section, and no section lists a limit admins can't change");
+  assert.equal(new Set(listed).size, listed.length, "no limit appears in two sections");
+  for (const s of ADMIN_SECTIONS) {
+    assert.ok(s.id && s.title && s.affects && s.keys.length, s.id);
+  }
+  assert.equal(new Set(ADMIN_SECTIONS.map(s => s.id)).size, ADMIN_SECTIONS.length, "section ids are unique (they are page anchors)");
+});

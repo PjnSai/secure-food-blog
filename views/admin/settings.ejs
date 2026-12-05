@@ -35,32 +35,43 @@
     </div>
 
     <h2>Limits</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Limit</th><th>Now</th><th>Allowed</th><th>Change</th></tr></thead>
-        <tbody>
-          <% rows.forEach(r => { %>
-            <tr>
-              <td><%= r.text %> <span class="muted small mono">(<%= r.key %>)</span></td>
-              <td><%= r.value %><% if (r.changed) { %> <span class="badge">changed</span><% } %></td>
-              <td class="small"><%= r.min %> to <%= r.max %></td>
-              <td>
-                <form action="/admin/settings" method="POST" class="inline-form">
-                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                  <input type="hidden" name="key" value="<%= r.key %>">
-                  <label class="sr-only" for="v-<%= r.key %>">New value</label>
-                  <input id="v-<%= r.key %>" type="number" name="value" min="<%= r.min %>" max="<%= r.max %>" value="<%= r.value %>" required>
-                  <label class="sr-only" for="p-<%= r.key %>">Your password</label>
-                  <input id="p-<%= r.key %>" type="password" name="currentPassword" placeholder="Your password" autocomplete="current-password" required>
-                  <button type="submit" class="btn">Save</button>
-                  <% if (r.changed) { %><button type="submit" name="reset" value="1" class="btn btn-secondary" formnovalidate>Default</button><% } %>
-                </form>
-              </td>
-            </tr>
-          <% }) %>
-        </tbody>
-      </table>
-    </div>
+    <p class="muted small">Grouped by what they affect. Each limit has its own form, so saving one never changes another. "Default" is the value from the deployment profile (or the server's environment); "Default" next to Save puts a changed limit back.</p>
+    <nav class="settings-toc" aria-label="Limit sections">
+      <% sections.forEach(s => { %><a class="chip" href="#limits-<%= s.id %>"><%= s.title %></a><% }) %>
+    </nav>
+    <% sections.forEach(s => { %>
+      <section class="card settings-section" id="limits-<%= s.id %>">
+        <h3><%= s.title %></h3>
+        <p class="muted small">Affects: <%= s.affects %></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Limit</th><th>Now</th><th>Default</th><th>Allowed</th><th>Change</th></tr></thead>
+            <tbody>
+              <% s.rows.forEach(r => { %>
+                <tr>
+                  <td><%= r.text %> <span class="muted small mono">(<%= r.key %>)</span></td>
+                  <td><strong><%= r.value %></strong><% if (r.changed) { %> <span class="badge">changed</span><% } %></td>
+                  <td class="small"><%= r.default %></td>
+                  <td class="small"><%= r.min %> to <%= r.max %></td>
+                  <td>
+                    <form action="/admin/settings" method="POST" class="inline-form">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      <input type="hidden" name="key" value="<%= r.key %>">
+                      <label class="sr-only" for="v-<%= r.key %>">New value for <%= r.text %></label>
+                      <input id="v-<%= r.key %>" type="number" name="value" min="<%= r.min %>" max="<%= r.max %>" value="<%= r.value %>" required>
+                      <label class="sr-only" for="p-<%= r.key %>">Your password</label>
+                      <input id="p-<%= r.key %>" type="password" name="currentPassword" placeholder="Your password" autocomplete="current-password" required>
+                      <button type="submit" class="btn">Save</button>
+                      <% if (r.changed) { %><button type="submit" name="reset" value="1" class="btn btn-secondary" formnovalidate>Default</button><% } %>
+                    </form>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    <% }) %>
 
     <h2>Is the server seeing real visitor addresses?</h2>
     <p class="muted small">Rate limits count by address. If the address below is a hosting platform's internal one (or the same for everyone), set TRUST_PROXY=1 or every visitor shares one limit.</p>

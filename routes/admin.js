@@ -22,7 +22,7 @@ import { setFlash } from "../utils/flash.js";
 import { ROLE_PERMISSIONS, MAJOR_ACTIONS } from "../utils/permissions.js";
 import { forgetTrustedBrowsers } from "../utils/trustedDevices.js";
 import { limit, isOn, saveSetting, clearSetting, changedKeys } from "../utils/settings.js";
-import { ADMIN_EDITABLE, SWITCH_KEYS, limitDefinition, switchDefinition } from "../utils/limitConfig.js";
+import { ADMIN_EDITABLE, ADMIN_SECTIONS, SWITCH_KEYS, limitDefinition, switchDefinition, resolveLimits } from "../utils/limitConfig.js";
 import { paceDetails } from "../utils/monthlyPace.js";
 import { outboundStats } from "../utils/outboundBudget.js";
 import { awakeMinutesToday } from "../utils/dbAwake.js";
@@ -598,10 +598,15 @@ router.get("/audit", async (req, res) => {
 // attempts, lock times, hashing) are environment-only and not listed here.
 router.get("/settings", async (req, res) => {
   const changed = changedKeys();
+  // The value before any admin change (profile and environment), shown as "Default".
+  const defaults = resolveLimits(process.env).values;
   res.render("admin/settings.ejs", {
     section: "settings",
     profile: config.deployProfile,
-    rows: ADMIN_EDITABLE.map(key => ({ key, ...limitDefinition(key), value: limit(key), changed: changed.has(key) })),
+    sections: ADMIN_SECTIONS.map(s => ({
+      ...s,
+      rows: s.keys.map(key => ({ key, ...limitDefinition(key), value: limit(key), default: defaults[key], changed: changed.has(key) })),
+    })),
     switches: SWITCH_KEYS.map(key => ({ key, text: switchDefinition(key).text, on: isOn(key), changed: changed.has(key) })),
     network: { ip: req.ip, forwardedFor: req.get("x-forwarded-for") ?? "(none)", trustProxy: config.trustProxy, secure: req.secure },
   });
@@ -616,7 +621,8 @@ router.post("/settings", limits.write, async (req, res) => {
   if (req.body.reset === "1") {
     if (!(await clearSetting(key))) return backTo(req, res, "/admin/settings", "error", "That setting can't be changed here.");
     await audit(req, "settings.reset", { details: { key }, flagged: true });
-    return backTo(req, res, "/admin/settings", "success", "Setting put back to its default.");
+    const section = ADMIN_SECTIONS.find(s => s.keys.includes(key));
+    return backTo(req, res, `/admin/settings${section ? `#limits-${section.id}` : ""}`, "success", "Setting put back to its default.");
   }
   const before = SWITCH_KEYS.includes(key) ? Number(isOn(key)) : limit(key);
   const value = await saveSetting(key, req.body.value, req.user.user_id);
@@ -624,7 +630,9 @@ router.post("/settings", limits.write, async (req, res) => {
   await audit(req, "settings.changed", { details: { key, from: before, to: value }, flagged: true });
   const note = !SWITCH_KEYS.includes(key) && String(value) !== String(req.body.value).trim()
     ? ` (adjusted to ${value}, the nearest allowed value)` : "";
-  return backTo(req, res, "/admin/settings", "success", `Saved${note}. It takes effect within a minute.`);
+  const section = ADMIN_SECTIONS.find(s => s.keys.includes(key));
+  return backTo(req, res, `/admin/settings${section ? `#limits-${section.id}` : ""}`, "success",
+    `Saved ${limitDefinition(key)?.text ?? key}: ${value}${note}. It takes effect within a minute.`);
 });
 
 export default router;

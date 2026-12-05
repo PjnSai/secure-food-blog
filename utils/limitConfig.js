@@ -181,6 +181,28 @@ export function resolveLimits(env = process.env) {
 }
 
 export const ADMIN_EDITABLE = Object.keys(DEFS).filter(key => DEFS[key].admin);
+
+// How the admin Settings page groups the limits it lets admins change, so
+// related limits sit together and each section says what it affects. Every
+// admin-editable limit is in exactly one section (test LC-23).
+export const ADMIN_SECTIONS = [
+  { id: "recipes", title: "Recipes", affects: "Members creating and editing recipes.",
+    keys: ["maxRecipesPerUser", "hourlyRecipes", "dailyRecipes", "hourlyRecipeEdits", "dailyRecipeEdits"] },
+  { id: "photos", title: "Photos", affects: "Uploading photos, how much each account and the whole site may store, and how much photo data the database may send a day.",
+    keys: ["maxImageKb", "maxExtraImages", "maxUserImageMb", "maxTotalImageMb", "rateUploadPerHour", "dailyPhotoSaves", "photoDbMbPerDay"] },
+  { id: "comments", title: "Comments", affects: "Members posting comments.",
+    keys: ["maxCommentsPerUser", "hourlyComments", "dailyComments", "commentCooldownSec"] },
+  { id: "saved", title: "Saved recipes and following", affects: "Members saving recipes, following other cooks, and other quick actions.",
+    keys: ["maxSavedRecipes", "hourlySaves", "dailySaves", "maxFollowing", "rateWritePer10Min"] },
+  { id: "search", title: "Search", affects: "Everyone searching, per address and for the whole site.",
+    keys: ["rateSearchPerMin", "rateSearchSitePerMin"] },
+  { id: "signups", title: "Sign-ups and sign-in", affects: "New accounts for the whole site (each costs an email) and how long a member may skip the sign-in code on a trusted browser. Login attempts and lock-outs are not here: they are set on the server only.",
+    keys: ["rateSignupSiteHour", "rateSignupSiteDay", "trustedBrowserDays"] },
+  { id: "visitors", title: "Signed-out visitors and data per address", affects: "People browsing without signing in, and how much data one address may use in a day.",
+    keys: ["anonPagesPerDay", "anonPagesPerAddressDay", "anonAwakeMinutesPerDay", "outMbPerAddressDay"] },
+  { id: "carry", title: "Monthly free plans: carry-over", affects: "How unused data and database time from quiet days is passed on to later days. Set the reset days to match the Render and Neon usage pages.",
+    keys: ["renderResetDay", "neonResetDay", "carryMode", "carryMaxDays", "carrySpreadDays"] },
+];
 export const SWITCH_KEYS = Object.keys(SWITCHES);
 export const limitDefinition = key => DEFS[key];
 export const switchDefinition = key => SWITCHES[key];
