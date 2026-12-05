@@ -43,7 +43,7 @@
     <ul>
       <li><strong>Render</strong> (web hosting): runs the site, in the EU (Frankfurt).</li>
       <li><strong>Neon</strong> (database hosting): stores the data above, in the UK (London) region.</li>
-      <li><strong>Brevo</strong> (email, France): sends sign-in codes, confirmation links and security notices, so it sees your email address and those messages.</li>
+      <li><strong><%= emailProvider.name %></strong> <%= emailProvider.text %></li>
       <li><strong>Have I Been Pwned</strong>: when you choose a password, only the first 5 characters of its SHA-1 hash are sent, which can't identify you or your password.</li>
     </ul>
     <p>Where a provider is outside the UK, the transfer relies on UK adequacy regulations (EU countries) or the provider's UK transfer safeguards.</p>

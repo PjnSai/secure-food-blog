@@ -25,6 +25,7 @@ import { originCheck } from "./middleware/originCheck.js";
 import { dbAwakeRefused, firstAwakeRefusal, secondsToReset as awakeReset } from "./utils/dbAwake.js";
 import { loadQuotaState, saveQuotaState } from "./utils/quotaState.js";
 import { limit } from "./utils/settings.js";
+import { emailProviderNotice } from "./utils/mailer.js";
 import authRoutes from "./routes/auth.js";
 import recipeRoutes from "./routes/recipes.js";
 import userRoutes from "./routes/users.js";
@@ -44,7 +45,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
 // Defaults so templates also render on early errors (before the session loads).
-Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH });
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH, emailProvider: emailProviderNotice(config.mail.provider) });
 app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>

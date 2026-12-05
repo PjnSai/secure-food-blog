@@ -8,7 +8,7 @@ Only what is needed to set up and run this app on free hosting. Checked against 
 |---|---|---|
 | Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included. Free instance: 0.1 CPU, 512 MB, 750 hours a month, sleeps after 15 idle minutes. The free (Hobby) workspace includes **5 GB of outbound data a month**; without a payment method, going over suspends the site for the rest of the month, so the app stops at 150 MB a day |
 | Database | **Neon** free Postgres | 1 GB, 100 CU-hours and 5 GB transfer a month, no expiry, scales to zero after 5 minutes. The app caps database time at 12 hours a day |
-| Email | **Brevo** free, sent through its **HTTPS API** | 300 emails a day. Render's free tier blocks SMTP, so the API is required |
+| Email | **Brevo** (300 a day) or **Mailjet** (200 a day), sent through their **HTTPS API** | Render's free tier blocks SMTP, so an API is required. Set `BREVO_API_KEY`, or `MAILJET_API_KEY` and `MAILJET_SECRET_KEY` (and `MAIL_PROVIDER` only if both are set). With Mailjet, set `LIMIT_EMAIL_DAILY_BUDGET=150` so the app stops before Mailjet's cap; it's an environment setting, not in Admin > Settings |
 | DNS, CDN, WAF | **Cloudflare** free (optional, needs a domain) | DNS, caching, DDoS protection. Caching photos and styles there would take most of the data off Render's 5 GB |
 
 Run `npm run capacity` for what this supports: about 100 daily active people in a typical pattern (33 if every visitor is new and everything goes wrong at once), set by Render's 5 GB of data and Neon's compute hours; around 200 people can be browsing at the same moment before the 0.1 CPU slows pages.
@@ -71,12 +71,12 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] **Apply new migrations before deploying code that needs them**: `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (add `-- --list` to preview). Re-run `db/roles.sql` if a migration adds a table. Make migrations backward compatible so the old code still works for the minutes between steps. Use the owner login only on your PC; never put it in Render.
 - [ ] **Read Dependabot pull requests**; merge only when CI is green.
 - [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").
-- [ ] **Check Brevo's daily count** is well under 300 (the app stops at 250).
+- [ ] **Check your email provider's daily count** is well under its cap (Brevo 300, Mailjet 200). The app stops at 250 unless you lower `LIMIT_EMAIL_DAILY_BUDGET`.
 - [ ] **Check Neon compute hours and storage**; lower the limits in Admin > Settings if you are near a cap.
 
 ## 5. Gaps found and fixed in this pass
 
-- Render's free tier blocks all outbound SMTP: added Brevo HTTPS API sending (`BREVO_API_KEY`).
+- Render's free tier blocks all outbound SMTP: added Brevo HTTPS API sending (`BREVO_API_KEY`), and Mailjet's (`MAILJET_API_KEY`, `MAILJET_SECRET_KEY`).
 - Providers with their own database certificate authority (Aiven, Supabase) failed verification: added `DB_SSL_CA`. Verification stays on.
 - Error page only had a "Home" button: now also "Browse recipes" and "Sign in" (when signed out).
 - No `robots.txt`: added, keeps sign-in, account and admin pages out of search results.

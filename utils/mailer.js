@@ -41,8 +41,34 @@ export function brevoRequest({ apiKey, from, to, subject, text }) {
   };
 }
 
+// Mailjet's Send API v3.1: the API key and secret go in a Basic auth header.
+export function mailjetRequest({ apiKey, secretKey, host = "api.mailjet.com", from, to, subject, text }) {
+  const sender = parseSender(from);
+  return {
+    url: `https://${host}/v3.1/send`,
+    init: {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`${apiKey}:${secretKey}`).toString("base64")}`,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        Messages: [{
+          From: { Email: sender.email, ...(sender.name && { Name: sender.name }) },
+          To: [{ Email: to }],
+          Subject: subject,
+          TextPart: text,
+        }],
+      }),
+    },
+  };
+}
+
 async function sendViaApi(to, subject, text) {
-  const { url, init } = brevoRequest({ apiKey: config.mail.apiKey, from: config.mail.from, to, subject, text });
+  const { url, init } = config.mail.provider === "mailjet"
+    ? mailjetRequest({ apiKey: config.mail.mailjetApiKey, secretKey: config.mail.mailjetSecretKey, host: config.mail.mailjetHost, from: config.mail.from, to, subject, text })
+    : brevoRequest({ apiKey: config.mail.apiKey, from: config.mail.from, to, subject, text });
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) {
     // Never log the response body or request: they hold the address and the code.
@@ -50,7 +76,22 @@ async function sendViaApi(to, subject, text) {
     err.code = `api-${res.status}`;
     throw err;
   }
+  if (config.mail.provider === "mailjet") {
+    // Mailjet can answer 200 with a per-message error; treat that as a failure too.
+    const body = await res.json().catch(() => null);
+    if (body?.Messages?.[0]?.Status && body.Messages[0].Status !== "success") {
+      const err = new Error("Email API refused the message");
+      err.code = "api-refused";
+      throw err;
+    }
+  }
 }
+
+// The privacy notice names whoever actually delivers the email.
+export const emailProviderNotice = provider =>
+  provider === "mailjet"
+    ? { name: "Mailjet", text: "(email): sends sign-in codes, confirmation links and security notices, so it sees your email address and those messages." }
+    : { name: "Brevo", text: "(email, France): sends sign-in codes, confirmation links and security notices, so it sees your email address and those messages." };
 
 // Daily email budget. Free email plans have a hard daily cap (for example
 // 300 a day). If bots could use it all up (by signing up with other people's

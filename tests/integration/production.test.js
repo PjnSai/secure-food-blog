@@ -123,6 +123,15 @@ test("PT-06 production refuses to start without HTTPS, email or strong secrets (
   r = await startExpectingFailure({ SMTP_USER: "", SMTP_PASS: "", BREVO_API_KEY: "xkeysib-test", MAIL_FROM: "" });
   assert.ok(r.failed);
   assert.match(r.stderr, /MAIL_FROM/);
+  r = await startExpectingFailure({ SMTP_USER: "", SMTP_PASS: "", MAILJET_API_KEY: "pub", MAILJET_SECRET_KEY: "priv", MAIL_FROM: "" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /MAIL_FROM/);
+  r = await startExpectingFailure({ MAILJET_API_KEY: "pub", MAILJET_SECRET_KEY: "" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /MAILJET_API_KEY and MAILJET_SECRET_KEY must both be set/);
+  r = await startExpectingFailure({ MAIL_PROVIDER: "mailjet" });
+  assert.ok(r.failed);
+  assert.match(r.stderr, /MAIL_PROVIDER=mailjet needs/);
   r = await startExpectingFailure({ DB_SSL_CA: "not a certificate" });
   assert.ok(r.failed);
   assert.match(r.stderr, /DB_SSL_CA/);

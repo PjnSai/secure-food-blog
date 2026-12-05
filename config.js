@@ -70,9 +70,24 @@ const smtpPass = env.SMTP_PASS || env.EMAIL_PASS;
 // (Render's free web services, since September 2025) block every SMTP port,
 // so on those the API key is the only way mail can leave.
 const brevoApiKey = env.BREVO_API_KEY || "";
-const mailConfigured = Boolean((smtpUser && smtpPass) || brevoApiKey);
-if (isProduction && !mailConfigured) throw new Error("Email is required in production: set BREVO_API_KEY (works on hosts that block SMTP) or SMTP_USER and SMTP_PASS.");
-if (isProduction && brevoApiKey && !env.MAIL_FROM) throw new Error("MAIL_FROM (a sender address verified with your email provider) is required with BREVO_API_KEY.");
+// Mailjet works the same way (HTTPS API, port 443) and needs both halves of
+// its key pair. MAILJET_API_HOST is only for Mailjet accounts on its US
+// servers (api.us.mailjet.com).
+const mailjetApiKey = env.MAILJET_API_KEY || "";
+const mailjetSecretKey = env.MAILJET_SECRET_KEY || "";
+if (Boolean(mailjetApiKey) !== Boolean(mailjetSecretKey)) throw new Error("MAILJET_API_KEY and MAILJET_SECRET_KEY must both be set.");
+const mailjetConfigured = Boolean(mailjetApiKey && mailjetSecretKey);
+const mailjetHost = (env.MAILJET_API_HOST || "api.mailjet.com").trim();
+if (!/^[a-z0-9.-]+$/i.test(mailjetHost)) throw new Error("MAILJET_API_HOST must be a host name such as api.us.mailjet.com.");
+// Which provider sends the mail. With both configured, MAIL_PROVIDER picks one.
+const mailProvider = env.MAIL_PROVIDER
+  || (brevoApiKey ? "brevo" : mailjetConfigured ? "mailjet" : "smtp");
+if (!["brevo", "mailjet", "smtp"].includes(mailProvider)) throw new Error("MAIL_PROVIDER must be brevo, mailjet or smtp.");
+if (mailProvider === "brevo" && !brevoApiKey) throw new Error("MAIL_PROVIDER=brevo needs BREVO_API_KEY.");
+if (mailProvider === "mailjet" && !mailjetConfigured) throw new Error("MAIL_PROVIDER=mailjet needs MAILJET_API_KEY and MAILJET_SECRET_KEY.");
+const mailConfigured = Boolean((smtpUser && smtpPass) || brevoApiKey || mailjetConfigured);
+if (isProduction && !mailConfigured) throw new Error("Email is required in production: set BREVO_API_KEY or MAILJET_API_KEY and MAILJET_SECRET_KEY (both work on hosts that block SMTP), or SMTP_USER and SMTP_PASS.");
+if (isProduction && (brevoApiKey || mailjetConfigured) && !env.MAIL_FROM) throw new Error("MAIL_FROM (a sender address verified with your email provider) is required with BREVO_API_KEY or MAILJET_API_KEY.");
 
 // The privacy notice must say who is responsible for the data and how to
 // reach them (UK GDPR Article 13), so production won't start without both.
@@ -106,7 +121,11 @@ export const config = {
   mail: {
     configured: mailConfigured,
     apiKey: brevoApiKey,
-    useApi: Boolean(brevoApiKey),
+    provider: mailProvider,
+    mailjetApiKey,
+    mailjetSecretKey,
+    mailjetHost,
+    useApi: mailProvider === "brevo" || mailProvider === "mailjet",
     host: env.SMTP_HOST || "smtp.gmail.com",
     port: Number(env.SMTP_PORT) || 465,
     user: smtpUser,
