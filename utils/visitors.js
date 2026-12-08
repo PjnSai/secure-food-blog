@@ -17,6 +17,11 @@
 // is the stricter choice. After a restart this list is empty, so a member's
 // first page (which loads the session) puts them back on it.
 //
+// Accounts under a week old ("new", newAccountDays) get a fraction of the
+// allowances (newAccountPct) and, all together, only a slice of the day's data
+// (outNewMembersPct), so accounts made in bulk by a script are worth little.
+// Admins are never new.
+//
 // Hour and day counters are saved across restarts with the other long-window
 // limits (utils/quotaState.js). The data counters are per UTC day.
 import crypto from "node:crypto";
@@ -61,13 +66,19 @@ export function signedSessionId(cookieHeader, cookieName, secret = config.sessio
 // ------------------------------------------------------------ members seen signed in
 
 const MAX_MEMBERS = 10_000;
-const members = new Map(); // session id -> { userId, isAdmin, until }
+const members = new Map(); // session id -> { userId, isAdmin, isNew, until }
+
+// True for a member account younger than newAccountDays (never for an admin).
+export function isNewAccount(user, now = Date.now()) {
+  if (!user || user.role === "admin" || !user.created_at) return false;
+  return now - new Date(user.created_at).getTime() < limit("newAccountDays") * DAY;
+}
 
 export function rememberMember(sessionId, user, now = Date.now()) {
   if (!sessionId || !user) return;
   const idleMs = (user.role === "admin" ? limit("idleMinutesAdmin") : limit("idleMinutesMember")) * MINUTE;
   members.delete(sessionId);
-  members.set(sessionId, { userId: user.user_id, isAdmin: user.role === "admin", until: now + idleMs });
+  members.set(sessionId, { userId: user.user_id, isAdmin: user.role === "admin", isNew: isNewAccount(user, now), until: now + idleMs });
   while (members.size > MAX_MEMBERS) members.delete(members.keys().next().value);
 }
 
@@ -75,7 +86,7 @@ export function forgetSession(sessionId) {
   if (sessionId) members.delete(sessionId);
 }
 
-// { userId, isAdmin } for a session seen signed in and not idle since, else null.
+// { userId, isAdmin, isNew } for a session seen signed in and not idle since, else null.
 export function memberForSession(sessionId, now = Date.now()) {
   if (!sessionId) return null;
   const entry = members.get(sessionId);
@@ -99,8 +110,16 @@ export const memberPagesDay = new RateLimiter({ windowMs: DAY, max: () => limit(
 export const memberPhotosHour = new RateLimiter({ windowMs: HOUR, max: () => limit("memberPhotosPerHour"), id: "member-photos-hour" });
 export const memberSearchesHour = new RateLimiter({ windowMs: HOUR, max: () => limit("memberSearchesPerHour"), id: "member-searches-hour" });
 
+// New accounts: the same limits scaled down by newAccountPct (never below 1).
+const scaled = key => () => Math.max(1, Math.floor(limit(key) * limit("newAccountPct") / 100));
+export const newPagesHour = new RateLimiter({ windowMs: HOUR, max: scaled("memberPagesPerHour"), id: "new-pages-hour" });
+export const newPagesDay = new RateLimiter({ windowMs: DAY, max: scaled("memberPagesPerDay"), id: "new-pages-day" });
+export const newPhotosHour = new RateLimiter({ windowMs: HOUR, max: scaled("memberPhotosPerHour"), id: "new-photos-hour" });
+export const newSearchesHour = new RateLimiter({ windowMs: HOUR, max: scaled("memberSearchesPerHour"), id: "new-searches-hour" });
+
 const ALL = [previewPagesHour, previewPagesDay, previewPhotosHour, previewSearchesHour,
-  memberPagesMin, memberPagesHour, memberPagesDay, memberPhotosHour, memberSearchesHour];
+  memberPagesMin, memberPagesHour, memberPagesDay, memberPhotosHour, memberSearchesHour,
+  newPagesHour, newPagesDay, newPhotosHour, newSearchesHour];
 setInterval(() => ALL.forEach(l => l.sweep()), MINUTE).unref();
 
 const resetIn = (limiter, key, now = Date.now()) => {
@@ -133,22 +152,22 @@ export const takePreviewPage = address => takeTwo(previewPagesHour, previewPages
 
 // A member's page view. The per-minute limit applies to everyone; admins
 // skip the hour and day counts so they can always deal with a problem.
-export function takeMemberPage(userId, { isAdmin = false } = {}) {
+export function takeMemberPage(userId, { isAdmin = false, isNew = false } = {}) {
   const minute = memberPagesMin.hit(userId);
   if (!minute.allowed) return { ok: false, window: "minute", retryAfter: minute.retryAfterSeconds };
   if (isAdmin) return { ok: true, near: false };
-  return takeTwo(memberPagesHour, memberPagesDay, userId);
+  return isNew ? takeTwo(newPagesHour, newPagesDay, userId) : takeTwo(memberPagesHour, memberPagesDay, userId);
 }
 
 // One photo for a member (key = user id) or a signed-out address.
-export function takePhoto({ userId = null, address }) {
-  const result = userId ? memberPhotosHour.hit(userId) : previewPhotosHour.hit(address);
+export function takePhoto({ userId = null, address, isNew = false }) {
+  const result = userId ? (isNew ? newPhotosHour : memberPhotosHour).hit(userId) : previewPhotosHour.hit(address);
   return result.allowed;
 }
 
 // One search. Returns { ok, retryAfter }.
-export function takeSearch({ userId = null, address }) {
-  const result = userId ? memberSearchesHour.hit(userId) : previewSearchesHour.hit(address);
+export function takeSearch({ userId = null, address, isNew = false }) {
+  const result = userId ? (isNew ? newSearchesHour : memberSearchesHour).hit(userId) : previewSearchesHour.hit(address);
   return { ok: result.allowed, retryAfter: result.retryAfterSeconds };
 }
 
@@ -158,6 +177,7 @@ const MAX_KEYS = 20_000;
 let dataDay = -1;
 let memberBytes = new Map();
 let previewBytes = new Map();
+let newMemberBytes = 0; // all new accounts together, today
 
 function rollOver(now) {
   const today = Math.floor(now / DAY);
@@ -165,6 +185,7 @@ function rollOver(now) {
   dataDay = today;
   memberBytes = new Map();
   previewBytes = new Map();
+  newMemberBytes = 0;
 }
 
 function add(map, key, bytes) {
@@ -172,20 +193,28 @@ function add(map, key, bytes) {
 }
 
 // Records what one reply sent, against the member or the signed-out address.
-export function recordVisitorBytes({ userId = null, address, bytes, now = Date.now() }) {
+export function recordVisitorBytes({ userId = null, address, bytes, isNew = false, now = Date.now() }) {
   rollOver(now);
-  if (userId) add(memberBytes, userId, bytes);
-  else add(previewBytes, address, bytes);
+  if (userId) {
+    add(memberBytes, userId, bytes);
+    if (isNew) newMemberBytes += bytes;
+  } else add(previewBytes, address, bytes);
+}
+
+// What all new accounts together have been sent today.
+export function newMemberBytesToday(now = Date.now()) {
+  rollOver(now);
+  return newMemberBytes;
 }
 
 // True once this member or signed-out address has used today's data share:
 // photos are then sent as the small placeholder (pages still work, within
 // their own limits). When the table is full, an unknown key counts as over
 // (fail closed).
-export function visitorDataUsedUp({ userId = null, address, now = Date.now() }) {
+export function visitorDataUsedUp({ userId = null, address, isNew = false, now = Date.now() }) {
   rollOver(now);
   const [map, key, max] = userId
-    ? [memberBytes, userId, limit("memberMbPerDay")]
+    ? [memberBytes, userId, isNew ? limit("memberMbPerDay") * limit("newAccountPct") / 100 : limit("memberMbPerDay")]
     : [previewBytes, address, limit("previewMbPerDay")];
   const used = map.get(key);
   if (used === undefined) return map.size >= MAX_KEYS;

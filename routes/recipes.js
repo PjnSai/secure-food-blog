@@ -6,7 +6,7 @@ import { verifyCsrfToken } from "../middleware/csrf.js";
 import { limit, isOn } from "../utils/settings.js";
 import { limits, both } from "../middleware/rateLimit.js";
 import { RateLimiter, ipBucket } from "../utils/rateLimiter.js";
-import { takeSearch } from "../utils/visitors.js";
+import { takeSearch, isNewAccount } from "../utils/visitors.js";
 import { limitsOff } from "../middleware/visitorLimits.js";
 import {
   parseRecipeForm, checkUploadedImages, checkImageQuota, saveImage, deleteImages, isStoredImageName, thumbsFor,
@@ -147,13 +147,14 @@ const searchLimit = (req, res, next) => {
   // visitors (utils/visitors.js), counted after the per-minute limits pass.
   return searchLimits(req, res, () => {
     if (limitsOff()) return next();
-    const hour = takeSearch({ userId: req.user?.user_id ?? null, address: ipBucket(req.ip) });
+    const isNew = isNewAccount(req.user);
+    const hour = takeSearch({ userId: req.user?.user_id ?? null, address: ipBucket(req.ip), isNew });
     if (hour.ok) return next();
     res.set("Retry-After", String(hour.retryAfter));
     return res.status(429).render("error.ejs", {
       title: "Search limit reached",
       message: req.user
-        ? `You can run ${limit("memberSearchesPerHour")} searches an hour. You can still browse by tag, and search comes back within the hour.`
+        ? `You can run ${isNew ? Math.max(1, Math.floor(limit("memberSearchesPerHour") * limit("newAccountPct") / 100)) : limit("memberSearchesPerHour")} searches an hour${isNew ? " while your account is new" : ""}. You can still browse by tag, and search comes back within the hour.`
         : `Signed-out visitors can run ${limit("previewSearchesPerHour")} searches an hour. Create a free account or sign in to search more, or browse by tag.`,
     });
   });

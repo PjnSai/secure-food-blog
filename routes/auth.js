@@ -32,6 +32,9 @@ import { limits, RateLimiter } from "../middleware/rateLimit.js";
 import { isOn } from "../utils/settings.js";
 import { TERMS_VERSION, MIN_AGE } from "../utils/legal.js";
 import { noStore } from "../middleware/securityHeaders.js";
+import {
+  STAMP_FIELD, signupStamp, stampForForm, checkSignupStamp, trapFilled, isDisposableEmail,
+} from "../utils/signupGuard.js";
 
 const router = express.Router();
 router.use(noStore);
@@ -126,21 +129,50 @@ const issueVerifyLink = (userId, token) => db.query(
 // needs no form token (and no session row for a visitor who can't use it).
 const whenSignupsOpen = middleware => (req, res, next) => (isOn("signupsOpen") ? middleware(req, res, next) : next());
 
-router.get("/signup", whenSignupsOpen(withCsrf), (req, res) => {
+// Puts the sign-up form's time stamp (utils/signupGuard.js) where the page can
+// print it. After a refused post the same stamp is kept, so waiting out the
+// minimum and trying again works.
+const withSignupStamp = (req, res, next) => {
+  res.locals.signupStamp = req.sessionID ? stampForForm(req.sessionID, req.body?.[STAMP_FIELD]) : "";
+  next();
+};
+
+router.get("/signup", whenSignupsOpen(withCsrf), withSignupStamp, (req, res) => {
   if (req.user) return res.redirect("/");
   res.render("signup.ejs", { error: null, values: {} });
 });
 
-router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limits.signupSiteDay, async (req, res) => {
+router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limits.signupSiteDay, withSignupStamp, async (req, res) => {
   if (!isOn("signupsOpen")) {
     return res.status(503).render("signup.ejs", { error: "New sign-ups are paused for the moment. Please try again later.", values: {} });
   }
   const values = { firstName: req.body.firstName, lastName: req.body.lastName, email: req.body.email };
+
+  // A filled-in hidden field means a script. It gets the ordinary reply, so it
+  // can't tell it was caught, but no account is made and no email is sent.
+  if (trapFilled(req.body)) {
+    await audit(req, "signup.blocked", { actorId: null, details: { reason: "trap" } });
+    return res.render("message.ejs", { title: "Check your email", message: checkEmailMessage(req.body.email) });
+  }
+  // The form must carry a genuine stamp that is at least a moment old.
+  const stampProblem = checkSignupStamp(req.sessionID, req.body[STAMP_FIELD]);
+  if (stampProblem !== "ok") {
+    await audit(req, "signup.blocked", { actorId: null, details: { reason: stampProblem } });
+    return res.status(400).render("signup.ejs", {
+      error: stampProblem === "too-fast"
+        ? "That was quick. Please check your details and press the button again in a moment."
+        : "This form has timed out. Please check your details and try again.",
+      values,
+    });
+  }
   let firstName, lastName, email;
   try {
     firstName = validateName(req.body.firstName, "first name");
     lastName = validateName(req.body.lastName, "last name");
     email = validateEmail(req.body.email);
+    if (isDisposableEmail(email)) {
+      throw new ValidationError("Temporary email addresses can't be used here. Please use your regular email address.");
+    }
     const { password, passwordConfirm } = req.body;
     const problem = passwordProblem(password, { email, firstName, lastName });
     if (problem) throw new ValidationError(problem);
@@ -192,11 +224,11 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     }
   }
 
-  return res.render("message.ejs", {
-    title: "Check your email",
-    message: `If ${email} can be used for a new account, we've sent a link to confirm it. The link expires in 24 hours. Check your spam folder if it doesn't arrive.`,
-  });
+  return res.render("message.ejs", { title: "Check your email", message: checkEmailMessage(email) });
 });
+
+// The same words for every sign-up, whether or not an account was made.
+const checkEmailMessage = email => `If ${String(email ?? "").slice(0, 254)} can be used for a new account, we've sent a link to confirm it. The link expires in 24 hours. Check your spam folder if it doesn't arrive.`;
 
 router.get("/verify-email/:token", noReferrer, async (req, res) => {
   const token = req.params.token;

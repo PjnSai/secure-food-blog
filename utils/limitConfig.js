@@ -44,6 +44,7 @@ const DEFS = {
   rateSignupPerHour:   { free: 3,   std: 10,   min: 1,  max: 10,   admin: false, text: "Sign-ups per hour per address" },
   rateSignupPerDay:    { free: 5,   std: 20,   min: 1,  max: 50,   admin: false, text: "Sign-ups per day per address" },
   rateSignupSiteHour:  { free: 10,  std: 60,   min: 5,  max: 120,  admin: true,  text: "Sign-ups per hour for the WHOLE site" },
+  signupMinSeconds:    { free: 2,   std: 2,    min: 1,  max: 30,   admin: false, text: "Seconds a sign-up form must have been open before it is accepted (a script posts it at once)" },
   rateSignupSiteDay:   { free: 60,  std: 300,  min: 10, max: 1000, admin: true,  text: "Sign-ups per day for the WHOLE site (each one costs an email)" },
   rateResetPerHour:    { free: 5,   std: 10,   min: 2,  max: 10,   admin: false, text: "Password-reset requests per hour per address" },
   rateWritePer10Min:   { free: 20,  std: 60,   min: 10, max: 60,   admin: true,  text: "Posts/follows/reports etc. per 10 minutes per account" },
@@ -103,12 +104,15 @@ const DEFS = {
   previewPhotosPerHour: { free: 80,  std: 600,  min: 30, max: 600,  admin: true,  text: "Photos sent to a signed-out address per hour (a browse page has 12 thumbnails; then placeholders)" },
   previewSearchesPerHour:{ free: 5,  std: 60,   min: 3,  max: 60,   admin: true,  text: "Searches a signed-out address may run per hour" },
   previewMbPerDay:      { free: 2,   std: 25,   min: 1,  max: 25,   admin: true,  text: "Data sent to a signed-out address per day, in MB (then photos become placeholders)" },
-  memberPagesPerMin:    { free: 60,  std: 120,  min: 20, max: 300,  admin: false, text: "Pages one member may open per minute" },
-  memberPagesPerHour:   { free: 300, std: 1000, min: 60, max: 3000, admin: true,  text: "Pages one member may open per hour (admins are not limited)" },
-  memberPagesPerDay:    { free: 1000, std: 5000, min: 200, max: 10000, admin: true, text: "Pages one member may open per 24 hours (admins are not limited)" },
-  memberPhotosPerHour:  { free: 600, std: 3000, min: 100, max: 5000, admin: true,  text: "Photos sent to one member per hour (then placeholders)" },
-  memberSearchesPerHour:{ free: 60,  std: 300,  min: 10, max: 600,  admin: true,  text: "Searches one member may run per hour" },
-  memberMbPerDay:       { free: 8,   std: 100,  min: 2,  max: 100,  admin: true,  text: "Data sent to one member per day, in MB (then photos become placeholders)" },
+  memberPagesPerMin:    { free: 20,  std: 120,  min: 20, max: 300,  admin: false, text: "Pages one member may open per minute" },
+  memberPagesPerHour:   { free: 120, std: 1000, min: 60, max: 3000, admin: true,  text: "Pages one member may open per hour (admins are not limited)" },
+  memberPagesPerDay:    { free: 400,  std: 5000, min: 200, max: 10000, admin: true, text: "Pages one member may open per 24 hours (admins are not limited)" },
+  memberPhotosPerHour:  { free: 400, std: 3000, min: 100, max: 5000, admin: true,  text: "Photos sent to one member per hour (then placeholders)" },
+  memberSearchesPerHour:{ free: 20,  std: 300,  min: 10, max: 600,  admin: true,  text: "Searches one member may run per hour" },
+  memberMbPerDay:       { free: 4,   std: 100,  min: 2,  max: 100,  admin: true,  text: "Data sent to one member per day, in MB (then photos become placeholders)" },
+  newAccountDays:       { free: 7,   std: 7,    min: 1,  max: 30,   admin: true,  text: "Days an account counts as new (new accounts get smaller allowances and share a daily data cap)" },
+  newAccountPct:        { free: 50,  std: 100,  min: 25, max: 100,  admin: true,  text: "Browsing allowances of a new account as a % of an established member's (pages, photos, searches, data)" },
+  outNewMembersPct:     { free: 20,  std: 100,  min: 5,  max: 100,  admin: true,  text: "Share of the day's data (%) that all new accounts together may use, before new accounts rest until midnight" },
   usageNoticePct:       { free: 80,  std: 80,   min: 50, max: 95,   admin: false, text: "Share of a browsing allowance (%) after which a small notice says how much is left" },
   // ---- Hosting quotas (graceful pause instead of the host suspending the site for the month) ----
   outMbPerDay:         { free: 150, std: 30000, min: 20, max: 100000, admin: false, text: "Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month)" },
@@ -169,6 +173,7 @@ const SWITCHES = {
   uploadsOpen:  { text: "New recipes and photo uploads accepted" },
   commentsOpen: { text: "New comments accepted" },
   searchOpen:   { text: "Search accepted" },
+  previewOpen:  { text: "Signed-out visitors may browse (turn off to make the whole site sign-in only)" },
 };
 
 export const PROFILES = ["free-tier", "standard"];
@@ -219,7 +224,8 @@ export const ADMIN_SECTIONS = [
     keys: ["previewPagesPerHour", "previewPagesPerDay", "previewPhotosPerHour", "previewSearchesPerHour", "previewMbPerDay",
       "anonPagesPerDay", "anonPagesPerAddressDay", "anonAwakeMinutesPerDay", "outMbPerAddressDay"] },
   { id: "browsing", title: "Members browsing", affects: "How many pages, photos, searches and how much data one signed-in member may use. Admins are not limited by the hourly and daily page counts.",
-    keys: ["memberPagesPerHour", "memberPagesPerDay", "memberPhotosPerHour", "memberSearchesPerHour", "memberMbPerDay"] },
+    keys: ["memberPagesPerHour", "memberPagesPerDay", "memberPhotosPerHour", "memberSearchesPerHour", "memberMbPerDay",
+      "newAccountDays", "newAccountPct", "outNewMembersPct"] },
   { id: "carry", title: "Monthly free plans: carry-over", affects: "How unused data and database time from quiet days is passed on to later days. Set the reset days to match the Render and Neon usage pages.",
     keys: ["renderResetDay", "neonResetDay", "carryMode", "carryMaxDays", "carrySpreadDays"] },
 ];

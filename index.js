@@ -50,7 +50,7 @@ app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.disable("x-powered-by");
 // Defaults so templates also render on early errors (before the session loads).
-Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH, emailProvider: emailProviderNotice(config.mail.provider), textLimits: TEXT_LIMITS });
+Object.assign(app.locals, { user: null, flash: null, csrfToken: "", signupStamp: "", signupsOpen: true, minPassword: MIN_PASSWORD_LENGTH, emailProvider: emailProviderNotice(config.mail.provider), textLimits: TEXT_LIMITS });
 app.locals.formatDate = value =>
   value ? new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
 app.locals.formatDateTime = value =>
@@ -153,7 +153,12 @@ const servePhoto = thumb => async (req, res) => {
   // Photos per hour and data per day, per member (by account) or per
   // signed-out address (utils/visitors.js). Admins are not limited here.
   const member = req.visitorMember;
-  const visitor = { userId: member?.userId ?? null, address };
+  const visitor = { userId: member?.userId ?? null, address, isNew: Boolean(member?.isNew) };
+  // Lockdown (Admin > Settings): photos are for signed-in members only.
+  if (!member && !isOn("previewOpen")) {
+    res.set({ "Cache-Control": "no-store", "Retry-After": "3600" });
+    return res.status(503).type("image/svg+xml").send(PLACEHOLDER_SVG);
+  }
   if (!limitsOff() && !member?.isAdmin && !takePhoto(visitor)) {
     res.set({ "Cache-Control": "no-store", "Retry-After": "3600" });
     return res.status(429).type("image/svg+xml").send(PLACEHOLDER_SVG);

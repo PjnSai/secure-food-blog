@@ -26,7 +26,7 @@ import { limit } from "./settings.js";
 import { ipBucket } from "./rateLimiter.js";
 import { audit, alertAdmins } from "./audit.js";
 import { allowance } from "./monthlyPace.js";
-import { recordVisitorBytes } from "./visitors.js";
+import { recordVisitorBytes, newMemberBytesToday, isNewAccount } from "./visitors.js";
 
 const MB = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60_000;
@@ -70,13 +70,17 @@ export function recordSent(address, bytes, now = Date.now()) {
 //   outSignedOutPct (40%): signed-out visitors are refused;
 //   budgetMembersPct (90%): "admins" - requests with a session go on, and
 //     only admins get past the gate after the session loads (index.js);
+//   outNewMembersPct (20%) of the day's data goes to all new accounts together;
+//     after that new accounts (not established members) are refused;
 //   100%: everyone is refused until midnight UTC.
-export function outboundRefusal(address, { hasSession = false, now = Date.now() } = {}) {
+export function outboundRefusal(address, { hasSession = false, isNewMember = false, now = Date.now() } = {}) {
   rollOver(now);
   const site = allowance("out", now) * 1024;
   if (siteBytes >= site) return "site";
   if (siteBytes >= site * limit("budgetMembersPct") / 100) return hasSession ? "admins" : "signed-out";
   if (!hasSession && siteBytes >= site * limit("outSignedOutPct") / 100) return "signed-out";
+  // All accounts under a week old share a slice of the day (outNewMembersPct).
+  if (isNewMember && newMemberBytesToday(now) >= site * limit("outNewMembersPct") / 100) return "new-members";
   const used = perAddress.get(address);
   if (used === undefined && perAddress.size >= MAX_ADDRESSES) return "address";
   if ((used ?? 0) >= 2 * limit("outMbPerAddressDay") * MB) return "address";
@@ -177,7 +181,10 @@ export function outboundBudget(cookieName) {
       const sent = req.method === "HEAD" ? HEADER_BYTES : bytes;
       recordSent(address, sent);
       // Also per member (by account) or per signed-out address (utils/visitors.js).
-      recordVisitorBytes({ userId: req.user?.user_id ?? req.visitorMember?.userId ?? null, address, bytes: sent });
+      recordVisitorBytes({
+        userId: req.user?.user_id ?? req.visitorMember?.userId ?? null, address, bytes: sent,
+        isNew: req.user ? isNewAccount(req.user) : Boolean(req.visitorMember?.isNew),
+      });
     });
 
     if (process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test") return next();
@@ -189,7 +196,7 @@ export function outboundBudget(cookieName) {
       ? Boolean(req.visitorSid)
       : String(req.get("Cookie") ?? "").includes(`${cookieName}=`);
     warnIfHigh(Date.now());
-    const reason = outboundRefusal(address, { hasSession });
+    const reason = outboundRefusal(address, { hasSession, isNewMember: Boolean(req.visitorMember?.isNew) });
     // Past the members' stage, requests with a session go on to the
     // admins-only gate (index.js), which lets only admins through.
     if (reason === "admins") { req.budgetStage = "admins"; return next(); }
@@ -198,8 +205,14 @@ export function outboundBudget(cookieName) {
       if (outboundMembersStage()) req.budgetStage = "admins";
       return next();
     }
+    // A new account that has been refused can still sign out.
+    if (reason === "new-members" && SIGN_IN.test(req.path)) return next();
     if (!reason) return next();
-    if (reason !== "address" && firstSiteRefusal()) {
+    if (reason === "new-members") {
+      alertAdmins("New accounts used their share of today's data",
+        "All accounts under a week old together have used their share of today's free data, so new accounts rest until midnight UTC. Established members and admins are not affected. If you did not expect this many new accounts, look at Admin > Members for sign-ups from throwaway addresses and consider pausing sign-ups.");
+    }
+    if (reason !== "address" && reason !== "new-members" && firstSiteRefusal()) {
       Promise.resolve(audit(req, "bandwidth.budget_reached", { actorId: null, flagged: true, details: { reason } })).catch(() => {});
     }
     if (!shouldExplain(address)) return req.socket.destroy();
@@ -208,6 +221,8 @@ export function outboundBudget(cookieName) {
       ? `This connection has used its share of the site for today. It returns at midnight UTC (about ${hours} h).`
       : reason === "signed-out"
         ? `The site has used most of its free data allowance today, so it is open to signed-in members only until midnight UTC (about ${hours} h).`
+        : reason === "new-members"
+          ? `New accounts have used their share of the site's free data for today, so they rest until midnight UTC (about ${hours} h). Accounts more than a week old are not affected. Nothing you saved is lost.`
         : `The site has used its free data allowance for today. It returns at midnight UTC (about ${hours} h). Nothing you saved is lost.`;
     return res.status(reason === "address" ? 429 : 503)
       .set({ "Retry-After": String(secondsToReset()), "Cache-Control": "no-store" })

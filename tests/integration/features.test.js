@@ -638,7 +638,7 @@ test("FT-27 uploaded files are served sandboxed; signed-in pages aren't cached",
 test("FT-28 housekeeping removes expired codes and stale unconfirmed sign-ups", async () => {
   const { runMaintenance } = await import("../../utils/maintenance.js");
   const stale = await createUser({ verified: false });
-  const fresh = await createUser({ verified: false });
+  const fresh = await createUser({ verified: false, ageDays: 0 }); // signed up just now
   const active = await createUser();
   await db.query("UPDATE users SET created_at = NOW() - INTERVAL '8 days' WHERE user_id = $1", [stale.user_id]);
   await db.query("INSERT INTO login_otps (user_id, code_hash, expires_at) VALUES ($1, 'x', NOW() - INTERVAL '1 minute')", [active.user_id]);

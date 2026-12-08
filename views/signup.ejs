@@ -8,6 +8,11 @@
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
   <form action="/signup" method="POST">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <input type="hidden" name="_t" value="<%= signupStamp %>">
+    <div class="hp-field" aria-hidden="true">
+      <label for="website_url">Leave this field empty</label>
+      <input id="website_url" type="text" name="website_url" tabindex="-1" autocomplete="off" value="">
+    </div>
     <div class="field-row">
       <div class="field">
         <label for="firstName">First name</label>

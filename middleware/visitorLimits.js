@@ -16,7 +16,7 @@ import { audit, alertAdmins } from "../utils/audit.js";
 import { config } from "../config.js";
 import { outboundRefusal } from "../utils/outboundBudget.js";
 import {
-  signedSessionId, memberForSession, rememberMember, forgetSession, takePreviewPage, takeMemberPage,
+  signedSessionId, memberForSession, rememberMember, forgetSession, takePreviewPage, takeMemberPage, isNewAccount,
 } from "../utils/visitors.js";
 
 export const limitsOff = () => process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test";
@@ -106,6 +106,19 @@ function previewUsedUp(req, res, result) {
   });
 }
 
+// The lockdown switch (Admin > Settings): with signed-out browsing off, a
+// visitor who is not signed in sees only this page, and sign-in, sign-up and
+// the legal pages stay open.
+function previewClosed(req, res) {
+  res.set({ "Retry-After": "3600", "Cache-Control": "no-store" });
+  return res.status(503).render("preview-limit.ejs", {
+    title: "Sign in to browse",
+    when: "",
+    window: "closed",
+    signupsOpen: isOn("signupsOpen"),
+  });
+}
+
 function previewNotice(res, result) {
   if (!result.near) return;
   const n = result.nearWindow === "day" ? result.dayLeft : result.hourLeft;
@@ -115,7 +128,9 @@ function previewNotice(res, result) {
 // Signed-out visitors without a valid session cookie (people with one are
 // counted in afterSession, once it is known whether they are signed in).
 export function previewGate(req, res, next) {
-  if (limitsOff() || req.visitorSid || !isPreviewPage(req)) return next();
+  if (req.visitorSid || !isPreviewPage(req)) return next();
+  if (!isOn("previewOpen")) return previewClosed(req, res);
+  if (limitsOff()) return next();
   const result = takePreviewPage(ipBucket(req.ip));
   if (!result.ok) return previewUsedUp(req, res, result);
   req.previewCounted = true;
@@ -129,7 +144,8 @@ export function afterSession(req, res, next) {
   if (req.user) {
     rememberMember(req.sessionID, req.user);
     if (limitsOff() || (req.method !== "GET" && req.method !== "HEAD")) return next();
-    const result = takeMemberPage(req.user.user_id, { isAdmin: req.user.role === "admin" });
+    const isNew = isNewAccount(req.user);
+    const result = takeMemberPage(req.user.user_id, { isAdmin: req.user.role === "admin", isNew });
     if (!result.ok) {
       if (result.window !== "minute" && reportOnce(`${req.user.user_id}:${result.window}`)) {
         audit(req, "member.page_limit", { details: { window: result.window } });
@@ -139,7 +155,7 @@ export function afterSession(req, res, next) {
         title: result.window === "minute" ? "Slow down a little" : "Browsing limit reached",
         message: result.window === "minute"
           ? "You've opened a lot of pages in the last minute. Please wait a moment and try again."
-          : `You've opened a lot of pages ${result.window === "day" ? "today" : "this hour"}, so browsing is paused for your account to keep this free site fair for everyone. It comes back ${whenText(result.retryAfter)}. Nothing you've saved is lost.`,
+          : `You've opened a lot of pages ${result.window === "day" ? "today" : "this hour"}, so browsing is paused for your account to keep this free site fair for everyone. It comes back ${whenText(result.retryAfter)}. Nothing you've saved is lost.${isNew ? " Accounts under a week old have smaller allowances." : ""}`,
       });
     }
     if (result.near) {
@@ -151,6 +167,7 @@ export function afterSession(req, res, next) {
   // Not signed in. A session cookie that was seen signed in before (signed
   // out or timed out since) no longer counts as a member's.
   forgetSession(req.visitorSid);
+  if (req.visitorSid && !SIGN_IN.test(req.path) && isPreviewPage(req) && !isOn("previewOpen")) return previewClosed(req, res);
   if (limitsOff()) return next();
   // Near the end of the day's data, only signed-in members get in. A request
   // with a valid but signed-out session was let through the data check

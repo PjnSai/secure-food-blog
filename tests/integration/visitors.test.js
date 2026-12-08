@@ -130,7 +130,7 @@ test("VL-05 members are never counted by the preview; their own per-minute, hour
   for (let i = 0; i < L().previewPagesPerHour + 5; i++) assert.equal((await c.get("/browse")).status, 200);
   assert.equal(previewPagesHour.used(LOCAL), 0, "a member's pages don't use the address's preview");
 
-  config.limits.memberPagesPerHour = 60; // the lowest allowed value (real: 300)
+  config.limits.memberPagesPerHour = 60; // the lowest allowed value (real: 120)
   config.limits.memberPagesPerMin = 1000;
   config.limits.rateGlobalPerMin = 600; // so the per-address limit isn't what refuses
   resetVisitors();
@@ -164,7 +164,7 @@ test("VL-06 the per-minute member limit (memberPagesPerMin) slows a member down 
   const member = await createUser();
   const c = client();
   await c.login(member);
-  config.limits.memberPagesPerMin = 20; // lowest allowed (real: 60)
+  config.limits.memberPagesPerMin = 20; // the lowest allowed value, which is also the real one
   config.limits.rateGlobalPerMin = 600; // so the per-address limit isn't what refuses
   resetVisitors();
   const codes = [];
@@ -196,7 +196,7 @@ test("VL-07 photos per hour: a signed-out address gets previewPhotosPerHour, the
 
 test("VL-08 searches per hour: signed-out visitors by address, members by account", async () => {
   config.limits.previewSearchesPerHour = 3; // lowest allowed (real: 5)
-  config.limits.memberSearchesPerHour = 10;  // lowest allowed (real: 60)
+  config.limits.memberSearchesPerHour = 10;  // lowest allowed (real: 20)
   config.limits.rateSearchPerMin = 60;       // so the per-minute address limit isn't what refuses
   const c = client();
   for (let i = 0; i < 3; i++) assert.equal((await c.get(`/browse?q=egg${i}`)).status, 200);

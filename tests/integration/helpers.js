@@ -9,6 +9,8 @@ import { encrypt } from "../../utils/crypto.js";
 import { generateSecret, hotp, currentStep } from "../../utils/totp.js";
 import app from "../../index.js";
 import { outbox } from "../../utils/mailer.js";
+import { signedSessionId } from "../../utils/visitors.js";
+import { signupStamp } from "../../utils/signupGuard.js";
 
 export { db };
 export const UA = "IntegrationTest/1.0";
@@ -60,7 +62,11 @@ export async function resetDb() {
 }
 
 let counter = 0;
-export async function createUser({ role = "member", status = "active", password = "purple tomato river cloud", verified = true, totp = true } = {}) {
+// Test members are established accounts (30 days old) unless a test says
+// otherwise with `ageDays`, because accounts under a week old get smaller
+// browsing allowances (utils/visitors.js, tests NA-*), and most tests are not
+// about that.
+export async function createUser({ role = "member", status = "active", password = "purple tomato river cloud", verified = true, totp = true, ageDays = 30 } = {}) {
   counter += 1;
   const email = `user${counter}.${Date.now()}@example.test`;
   const firstName = "Test";
@@ -69,11 +75,11 @@ export async function createUser({ role = "member", status = "active", password 
   const secret = generateSecret();
   const { rows } = await db.query(
     `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc, password_hash,
-                        role, status, email_verified, totp_secret_enc, totp_enabled)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+                        role, status, email_verified, totp_secret_enc, totp_enabled, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, NOW() - make_interval(days => $12)) RETURNING *`,
     [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
       await hashPassword(password, config.pepper), role, status, verified,
-      totp ? encrypt(secret, config.encryptionKey, "users.totp_secret") : null, totp],
+      totp ? encrypt(secret, config.encryptionKey, "users.totp_secret") : null, totp, ageDays],
   );
   return { ...rows[0], email, password, secret, lastStep: -1 };
 }
@@ -139,7 +145,21 @@ export class Client {
   }
 
   get(path, options) { return this.request("GET", path, options); }
-  post(path, form, options = {}) { return this.request("POST", path, { ...options, form }); }
+  // A person fills in the sign-up form for a while before pressing the button.
+  // So that tests which are not about the minimum-time check do not have to
+  // sit and wait, a sign-up post without an "_t" field gets a genuine stamp
+  // (signed with the real secret, for this session) that is a minute old. The
+  // sign-up checks themselves (tests/integration/signup-guard.test.js) send
+  // their own stamps, or none, by passing "_t" explicitly.
+  agedSignupStamp(ageMs = 60_000) {
+    const sid = signedSessionId(this.cookieHeader(), "foodblog.sid");
+    return sid ? signupStamp(sid, Date.now() - ageMs) : "";
+  }
+
+  post(path, form, options = {}) {
+    if (path === "/signup" && form && !("_t" in form)) form = { ...form, _t: this.agedSignupStamp() };
+    return this.request("POST", path, { ...options, form });
+  }
 
   // CSRF token from the most recently loaded page.
   csrf() {

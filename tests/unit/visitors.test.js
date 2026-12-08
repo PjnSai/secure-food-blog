@@ -6,6 +6,7 @@ import { config } from "../../config.js";
 import {
   signedSessionId, rememberMember, forgetSession, memberForSession, takePreviewPage, takeMemberPage,
   takePhoto, takeSearch, recordVisitorBytes, visitorDataUsedUp, resetVisitors, previewPagesHour,
+  isNewAccount, newMemberBytesToday,
 } from "../../utils/visitors.js";
 
 const L = config.limits;
@@ -30,7 +31,7 @@ test("VU-01 only a session cookie signed with the session secret is accepted", (
 test("VU-02 a session counts as a member's only while it was seen signed in and not idle since; signing out forgets it", () => {
   const now = Date.now();
   rememberMember("s1", { user_id: "u1", role: "member" }, now);
-  assert.deepEqual({ ...memberForSession("s1", now + 1000) }, { userId: "u1", isAdmin: false, until: now + L.idleMinutesMember * 60_000 });
+  assert.deepEqual({ ...memberForSession("s1", now + 1000) }, { userId: "u1", isAdmin: false, isNew: false, until: now + L.idleMinutesMember * 60_000 });
   assert.equal(memberForSession("s1", now + L.idleMinutesMember * 60_000 + 1), null, "idle too long");
   rememberMember("s2", { user_id: "u2", role: "admin" }, now);
   assert.equal(memberForSession("s2", now + L.idleMinutesAdmin * 60_000 + 1), null, "admins use the shorter idle time");
@@ -127,4 +128,59 @@ test("VU-09 in production, a proxied request whose address looks internal tells 
   assert.equal(checkProxySetting(req("81.2.69.160", "81.2.69.160"), { production: true, alert }), false, "a public address is fine");
   assert.equal(checkProxySetting(req("10.0.0.5", undefined), { production: true, alert }), false, "no proxy in the way (e.g. the host's health check)");
   assert.equal(checkProxySetting(req("127.0.0.1", "1.2.3.4"), { production: false, alert }), false, "never on localhost development");
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+test("VU-10 an account is new for its first newAccountDays days; admins and accounts with no date never are", () => {
+  const now = Date.now();
+  const born = days => ({ role: "member", created_at: new Date(now - days * DAY) });
+  assert.equal(isNewAccount(born(0), now), true);
+  assert.equal(isNewAccount(born(L.newAccountDays - 0.01), now), true, "just inside");
+  assert.equal(isNewAccount(born(L.newAccountDays), now), false, "exactly the limit: established");
+  assert.equal(isNewAccount(born(L.newAccountDays + 1), now), false);
+  assert.equal(isNewAccount({ role: "admin", created_at: new Date(now) }, now), false, "an admin made today is not new");
+  assert.equal(isNewAccount({ role: "member" }, now), false, "no date: treated as established, never locked out by a missing field");
+  assert.equal(isNewAccount(null, now), false);
+  L.newAccountDays = 1;
+  assert.equal(isNewAccount(born(2), now), false, "follows the newAccountDays limit");
+  assert.equal(isNewAccount(born(0.5), now), true);
+  rememberMember("sn", { user_id: "n1", role: "member", created_at: new Date(now) }, now);
+  assert.equal(memberForSession("sn", now).isNew, true, "remembered with the session");
+});
+
+test("VU-11 a new account gets newAccountPct of the page, photo and search allowances, an established one the full amount", () => {
+  L.memberPagesPerHour = 120; L.memberPhotosPerHour = 400; L.memberSearchesPerHour = 20; L.newAccountPct = 50;
+  const count = take => { let n = 0; while (take()) n += 1; return n; };
+  // Pages: the per-minute limit is the same for everyone, so lift it for the count.
+  L.memberPagesPerMin = 300; L.memberPagesPerDay = 10_000;
+  assert.equal(count(() => takeMemberPage("new", { isNew: true }).ok), 60, "new: half of 120");
+  assert.equal(count(() => takeMemberPage("old").ok), 120, "established: all 120");
+  assert.equal(count(() => takePhoto({ userId: "new", isNew: true })), 200, "photos: half of 400");
+  assert.equal(count(() => takePhoto({ userId: "old" })), 400);
+  assert.equal(count(() => takeSearch({ userId: "new", isNew: true }).ok), 10, "searches: half of 20");
+  assert.equal(count(() => takeSearch({ userId: "old" }).ok), 20);
+  resetVisitors();
+  L.memberSearchesPerHour = 10; L.newAccountPct = 25; // 10 * 25% = 2.5, rounded down
+  assert.equal(count(() => takeSearch({ userId: "tiny", isNew: true }).ok), 2);
+  L.newAccountPct = 100;
+  resetVisitors();
+  assert.equal(count(() => takeSearch({ userId: "same", isNew: true }).ok), 10, "at 100% new accounts are no different");
+});
+
+test("VU-12 a new account's daily data is newAccountPct of a member's, and all new accounts' data is added up on its own", () => {
+  L.memberMbPerDay = 4; L.newAccountPct = 50;
+  const MB = 1024 * 1024;
+  recordVisitorBytes({ userId: "new", address: "a", bytes: 1.9 * MB, isNew: true });
+  recordVisitorBytes({ userId: "old", address: "a", bytes: 1.9 * MB });
+  assert.equal(visitorDataUsedUp({ userId: "new", address: "a", isNew: true }), false, "1.9 MB of a 2 MB share");
+  assert.equal(visitorDataUsedUp({ userId: "old", address: "a" }), false);
+  recordVisitorBytes({ userId: "new", address: "a", bytes: 0.2 * MB, isNew: true });
+  recordVisitorBytes({ userId: "old", address: "a", bytes: 0.2 * MB });
+  assert.equal(visitorDataUsedUp({ userId: "new", address: "a", isNew: true }), true, "2.1 MB is over a new account's 2 MB");
+  assert.equal(visitorDataUsedUp({ userId: "old", address: "a" }), false, "2.1 MB is fine for an established member (4 MB)");
+  recordVisitorBytes({ userId: null, address: "s", bytes: 5 * MB });
+  assert.equal(Math.round(newMemberBytesToday() / MB * 10) / 10, 2.1, "only new accounts' data is in the shared count");
+  const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
+  assert.equal(newMemberBytesToday(tomorrow), 0, "it starts again each day");
 });

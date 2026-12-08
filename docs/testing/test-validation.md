@@ -198,6 +198,15 @@ Each change below was made to a copy of the code, the listed tests were run and 
 | N72 | No cap on signed-in sessions per account | VL-13 |
 | N73 | The session cap signs out the new sign-in instead of the oldest | VL-13 |
 | N74 | The per-minute search limit is removed (checked after the signed-out preview limits were tightened, with those limits raised inside PT-07, RT-05 and RT-10 so this limit is what they prove) | PT-07, RT-05, RT-10, RT-13 |
+| N75 | The hidden trap-field check on sign-up is removed | SG-01, SU-05 |
+| N76 | The minimum-time check on sign-up is removed | SG-02, SU-01, SU-03 |
+| N77 | The sign-up time stamp is no longer tied to the visitor's session (a stamp can be reused from another session) | SG-04, SU-01, SU-04 |
+| N78 | The throwaway-email-domain refusal is removed | SG-06 |
+| N79 | New accounts get the full member page allowance instead of the scaled one | NA-01, NA-02, VU-11 |
+| N80 | The shared limit on all new accounts' data is removed | NA-08 |
+| N81 | The lockdown switch no longer closes photos | LD-04 |
+| N82 | The lockdown switch no longer closes the signed-out public pages | LD-01, LD-03, LD-05, LD-06 |
+| N83 | The lockdown switch no longer closes pages for a signed-out visitor who has a session cookie | LD-03 |
 
 ## Problems found by this validation, and fixed
 

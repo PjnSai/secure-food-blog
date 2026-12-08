@@ -35,7 +35,7 @@ test("LC-04 security-critical limits cannot be changed from the admin page", () 
   for (const key of ["maxFailedLogins", "lockMinutes", "maxFailedCodes", "codeLockMinutes", "maxCodeStreak", "hashConcurrency", "rateLoginPer15Min", "rateCodePer15Min"]) {
     assert.ok(!ADMIN_EDITABLE.includes(key), `${key} must be environment-only`);
   }
-  assert.deepEqual([...SWITCH_KEYS].sort(), ["commentsOpen", "searchOpen", "signupsOpen", "uploadsOpen"]);
+  assert.deepEqual([...SWITCH_KEYS].sort(), ["commentsOpen", "previewOpen", "searchOpen", "signupsOpen", "uploadsOpen"]);
 });
 
 test("LC-05 admin values are clamped and junk is refused", () => {
@@ -153,11 +153,11 @@ const FREE_TIER_CEILINGS = {
   previewSearchesPerHour: 5,
   previewMbPerDay: 2,
   memberPagesPerMin: 60,
-  memberPagesPerHour: 300,
-  memberPagesPerDay: 1000,
-  memberPhotosPerHour: 600,
-  memberSearchesPerHour: 60,
-  memberMbPerDay: 8,
+  memberPagesPerHour: 120,
+  memberPagesPerDay: 400,
+  memberPhotosPerHour: 400,
+  memberSearchesPerHour: 20,
+  memberMbPerDay: 4,
   dbAwakeMinutesPerDay: 720,
   dbWarnPct: 80,
   dbFullPct: 90,
