@@ -26,7 +26,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] **Set these environment variables on Render**:
   - `NODE_ENV=production`
   - `APP_BASE_URL=https://<your-service>.onrender.com` (https, no trailing slash)
-  - `TRUST_PROXY=1`
+  - `TRUST_PROXY=3` (Render's own proxy chain has three hops before the visitor; check the Network page)
   - `DATABASE_URL=...` (the `blog_app` string) and `DB_SSL=require`
   - the four secrets from `npm run secrets`
   - `BREVO_API_KEY` and `MAIL_FROM` (the verified sender)
@@ -41,7 +41,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] `https://<site>/healthz` shows `ok`.
 - [ ] Sign up with a real address: the confirmation email arrives (not in spam).
 - [ ] Sign in: the emailed code arrives and works.
-- [ ] **Admin > Settings**: "Your address as the app sees it" shows your real public IP, not a Render address. If it is wrong, change `TRUST_PROXY` (1 behind Render only; 2 if you add Cloudflare in front) until it is right. Wrong value = every visitor shares one rate limit, or the limit can be dodged.
+- [ ] **Admin > Settings**: "Your address as the app sees it" shows your real public IP, not a Render address. If it is wrong, change `TRUST_PROXY` (3 on Render as measured on 8 Dec 2026: the header showed visitor, Cloudflare, Render internal; 4 if you add your own Cloudflare in front) until it is right. Wrong value = every visitor shares one rate limit, or the limit can be dodged.
 - [ ] Response headers: HSTS, CSP and `__Host-` cookie present (browser dev tools, Network tab).
 - [ ] Try five wrong 2FA codes on a test account: it pauses.
 - [ ] Open a missing page: the custom 404 shows.
@@ -138,7 +138,7 @@ Worth doing as soon as you have a domain: Cloudflare caches photos, styles and s
 - [ ] In Render, add the custom domain to the service and wait until it is verified and has a certificate. Then switch the CNAME to **Proxied (orange cloud)**.
 - [ ] Cloudflare SSL/TLS mode: **Full (strict)**. Turn on "Always Use HTTPS".
 - [ ] Generate a long random value (`npm run secrets` prints suitable ones) and create a **Request Header Transform Rule**: for every request to the site, set header `x-origin-secret` to that value. Put the same value in Render as `ORIGIN_SECRET`. Requests that skip Cloudflare are then refused (403), so nobody can fake their address.
-- [ ] In Render: set `APP_BASE_URL=https://blog.<your-domain>`, `TRUST_PROXY=2`, and **disable the onrender.com subdomain** (Settings > Custom Domains).
+- [ ] In Render: set `APP_BASE_URL=https://blog.<your-domain>`, `TRUST_PROXY=4` (check the Network page), and **disable the onrender.com subdomain** (Settings > Custom Domains).
 - [ ] Check Admin > Settings: "Your address as the app sees it" must show your own public IP, not a Cloudflare one.
 - [ ] Leave Cloudflare's default caching as it is: it caches images, CSS and JS and never HTML, which is what this app needs (pages carry sign-in state and form tokens). Don't add a "cache everything" rule.
 - [ ] Note: a deleted photo can stay in Cloudflare's cache for up to 7 days (the photo's cache lifetime); purge it in the dashboard if someone asks for it to go at once.

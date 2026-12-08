@@ -2,7 +2,7 @@
 # Secrets are not stored here: Render asks you for each "sync: false" value.
 services:
   - type: web
-    name: secure-food-blog
+    name: pjnsai-secure-food-blog   # the address is https://pjnsai-secure-food-blog.onrender.com
     runtime: node
     plan: free
     region: frankfurt          # EU hosting, as stated in the privacy notice
@@ -16,8 +16,8 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
-      - key: TRUST_PROXY        # 1 = Render's proxy only; set 2 once Cloudflare is in front
-        value: "1"
+      - key: TRUST_PROXY        # 3 on Render today (internal hop, Cloudflare hop, then the visitor); one more if you put your own Cloudflare in front
+        value: "3"
       - key: DEPLOY_PROFILE
         value: free-tier
       - key: DB_SSL

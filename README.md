@@ -190,7 +190,7 @@ validated by breaking each defence on purpose and checking the right test fails
 
 The app is ready to run behind a hosting platform with a managed PostgreSQL
 database and an SMTP provider. Set `NODE_ENV=production`, `APP_BASE_URL` (https),
-`TRUST_PROXY=1`, `DATABASE_URL` (or the `DB_*` values) with `DB_SSL=require`, the
+`TRUST_PROXY=3` (on Render; see the Network page in Admin > Settings), `DATABASE_URL` (or the `DB_*` values) with `DB_SSL=require`, the
 four secrets, the email settings, `OPERATOR_NAME` and `SECURITY_CONTACT`. In
 production the app refuses to start without HTTPS, database TLS, email settings,
 or the operator name and contact address the privacy notice must show.

@@ -24,7 +24,7 @@ See `DEPLOYMENT-CHECKLIST.md` for the step-by-step free-tier setup. Note: Render
 
 1. **Hosting.** Pick a Node host (e.g. Render, Railway, Fly.io) and a managed
    PostgreSQL (e.g. Neon, Supabase, the host's own). Set the environment variables
-   from `.env.example` with `NODE_ENV=production`, `TRUST_PROXY=1`, `DB_SSL=require`.
+   from `.env.example` with `NODE_ENV=production`, `TRUST_PROXY=3` (Render), `DB_SSL=require`.
 2. **Database setup.** Run `db/schema.sql` and `db/roles.sql` as the owner account;
    give `blog_app` a strong password; use `blog_app` in `DATABASE_URL`.
 3. **Email.** Move from a Gmail app password to a transactional SMTP provider
