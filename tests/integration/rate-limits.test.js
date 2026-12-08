@@ -9,12 +9,18 @@ import { limits } from "../../middleware/rateLimit.js";
 import { config } from "../../config.js";
 import { resetAuditCap } from "../../utils/audit.js";
 
+import { resetVisitors } from "../../utils/visitors.js";
+
 process.env.RATE_LIMIT = ""; // limits on for this whole file (it runs in its own process)
 
+const { previewSearchesPerHour, previewPagesPerHour, previewPagesPerDay } = config.limits;
+const defaultPreview = { previewSearchesPerHour, previewPagesPerHour, previewPagesPerDay };
 let server;
 before(async () => { server = await startServer(); });
 after(async () => { await server?.close(); await db.end(); });
 beforeEach(async () => {
+  Object.assign(config.limits, defaultPreview);
+  resetVisitors(); // browsing allowances start at zero too (they have their own tests in visitors.test.js)
   await resetDb();
   for (const middleware of Object.values(limits)) middleware.limiter.hits.clear();
   resetAuditCap();
@@ -73,6 +79,10 @@ test("RT-04 password-reset requests per address", async () => {
 });
 
 test("RT-05 searches per address; browsing without a search isn't counted", async () => {
+  // The signed-out preview (VL-01, VL-08) allows few pages and searches an hour. They are
+  // raised to their highest allowed values here so the per-minute search limit is what
+  // this test proves. beforeEach puts them back.
+  Object.assign(L, { previewSearchesPerHour: 60, previewPagesPerHour: 60, previewPagesPerDay: 300 });
   const c = client();
   const codes = await statuses(L.rateSearchPerMin + 1, i => c.get(`/browse?q=soup${i}`).then(r => r.status));
   allowedThenRefused(codes, L.rateSearchPerMin);
@@ -160,6 +170,10 @@ test("RT-09 photo requests per address get a 429 with the small placeholder pict
 });
 
 test("RT-10 a flood is logged once per limiter and window, not once per request", async () => {
+  // The signed-out preview (VL-01, VL-08) allows few pages and searches an hour. They are
+  // raised to their highest allowed values here so the per-minute search limit is what
+  // this test proves. beforeEach puts them back.
+  Object.assign(L, { previewSearchesPerHour: 60, previewPagesPerHour: 60, previewPagesPerDay: 300 });
   const started = new Date();
   const c = client();
   await statuses(L.rateSearchPerMin + 15, i => c.get(`/browse?q=flood${i}`));

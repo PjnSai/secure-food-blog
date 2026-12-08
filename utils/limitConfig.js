@@ -69,6 +69,7 @@ const DEFS = {
   idleMinutesMember:   { free: 30,  std: 30,   min: 5,  max: 60,   admin: false, text: "Minutes of inactivity before a member is signed out" },
   idleMinutesAdmin:    { free: 15,  std: 15,   min: 5,  max: 30,   admin: false, text: "Minutes of inactivity before an admin is signed out" },
   absoluteHours:       { free: 8,   std: 8,    min: 1,  max: 12,   admin: false, text: "Hours before every session ends, active or not" },
+  maxSessionsPerUser:  { free: 10,  std: 20,   min: 3,  max: 50,   admin: false, text: "Signed-in sessions one account can hold at once (the oldest is signed out when a new one starts)" },
   anonymousSessionMin: { free: 60,  std: 60,   min: 10, max: 120,  admin: false, text: "Minutes a signed-out visitor's form session lasts" },
   // ---- Sign-in protection ----
   maxFailedLogins:     { free: 5,   std: 5,    min: 3,  max: 10,   admin: false, text: "Wrong passwords before sign-in pauses" },
@@ -93,10 +94,26 @@ const DEFS = {
   anonPagesPerDay:     { free: 3000, std: 30000, min: 200, max: 200000, admin: true, text: "Signed-out page views built from the database per day for the WHOLE site (cached pages are free)" },
   anonPagesPerAddressDay: { free: 150, std: 1000, min: 20, max: 5000, admin: true, text: "Signed-out page views built from the database per day for ONE address (stops one visitor using the whole site budget)" },
   anonAwakeMinutesPerDay: { free: 240, std: 1440, min: 30, max: 1440, admin: true, text: "Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake" },
+  // ---- Browsing allowances (utils/visitors.js). Signed-out visitors are counted by
+  // address and get a short preview, then a page asking them to sign in or create
+  // a free account. Members are counted by account. Pages are home, browse,
+  // search, a recipe and a profile (sign-in, sign-up and the legal pages are free).
+  previewPagesPerHour:  { free: 10,  std: 60,   min: 5,  max: 60,   admin: true,  text: "Pages a signed-out address may view per hour (then 'create a free account')" },
+  previewPagesPerDay:   { free: 20,  std: 200,  min: 10, max: 300,  admin: true,  text: "Pages a signed-out address may view per 24 hours" },
+  previewPhotosPerHour: { free: 80,  std: 600,  min: 30, max: 600,  admin: true,  text: "Photos sent to a signed-out address per hour (a browse page has 12 thumbnails; then placeholders)" },
+  previewSearchesPerHour:{ free: 5,  std: 60,   min: 3,  max: 60,   admin: true,  text: "Searches a signed-out address may run per hour" },
+  previewMbPerDay:      { free: 2,   std: 25,   min: 1,  max: 25,   admin: true,  text: "Data sent to a signed-out address per day, in MB (then photos become placeholders)" },
+  memberPagesPerMin:    { free: 60,  std: 120,  min: 20, max: 300,  admin: false, text: "Pages one member may open per minute" },
+  memberPagesPerHour:   { free: 300, std: 1000, min: 60, max: 3000, admin: true,  text: "Pages one member may open per hour (admins are not limited)" },
+  memberPagesPerDay:    { free: 1000, std: 5000, min: 200, max: 10000, admin: true, text: "Pages one member may open per 24 hours (admins are not limited)" },
+  memberPhotosPerHour:  { free: 600, std: 3000, min: 100, max: 5000, admin: true,  text: "Photos sent to one member per hour (then placeholders)" },
+  memberSearchesPerHour:{ free: 60,  std: 300,  min: 10, max: 600,  admin: true,  text: "Searches one member may run per hour" },
+  memberMbPerDay:       { free: 8,   std: 100,  min: 2,  max: 100,  admin: true,  text: "Data sent to one member per day, in MB (then photos become placeholders)" },
+  usageNoticePct:       { free: 80,  std: 80,   min: 50, max: 95,   admin: false, text: "Share of a browsing allowance (%) after which a small notice says how much is left" },
   // ---- Hosting quotas (graceful pause instead of the host suspending the site for the month) ----
   outMbPerDay:         { free: 150, std: 30000, min: 20, max: 100000, admin: false, text: "Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month)" },
   outMbPerAddressDay:  { free: 25,  std: 1000, min: 2,  max: 5000, admin: true,  text: "Data the site sends to one address per day, in MB (then its photos become placeholders; at twice this the address is paused)" },
-  outSignedOutPct:     { free: 80,  std: 100,  min: 20, max: 100,  admin: false, text: "Share of the daily data budget visitors without a session may use (the rest is kept for members), %" },
+  outSignedOutPct:     { free: 40,  std: 100,  min: 20, max: 100,  admin: false, text: "Share of the daily data budget signed-out visitors may use (the rest is kept for members), %" },
   renderResetDay:      { free: 1,   std: 1,    min: 1,  max: 28,   admin: true,  text: "Day of the month Render's data allowance resets (see its usage page)" },
   neonResetDay:        { free: 1,   std: 1,    min: 1,  max: 28,   admin: true,  text: "Day of the month Neon's compute and data allowances reset (see its usage page)" },
   carryMode:           { free: 1,   std: 1,    min: 0,  max: 3,    admin: true,  text: "Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it), 3 = each week's leftover spread over the rest of the month" },
@@ -119,8 +136,8 @@ const DEFS = {
   reportsPerPage:      { free: 25, std: 25, min: 10, max: 100, admin: false, text: "Reports shown on one page of the admin report queue" },
   auditRowsPerPage:    { free: 50, std: 50, min: 10, max: 200, admin: false, text: "Rows shown on one page of the admin audit log" },
   dbPoolMax:           { free: 5,   std: 10,   min: 2,  max: 20,   admin: false, text: "Database connections the app keeps open" },
-  // ---- Email budget (the provider's daily cap is the real limit) ----
-  emailDailyBudget:    { free: 250, std: 400,  min: 20, max: 5000, admin: false, text: "Emails the app will send per day (keep below the provider's cap)" },
+  // ---- Email budget (the provider's daily cap is the real limit; Mailjet free: 200 a day) ----
+  emailDailyBudget:    { free: 150, std: 400,  min: 20, max: 5000, admin: false, text: "Emails the app will send per day (keep below the provider's cap)" },
   emailReserve:        { free: 60,  std: 60,   min: 0,  max: 1000, admin: false, text: "Part of the budget kept for sign-in codes and security mail" },
   // ---- Housekeeping (garbage collection; strict on the free tier) ----
   orphanImageHours:    { free: 2,   std: 24,   min: 1,  max: 72,   admin: false, text: "Hours before a photo not attached to any recipe is deleted" },
@@ -198,8 +215,11 @@ export const ADMIN_SECTIONS = [
     keys: ["rateSearchPerMin", "rateSearchSitePerMin"] },
   { id: "signups", title: "Sign-ups and sign-in", affects: "New accounts for the whole site (each costs an email) and how long a member may skip the sign-in code on a trusted browser. Login attempts and lock-outs are not here: they are set on the server only.",
     keys: ["rateSignupSiteHour", "rateSignupSiteDay", "trustedBrowserDays"] },
-  { id: "visitors", title: "Signed-out visitors and data per address", affects: "People browsing without signing in, and how much data one address may use in a day.",
-    keys: ["anonPagesPerDay", "anonPagesPerAddressDay", "anonAwakeMinutesPerDay", "outMbPerAddressDay"] },
+  { id: "visitors", title: "Signed-out visitors and data per address", affects: "People browsing without signing in (their free preview), and how much data one address may use in a day.",
+    keys: ["previewPagesPerHour", "previewPagesPerDay", "previewPhotosPerHour", "previewSearchesPerHour", "previewMbPerDay",
+      "anonPagesPerDay", "anonPagesPerAddressDay", "anonAwakeMinutesPerDay", "outMbPerAddressDay"] },
+  { id: "browsing", title: "Members browsing", affects: "How many pages, photos, searches and how much data one signed-in member may use. Admins are not limited by the hourly and daily page counts.",
+    keys: ["memberPagesPerHour", "memberPagesPerDay", "memberPhotosPerHour", "memberSearchesPerHour", "memberMbPerDay"] },
   { id: "carry", title: "Monthly free plans: carry-over", affects: "How unused data and database time from quiet days is passed on to later days. Set the reset days to match the Render and Neon usage pages.",
     keys: ["renderResetDay", "neonResetDay", "carryMode", "carryMaxDays", "carrySpreadDays"] },
 ];

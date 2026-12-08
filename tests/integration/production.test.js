@@ -40,7 +40,11 @@ function productionEnv(extra = {}) {
 before(async () => {
   const port = await freePort();
   url = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ["index.js"], { env: productionEnv({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] });
+  // The signed-out preview (VL-01, VL-08) allows few pages and searches an hour. For this
+  // server they are raised to their highest allowed values so that the per-minute search
+  // limit is what PT-07 proves. The preview limits themselves are tested in visitors.test.js.
+  const roomy = { LIMIT_PREVIEW_PAGES_PER_HOUR: "60", LIMIT_PREVIEW_PAGES_PER_DAY: "300", LIMIT_PREVIEW_SEARCHES_PER_HOUR: "60" };
+  child = spawn(process.execPath, ["index.js"], { env: productionEnv({ PORT: String(port), ...roomy }), stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Production server didn't start")), 10_000);
     child.stdout.on("data", data => { if (/running at/.test(String(data))) { clearTimeout(timer); resolve(); } });
@@ -144,11 +148,14 @@ test("PT-06 production refuses to start without HTTPS, email or strong secrets (
 test("PT-07 searches are limited per address per minute, and a flood is logged once, not per request", async () => {
   const started = new Date();
   const allowed = config.limits.rateSearchPerMin;
+  // Each part uses its own visitor address (behind the proxy, TRUST_PROXY=1),
+  // because every signed-out page, refused or not, also counts against that
+  // address's free preview (VL-01), which a 30-search flood uses up.
+  const from = ip => ({ headers: { "X-Forwarded-For": ip } });
   const statuses = [];
-  for (let i = 0; i < allowed + 20; i++) statuses.push((await viaProxy(`/browse?q=soup${i}`, "https")).status);
+  for (let i = 0; i < allowed + 20; i++) statuses.push((await viaProxy(`/browse?q=soup${i}`, "https", from("198.51.100.7"))).status);
   assert.deepEqual(statuses.slice(0, allowed), Array(allowed).fill(200));
   assert.deepEqual(statuses.slice(allowed), Array(20).fill(429));
-  assert.equal((await viaProxy("/browse", "https")).status, 200, "browsing without a search still works");
   let logged = 0;
   for (let i = 0; i < 40 && logged === 0; i++) {
     await new Promise(r => setTimeout(r, 50));
@@ -158,4 +165,8 @@ test("PT-07 searches are limited per address per minute, and a flood is logged o
     ));
   }
   assert.equal(logged, 1, "20 refused requests, 1 log row");
+  // A second address uses up its searches for the minute, then browses.
+  for (let i = 0; i < allowed; i++) assert.equal((await viaProxy(`/browse?q=pie${i}`, "https", from("198.51.100.8"))).status, 200);
+  assert.equal((await viaProxy("/browse?q=one-more", "https", from("198.51.100.8"))).status, 429, "its searches are used up");
+  assert.equal((await viaProxy("/browse", "https", from("198.51.100.8"))).status, 200, "browsing without a search still works");
 });

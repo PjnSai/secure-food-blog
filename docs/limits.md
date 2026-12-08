@@ -14,7 +14,7 @@ admin-editable.
 Bases: NIST SP 800-63B-4, OWASP ASVS 5, OWASP API Security Top 10 2023 (API4
 unrestricted resource consumption, API6 sensitive business flows), NCSC
 guidance, and the free allowances: Neon 1 GB storage, 100 CU-hours and 5 GB
-transfer a month; Brevo 300 emails a day; Render 512 MB RAM and 0.1 CPU.
+transfer a month; Mailjet 200 emails a day; Render 512 MB RAM and 0.1 CPU.
 
 When a person reaches a limit they are told plainly and calmly what happened and
 when they can try again (a `Retry-After` header and a short message, keeping what
@@ -49,7 +49,7 @@ message, so they don't help an attacker.
 | `rateCodePer15Min` | Code-entry/resend attempts per 15 minutes per address | **8** | 20 | 5-30 | no | Slows 2FA code guessing from one address; per-code and per-account limits also apply. |
 | `rateSignupPerHour` | Sign-ups per hour per address | **3** | 10 | 1-10 | no | Each sign-up costs an email and a password hash on a 0.1 CPU server. |
 | `rateSignupPerDay` | Sign-ups per day per address | **5** | 20 | 1-50 | no | Stops one address creating a stock of accounts slowly. |
-| `rateSignupSiteHour` | Sign-ups per hour for the WHOLE site | **10** | 60 | 5-120 | yes | Each sign-up costs one of ~190 ordinary emails a day (Brevo 300, app budget 250, 60 reserved). |
+| `rateSignupSiteHour` | Sign-ups per hour for the WHOLE site | **10** | 60 | 5-120 | yes | Each sign-up costs one of ~90 ordinary emails a day (Mailjet 200, app budget 150, 60 reserved for sign-in codes). |
 | `rateSignupSiteDay` | Sign-ups per day for the WHOLE site (each one costs an email) | **60** | 300 | 10-1000 | yes | Keeps sign-ups inside the daily email budget so sign-in codes always get through. |
 | `rateResetPerHour` | Password-reset requests per hour per address | **5** | 10 | 2-10 | no | Reset emails cost the budget and can be used to flood an inbox. |
 | `rateWritePer10Min` | Posts/follows/reports etc. per 10 minutes per account | **20** | 60 | 10-60 | yes | Follows, comments, reports and deletes: 2 a minute is plenty for a person (API6). |
@@ -72,6 +72,7 @@ message, so they don't help an attacker.
 | `idleMinutesMember` | Minutes of inactivity before a member is signed out | **30** | 30 | 5-60 | no | OWASP session guidance: 15-30 minutes idle for low-risk apps. |
 | `idleMinutesAdmin` | Minutes of inactivity before an admin is signed out | **15** | 15 | 5-30 | no | Admins can do more, so a shorter idle limit (OWASP: high-value sessions 2-5 / 15 minutes). |
 | `absoluteHours` | Hours before every session ends, active or not | **8** | 8 | 1-12 | no | NIST SP 800-63B-4 reauthentication: a session ends after a working day even if active. |
+| `maxSessionsPerUser` | Signed-in sessions one account can hold at once (the oldest is signed out when a new one starts) | **10** | 20 | 3-50 | no | Each sign-in is a database row for up to 8 hours; 10 covers phone, laptop and a few browsers, and stops a script with stolen credentials filling the session table (OWASP ASVS 7.4, API4). |
 | `anonymousSessionMin` | Minutes a signed-out visitor's form session lasts | **60** | 60 | 10-120 | no | Signed-out sessions only hold a form token; short-lived so they don't pile up. |
 | `maxFailedLogins` | Wrong passwords before sign-in pauses | **5** | 5 | 3-10 | no | NCSC and NIST: throttle rather than lock permanently; 5 then a pause. |
 | `lockMinutes` | Minutes sign-in pauses after too many wrong passwords | **15** | 15 | 5-60 | no | Long enough to stop guessing, short enough not to lock the owner out for long. |
@@ -92,9 +93,21 @@ message, so they don't help an attacker.
 | `anonPagesPerDay` | Signed-out page views built from the database per day for the WHOLE site (cached pages are free) | **3000** | 30000 | 200-200000 | yes | 3,000 uncached signed-out views a day is about 60 MB of Neon transfer (inside the ~166 MB a day) and far above real use for a portfolio site; the rest get a calm 'busy today' page. |
 | `anonPagesPerAddressDay` | Signed-out page views built from the database per day for ONE address (stops one visitor using the whole site budget) | **150** | 1000 | 20-5000 | yes | One address can use at most 5% of the site's daily budget, so a single bot or person cannot make the page unavailable for everyone else (API4, API6). 150 pages is far above real browsing; the address then gets a friendly 'taking a break' page until midnight UTC. |
 | `anonAwakeMinutesPerDay` | Minutes of each day (in 5-minute slots) signed-out visitors may keep the database awake | **240** | 1440 | 30-1440 | yes | 4 hours a day is 30% of Neon's ~400 awake hours a month, leaving the rest for members, sign-in, photos and admin; counts 5-minute slots, which is what compute hours really measure. |
+| `previewPagesPerHour` | Pages a signed-out address may view per hour (then 'create a free account') | **10** | 60 | 5-60 | yes | A signed-out visitor can look round (a few browse pages and recipes) but can't read the site page by page; after 10 an hour they are asked to create a free account (OWASP API6, automated threats OAT-011 scraping). |
+| `previewPagesPerDay` | Pages a signed-out address may view per 24 hours | **20** | 200 | 10-300 | yes | Caps a whole day of signed-out browsing from one address at two hours' worth, so a slow scraper gets at most 20 pages a day. |
+| `previewPhotosPerHour` | Photos sent to a signed-out address per hour (a browse page has 12 thumbnails; then placeholders) | **80** | 600 | 30-600 | yes | A browse page has 12 thumbnails: 80 covers six browse pages an hour (more than the 10-page preview needs), while stopping photo-only scraping. Revalidations (304) are free. |
+| `previewSearchesPerHour` | Searches a signed-out address may run per hour | **5** | 60 | 3-60 | yes | Searching scans every recipe; signed-out visitors get a few tries, members get six times more. |
+| `previewMbPerDay` | Data sent to a signed-out address per day, in MB (then photos become placeholders) | **2** | 25 | 1-25 | yes | About 20 pages with thumbnails and a few full photos; ten such addresses use 20 of the 60 MB signed-out share. |
+| `memberPagesPerMin` | Pages one member may open per minute | **60** | 120 | 20-300 | no | One page a second is faster than anyone reads; stops a script with a stolen or throwaway account (API4). |
+| `memberPagesPerHour` | Pages one member may open per hour (admins are not limited) | **300** | 1000 | 60-3000 | yes | Five pages a minute for a whole hour; a real person rarely gets close. Admins are exempt. |
+| `memberPagesPerDay` | Pages one member may open per 24 hours (admins are not limited) | **1000** | 5000 | 200-10000 | yes | A thousand pages is a very heavy day of real use, but stops one account scraping the site daily. |
+| `memberPhotosPerHour` | Photos sent to one member per hour (then placeholders) | **600** | 3000 | 100-5000 | yes | Fifty browse pages of thumbnails an hour; then placeholders, pages still work. |
+| `memberSearchesPerHour` | Searches one member may run per hour | **60** | 300 | 10-600 | yes | One search a minute for a whole hour, on top of the per-minute limits. |
+| `memberMbPerDay` | Data sent to one member per day, in MB (then photos become placeholders) | **8** | 100 | 2-100 | yes | Several heavy visits; 16 members at this cap fill the members' share, so one account can't use the day (API4). |
+| `usageNoticePct` | Share of a browsing allowance (%) after which a small notice says how much is left | **80** | 80 | 50-95 | no | People are told how much is left before they reach a limit, not only when they hit it. |
 | `outMbPerDay` | Data the site sends to visitors per day, whole site, in MB (Render Hobby: 5 GB a month) | **150** | 30000 | 20-100000 | no | Render Hobby includes 5 GB of outbound data a month and suspends the site for the rest of the month when it runs out (no payment method). 150 MB x 31 days = 4.65 GB, so the worst case is a paused day, never a lost month (API4). |
 | `outMbPerAddressDay` | Data the site sends to one address per day, in MB (then its photos become placeholders; at twice this the address is paused) | **25** | 1000 | 2-5000 | yes | A real visit is a few MB (pages, styles, photos, mostly cached by the browser); 25 MB stops one address using a sixth of the day (API4, NCSC DoS guidance). |
-| `outSignedOutPct` | Share of the daily data budget visitors without a session may use (the rest is kept for members), % | **80** | 100 | 20-100 | no | Visitors with no session can use 80% of the day; the last 20% is kept so members can still sign in and use the site during a scraping run. |
+| `outSignedOutPct` | Share of the daily data budget signed-out visitors may use (the rest is kept for members), % | **40** | 100 | 20-100 | no | Signed-out visitors can use 40% of the day's data; the other 60% is kept for members, so a scraping run or a burst of new visitors can't lock real members out. Only a cookie with a valid signature counts as a session. |
 | `renderResetDay` | Day of the month Render's data allowance resets (see its usage page) | **1** | 1 | 1-28 | yes | Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page. |
 | `neonResetDay` | Day of the month Neon's compute and data allowances reset (see its usage page) | **1** | 1 | 1-28 | yes | As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page. |
 | `carryMode` | Carry-over of unused monthly allowance: 0 = off (same share every day), 1 = weekly spread, 2 = pot (any later day may draw on it), 3 = each week's leftover spread over the rest of the month | **1** | 1 | 0-3 | yes | Lets the owner choose how saved-up allowance is used: spread over the next week (the default), a pot any day can draw on (best for one planned busy day), spread over the rest of the month (smoothest), or off. |
@@ -115,7 +128,7 @@ message, so they don't help an attacker.
 | `reportsPerPage` | Reports shown on one page of the admin report queue | **25** | 25 | 10-100 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
 | `auditRowsPerPage` | Rows shown on one page of the admin audit log | **50** | 50 | 10-200 | no | OWASP API4 (unrestricted resource consumption): a capped page size keeps one request cheap. |
 | `dbPoolMax` | Database connections the app keeps open | **5** | 10 | 2-20 | no | Neon free allows a limited number of connections; 5 is enough for one small server. |
-| `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **250** | 400 | 20-5000 | no | Brevo free sends 300 a day, Mailjet 200: set it below your provider's cap (LIMIT_EMAIL_DAILY_BUDGET=150 with Mailjet). |
+| `emailDailyBudget` | Emails the app will send per day (keep below the provider's cap) | **150** | 400 | 20-5000 | no | Mailjet free sends 200 a day (Brevo 300): 150 keeps a margin for retries and mail sent outside the app. Set LIMIT_EMAIL_DAILY_BUDGET for another provider. |
 | `emailReserve` | Part of the budget kept for sign-in codes and security mail | **60** | 60 | 0-1000 | no | 60 kept for sign-in codes and security mail so bots can't stop people signing in. |
 | `orphanImageHours` | Hours before a photo not attached to any recipe is deleted | **2** | 24 | 1-72 | no | A photo not attached within 2 hours belongs to a failed or abandoned save; photos are the largest rows (UK GDPR data minimisation). |
 | `unconfirmedDays` | Days before a sign-up whose email was never confirmed is deleted (links last 24 hours) | **2** | 7 | 2-30 | no | Confirmation links last 24 hours; an unconfirmed sign-up is removed a day after its last link died, so bots can't fill the users table and nobody holds an email they don't own. |
@@ -165,7 +178,7 @@ one on the admin dashboard.
 | Neon compute | 100 CU-hours (400 h at 0.25 CU) | 12 hours (`dbAwakeMinutesPerDay`) | Yes |
 | Neon data transfer | 5 GB | 120 MB of photo reads (`photoDbMbPerDay`) | Yes |
 | Neon storage | 1 GB in total | warn at 80%, pause growth at 90% | Not daily |
-| Email provider | Brevo 300 a day / Mailjet 200 a day | 250 (`emailDailyBudget`) | No: the cap is daily |
+| Email provider (Mailjet) | 200 a day | 150 (`emailDailyBudget`) | No: the cap is daily |
 | Render running time | 750 hours | always on fits (744 h) | Nothing to limit |
 
 **Carry-over (monthly plans only).** Chosen on the admin Settings page
@@ -198,6 +211,6 @@ use 250 MB. Week 1 uses 600 of its 1,050 MB, so each day of week 2 gets
 | Used today | What happens |
 |---|---|
 | 70% | Admins are emailed (once a day) |
-| 80% of data | Visitors without a session are refused (sign-in stays open) |
+| 40% of data | Signed-out visitors are refused (sign-in stays open) |
 | 90% | Only admins can use the site; members see "Resting until midnight" |
 | 100% | Everything that needs the budget pauses until midnight UTC |

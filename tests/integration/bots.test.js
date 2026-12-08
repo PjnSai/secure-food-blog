@@ -15,6 +15,8 @@ import { clearPageCache, pageCacheSize } from "../../middleware/pageCache.js";
 import { resetAnonymousBudget, anonymousBudgetStats } from "../../utils/anonymousBudget.js";
 import { resetAuditCap } from "../../utils/audit.js";
 
+import { resetVisitors } from "../../utils/visitors.js";
+
 process.env.RATE_LIMIT = ""; // limits on for this whole file (it runs in its own process)
 
 let server;
@@ -22,6 +24,7 @@ before(async () => { server = await startServer(); });
 after(async () => { await server?.close(); await db.end(); });
 const savedLimits = { ...config.limits };
 beforeEach(async () => {
+  resetVisitors(); // browsing allowances start at zero too (they have their own tests in visitors.test.js)
   await resetDb();
   for (const middleware of Object.values(limits)) middleware.limiter.hits.clear();
   resetAnonymousBudget(); clearPageCache(); resetAuditCap();

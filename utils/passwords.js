@@ -168,6 +168,7 @@ export function passwordProblem(password, { email = "", firstName = "", lastName
 // Have I Been Pwned "range" API with k-anonymity: only the first 5
 // characters of the password's SHA-1 hash leave the server, never the
 // password. Fails closed: if the check can't run, the password is refused.
+const MAX_PWNED_RESPONSE = 1024 * 1024;
 export async function isPwned(password, { enabled = true, fetchImpl = fetch } = {}) {
   if (!enabled) return false;
   const sha1 = crypto.createHash("sha1").update(normalise(password), "utf8").digest("hex").toUpperCase();
@@ -182,6 +183,9 @@ export async function isPwned(password, { enabled = true, fetchImpl = fetch } = 
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     body = await response.text();
+    // A real answer is about 40 KB. Anything far bigger isn't trusted or
+    // scanned (OWASP API10: treat a third-party API's data as untrusted).
+    if (body.length > MAX_PWNED_RESPONSE) throw new Error("answer too large");
   } catch (err) {
     console.error("Breached-password check unavailable:", err.message);
     const error = new Error("We could not check your password right now. Please try again in a minute.");

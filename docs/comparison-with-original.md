@@ -10,9 +10,9 @@ page lists what changed, why, and where to find it.
 | Runtime dependencies | 14 (incl. deprecated `csurf`, compiled `bcrypt`, `axios`, `helmet`, `slugify`, `body-parser`, `nodemon`) | 8, no compiled add-ons, `npm audit`: 0 vulnerabilities |
 | Third-party browser code | Bootstrap JS/CSS, Ionicons (`@latest`), Google Fonts, Material Symbols, no SRI | None |
 | Security code written in the project | Validation, sanitising, session checks | Also CSRF, rate limiting, security headers, password hashing, TOTP, recovery codes, trusted browsers, encryption helpers, upload checks |
-| Automated tests | 39 unit tests (one file) | 321: unit, functional (every feature), security (each attack over HTTP), free-tier quota and production-mode tests, validated by 91 deliberate-break checks (two are second layers that cannot fail on their own, by design) ([test-validation.md](testing/test-validation.md)) |
+| Automated tests | 39 unit tests (one file) | 390: unit, functional (every feature), security (each attack over HTTP), free-tier quota, browsing-allowance, API Top 10 and production-mode tests, validated by deliberate-break checks (N1-N73 and the M series; the second-layer cases cannot fail on their own, by design) ([test-validation.md](testing/test-validation.md), [test-catalogue.md](testing/test-catalogue.md)) |
 | Roles | Members only | Members and admins, two-admin rule, audit log |
-| Hosting limits | Localhost only, none | Daily budgets for data sent and database time that keep a month inside Render's and Neon's free plans, database size guard, strict hourly garbage collection, calm "back at midnight" pages |
+| Hosting limits | Localhost only, none | 124 limits in one file; daily budgets for data sent and database time that keep a month inside Render's and Neon's free plans (with carry-over), per-account storage caps sized for 200 full accounts, a signed-out preview (15 pages an hour, 30 a day) and member browsing allowances, database size guard, strict hourly garbage collection, calm "back at midnight" pages |
 
 ## The five required vulnerabilities
 

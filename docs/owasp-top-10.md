@@ -35,3 +35,22 @@ MT = manual).
 | A10 | Server-Side Request Forgery | No user-supplied URL is ever fetched by the server. Video links are reduced to an id; the only outbound request is to a fixed address (`api.pwnedpasswords.com`) with a 5-character hash prefix. |
 
 Other attacks outside the Top 10 (host header injection, downgrade, race conditions, parameter pollution, ReDoS and more) are covered in [security.md](security.md#other-attacks-considered).
+
+## OWASP API Security Top 10:2023
+
+The site is a server-rendered web app rather than a JSON API, but every route
+is an HTTP endpoint that a script can call directly, so the API list applies too.
+
+| ID | Risk | How it is handled here | Tests |
+|---|---|---|---|
+| API1 | Broken Object Level Authorization | Every change to a recipe, comment, saved recipe or account is checked inside the SQL statement itself (`WHERE ... AND user_id = $me`), not only in the route; ids are random UUIDs checked before any query; hidden, blocked and missing items all give the same 404 | ST-21, ST-28, FT-12, AP-02 |
+| API2 | Broken Authentication | Second factor on every sign-in; enumeration-safe messages and timing; per-address and per-account limits on passwords and codes; codes and reset links stored only as hashes, single use, short-lived; session regenerated at sign-in, bound to the browser, ended on password change | ST-03-14, RT-01-02, FT-01-06 |
+| API3 | Broken Object Property Level Authorization | Forms are read field by field into a fixed shape (`validateRecipe`, `validateComment`); a role, owner, status or hidden flag can never come from a form; pages show only the fields chosen for them (no email, no internal flags on public pages) | AP-01, AP-02, AP-03 |
+| API4 | Unrestricted Resource Consumption | 124 limits in one file (`utils/limitConfig.js`, `docs/limits.md`): rate limits on every route that changes something, per-account totals, signed-out preview and member browsing allowances, page sizes and page depth, upload and form sizes, request timeouts, hashing queue, daily data and database-time budgets sized from the free plans, database size guard | RT-*, QT-*, VL-*, LC-20-24 |
+| API5 | Broken Function Level Authorization | The whole `/admin` area sits behind `requireAdmin`; admin SQL re-checks the role; major admin actions need a second admin; no hidden admin endpoints (route table checked by RT-11/RT-12) | ST-22, ST-23, FT-22 |
+| API6 | Unrestricted Access to Sensitive Business Flows | Sign-up (per address, per site, per email address, daily email budget), comments, saves, follows, reports and photo saves all have hourly and daily caps per account; signed-out visitors get a short preview then are asked to sign up; scrapers that name themselves are refused | RT-03-09, VL-01-04, BT-* |
+| API7 | Server Side Request Forgery | The server never fetches a URL a user typed. The only outbound calls go to fixed addresses (the breached-password service with a 5-character hash prefix, and the email provider) | UT (passwords) |
+| API8 | Security Misconfiguration | Strict headers and CSP, production start-up refuses weak or missing secrets and plain-HTTP settings, generic errors, no directory listing, only needed HTTP methods, admins warned if `TRUST_PROXY` looks wrong | ST-01, PT-01-06, VU-09 |
+| API9 | Improper Inventory Management | One app, one version, no old endpoints left running; tests read the route table so a new route without a limit, or a limit not attached, fails CI; docs generated from the code | RT-11-12, DC-01 |
+| API10 | Unsafe Consumption of APIs | Third-party answers are untrusted: timeouts on every call (5 s, 10 s), answer size capped, failures fail closed (a password that can't be checked is refused; an email that can't be sent is reported, never shown as sent); API keys only in environment variables, never logged | passwords.test.js, mailer.test.js |
+

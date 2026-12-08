@@ -2,6 +2,7 @@
 import { findById, displayName } from "../db/users.js";
 import { audit } from "../utils/audit.js";
 import { config } from "../config.js";
+import { db } from "../db/pool.js";
 
 // Inactivity limits: shorter for admins because their accounts can do more.
 // Values come from utils/limitConfig.js (idleMinutesMember, idleMinutesAdmin, absoluteHours).
@@ -114,7 +115,19 @@ export function startSession(req, user) {
       req.session.userAgent = req.get("User-Agent") ?? "";
       req.session.createdAt = Date.now();
       req.session.lastSeen = Date.now();
-      req.session.save(saveErr => (saveErr ? reject(saveErr) : resolve()));
+      req.session.save(saveErr => {
+        if (saveErr) return reject(saveErr);
+        // At most maxSessionsPerUser signed-in sessions per account: the
+        // oldest are signed out, so a script holding someone's password and
+        // code can't fill the session table, and the account page's
+        // "signed in elsewhere" list stays short.
+        return db.query(
+          `DELETE FROM "session" WHERE sid IN (
+             SELECT sid FROM "session" WHERE sess->>'userId' = $1 AND sid <> $2
+             ORDER BY expire DESC OFFSET $3)`,
+          [user.user_id, req.sessionID, Math.max(0, config.limits.maxSessionsPerUser - 1)],
+        ).then(() => resolve(), reject);
+      });
     });
   });
 }

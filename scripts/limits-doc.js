@@ -10,7 +10,7 @@ const std = resolveLimits({ DEPLOY_PROFILE: "standard" }).values;
 // Bases: NIST SP 800-63B-4 (authentication), OWASP ASVS 5 and API Security
 // Top 10 2023 (API4 resource consumption, API6 business flows), NCSC
 // (password and denial-of-service guidance), and the free-tier allowances:
-// Neon 1 GB storage / 100 CU-hours / 5 GB transfer a month, Brevo 300 emails a
+// Neon 1 GB storage / 100 CU-hours / 5 GB transfer a month, Mailjet 200 emails a
 // day, Render 512 MB RAM / 0.1 CPU / 5 GB outbound data a month (Hobby).
 const WHY = {
   dailyRecipes: "A keen cook posts one or two a day; 5 stops one account flooding the site (API6). Each recipe can carry 4 photos of database storage.",
@@ -38,7 +38,7 @@ const WHY = {
   rateCodePer15Min: "Slows 2FA code guessing from one address; per-code and per-account limits also apply.",
   rateSignupPerHour: "Each sign-up costs an email and a password hash on a 0.1 CPU server.",
   rateSignupPerDay: "Stops one address creating a stock of accounts slowly.",
-  rateSignupSiteHour: "Each sign-up costs one of ~190 ordinary emails a day (Brevo 300, app budget 250, 60 reserved).",
+  rateSignupSiteHour: "Each sign-up costs one of ~90 ordinary emails a day (Mailjet 200, app budget 150, 60 reserved for sign-in codes).",
   rateSignupSiteDay: "Keeps sign-ups inside the daily email budget so sign-in codes always get through.",
   rateResetPerHour: "Reset emails cost the budget and can be used to flood an inbox.",
   rateWritePer10Min: "Follows, comments, reports and deletes: 2 a minute is plenty for a person (API6).",
@@ -93,7 +93,7 @@ const WHY = {
   dbPoolMax: "Neon free allows a limited number of connections; 5 is enough for one small server.",
   outMbPerDay: "Render Hobby includes 5 GB of outbound data a month and suspends the site for the rest of the month when it runs out (no payment method). 150 MB x 31 days = 4.65 GB, so the worst case is a paused day, never a lost month (API4).",
   outMbPerAddressDay: "A real visit is a few MB (pages, styles, photos, mostly cached by the browser); 25 MB stops one address using a sixth of the day (API4, NCSC DoS guidance).",
-  outSignedOutPct: "Visitors with no session can use 80% of the day; the last 20% is kept so members can still sign in and use the site during a scraping run.",
+  outSignedOutPct: "Signed-out visitors can use 40% of the day's data; the other 60% is kept for members, so a scraping run or a burst of new visitors can't lock real members out. Only a cookie with a valid signature counts as a session.",
   dbAwakeMinutesPerDay: "Neon free: 100 CU-hours a month = 400 hours at 0.25 CU, about 12.9 hours a day. 12 hours (counted pessimistically) keeps a month under the cap, so the database is never suspended mid-month (API4).",
   dbSizeMb: "Neon free allows 1 GB per project; inserts fail once it is full.",
   dbWarnPct: "Admins get a day's notice to clear space before anything pauses.",
@@ -104,7 +104,20 @@ const WHY = {
   closedRequestDays: "Decided two-admin requests are kept 90 days; the audit log keeps the record after that.",
   deletionGraceDays: "UK GDPR Article 12(3)/17: erasure without undue delay and within one month; 30 days lets a member change their mind and admins act first. Admins are never removed automatically.",
   counterKeepDays: "Only today's counters are used; 3 days kept for checking a spike, then removed. The monthly budgets' rows (data, database time, photo reads) are kept 40 days for carry-over.",
-  emailDailyBudget: "Brevo free sends 300 a day, Mailjet 200: set it below your provider's cap (LIMIT_EMAIL_DAILY_BUDGET=150 with Mailjet).",
+  emailDailyBudget: "Mailjet free sends 200 a day (Brevo 300): 150 keeps a margin for retries and mail sent outside the app. Set LIMIT_EMAIL_DAILY_BUDGET for another provider.",
+  previewPagesPerHour: "A signed-out visitor can look round (a few browse pages and recipes) but can't read the site page by page; after 10 an hour they are asked to create a free account (OWASP API6, automated threats OAT-011 scraping).",
+  previewPagesPerDay: "Caps a whole day of signed-out browsing from one address at two hours' worth, so a slow scraper gets at most 20 pages a day.",
+  previewPhotosPerHour: "A browse page has 12 thumbnails: 80 covers six browse pages an hour (more than the 10-page preview needs), while stopping photo-only scraping. Revalidations (304) are free.",
+  previewSearchesPerHour: "Searching scans every recipe; signed-out visitors get a few tries, members get six times more.",
+  previewMbPerDay: "About 20 pages with thumbnails and a few full photos; ten such addresses use 20 of the 60 MB signed-out share.",
+  memberPagesPerMin: "One page a second is faster than anyone reads; stops a script with a stolen or throwaway account (API4).",
+  memberPagesPerHour: "Five pages a minute for a whole hour; a real person rarely gets close. Admins are exempt.",
+  memberPagesPerDay: "A thousand pages is a very heavy day of real use, but stops one account scraping the site daily.",
+  memberPhotosPerHour: "Fifty browse pages of thumbnails an hour; then placeholders, pages still work.",
+  memberSearchesPerHour: "One search a minute for a whole hour, on top of the per-minute limits.",
+  memberMbPerDay: "Several heavy visits; 16 members at this cap fill the members' share, so one account can't use the day (API4).",
+  maxSessionsPerUser: "Each sign-in is a database row for up to 8 hours; 10 covers phone, laptop and a few browsers, and stops a script with stolen credentials filling the session table (OWASP ASVS 7.4, API4).",
+  usageNoticePct: "People are told how much is left before they reach a limit, not only when they hit it.",
   renderResetDay: "Carry-over must restart on the day Render resets your monthly data, or saved-up days could overlap Render's next month. Copy it from Render's usage page.",
   neonResetDay: "As above for Neon's compute hours and data transfer. Copy it from the Neon project's usage page.",
   carryMaxDays: "Unused days of a monthly allowance carry over, but one day may use at most this many daily shares, so a bad day can't spend a week's savings.",
@@ -154,7 +167,7 @@ admin-editable.
 Bases: NIST SP 800-63B-4, OWASP ASVS 5, OWASP API Security Top 10 2023 (API4
 unrestricted resource consumption, API6 sensitive business flows), NCSC
 guidance, and the free allowances: Neon 1 GB storage, 100 CU-hours and 5 GB
-transfer a month; Brevo 300 emails a day; Render 512 MB RAM and 0.1 CPU.
+transfer a month; Mailjet 200 emails a day; Render 512 MB RAM and 0.1 CPU.
 
 When a person reaches a limit they are told plainly and calmly what happened and
 when they can try again (a \`Retry-After\` header and a short message, keeping what
@@ -195,7 +208,7 @@ one on the admin dashboard.
 | Neon compute | 100 CU-hours (400 h at 0.25 CU) | ${v.dbAwakeMinutesPerDay / 60} hours (\`dbAwakeMinutesPerDay\`) | Yes |
 | Neon data transfer | 5 GB | ${v.photoDbMbPerDay} MB of photo reads (\`photoDbMbPerDay\`) | Yes |
 | Neon storage | 1 GB in total | warn at ${v.dbWarnPct}%, pause growth at ${v.dbFullPct}% | Not daily |
-| Email provider | Brevo 300 a day / Mailjet 200 a day | ${v.emailDailyBudget} (\`emailDailyBudget\`) | No: the cap is daily |
+| Email provider (Mailjet) | 200 a day | ${v.emailDailyBudget} (\`emailDailyBudget\`) | No: the cap is daily |
 | Render running time | 750 hours | always on fits (744 h) | Nothing to limit |
 
 **Carry-over (monthly plans only).** Chosen on the admin Settings page
@@ -228,7 +241,7 @@ use 250 MB. Week 1 uses 600 of its 1,050 MB, so each day of week 2 gets
 | Used today | What happens |
 |---|---|
 | ${v.budgetWarnPct}% | Admins are emailed (once a day) |
-| ${v.outSignedOutPct}% of data | Visitors without a session are refused (sign-in stays open) |
+| ${v.outSignedOutPct}% of data | Signed-out visitors are refused (sign-in stays open) |
 | ${v.budgetMembersPct}% | Only admins can use the site; members see "Resting until midnight" |
 | 100% | Everything that needs the budget pauses until midnight UTC |
 `;

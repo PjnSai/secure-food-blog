@@ -1,7 +1,7 @@
 # Secure Food Blog
 
 A free recipe-sharing community built with Node.js, Express, EJS and PostgreSQL,
-designed around security and built to run on free hosting (Render, Neon, Brevo)
+designed around security and built to run on free hosting (Render, Neon, Mailjet)
 without a payment card.
 
 It began as a group project for the University of East Anglia module CMP-6045B
@@ -14,7 +14,7 @@ history after it shows how it was hardened for public use.
 
 | Area | Assessment version | Production version |
 |---|---|---|
-| Hosting | Localhost only | Render + Neon + Brevo free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
+| Hosting | Localhost only | Render + Neon + Mailjet free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
 | Abuse controls | None | 94 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
 | Sign-in | Password + email code | Also authenticator apps, recovery codes, trusted browsers, NIST/NCSC password rules, breached-password check, per-account lock-outs |
 | Free-tier resilience | n/a | Daily budgets for data sent (Render 5 GB a month) and database time (Neon 100 CU-hours), kept across restarts; database size guard; photo cache and transfer budget; strict hourly garbage collection; calm "back at midnight" pages instead of a suspended month |
@@ -55,7 +55,7 @@ Full comparison: [`docs/comparison-with-original.md`](docs/comparison-with-origi
 | Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Denial of service / brute force / spam | Hand-written rate limiter (per IP or IPv6 network, per account, per email address); daily limits per account; every list paged; request, upload, image-size and memory limits; database and slow-request timeouts ([full list](docs/security.md#limits-and-abuse-controls)) |
-| Bots and scrapers using up free quotas | `robots.txt` disallows everything and every response says `noindex`; crawlers that name themselves (AI and SEO scrapers) get a plain 403 before any database work; signed-out pages are served from a memory cache (so the database can sleep); a daily budget of database-built signed-out pages and database-awake time, after which signed-out visitors see a calm "busy today" page while members, sign-in and cached pages carry on ([details](docs/security.md#bots-and-signed-out-traffic)) |
+| Bots and scrapers using up free quotas | `robots.txt` disallows everything and every response says `noindex`; crawlers that name themselves (AI and SEO scrapers) get a plain 403 before any database work; signed-out pages are served from a memory cache (so the database can sleep); a daily budget of database-built signed-out pages and database-awake time, after which signed-out visitors see a calm "busy today" page while members, sign-in and cached pages carry on. Signed-out visitors get a free preview counted by address (10 pages an hour, 20 a day, then "create a free account or sign in"), members have their own allowances by account, and a small notice says how much is left ([details](docs/security.md#bots-and-signed-out-traffic), [numbers](docs/limits.md)) |
 | Malicious uploads | Files checked by content, held in memory until the CSRF check passes, stored in the database under random names, photo metadata removed, served sandboxed |
 | Stolen database | Passwords: scrypt with salt and pepper. Names, emails and 2FA secrets: AES-256-GCM. Email lookups: keyed blind index |
 | Admin misuse | Least-privilege roles, two-admin approval for admin changes, password re-entry, audit log the app can't edit |
@@ -199,7 +199,7 @@ database) is up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for th
 
 ### Limits for free hosting
 
-The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Brevo). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `010_saved_recipes_and_activity.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Mailjet). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `010_saved_recipes_and_activity.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
 
 ### Sleeping and waking
 

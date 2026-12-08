@@ -1,5 +1,5 @@
 // Rough capacity estimate: how many people the app can serve on the free
-// tiers (Render web service + Neon Postgres + Brevo email) with the limits
+// tiers (Render web service + Neon Postgres + Mailjet email) with the limits
 // currently in force.
 //
 //   npm run capacity                          (free-tier profile)
@@ -34,16 +34,18 @@ const A = {
   pageCpuMs: num("CAP_PAGE_CPU_MS", 45),   // CPU time of one page on the host (3-5 ms on a full core, x10)
   secondsPerPage: num("CAP_SECONDS_PER_PAGE", 20), // a person browsing opens a page about every 20 s
   outboundMbMonth: num("CAP_OUT_MB", 5 * 1024), // Render Hobby: 5 GB outbound a month
-  firstVisitMb: num("CAP_FIRST_VISIT_MB", 3),   // new visitor: ~40 KB of pages, 21 KB CSS/JS, 96 KB home photo, ~12 recipe photos at ~250 KB
-  repeatVisitMb: num("CAP_REPEAT_VISIT_MB", 0.75), // returning visitor: browser keeps photos 7 days, CSS/JS 1 day
+  firstVisitMb: num("CAP_FIRST_VISIT_MB", 1),   // new visitor: ~5 pages at ~30 KB, 21 KB CSS/JS, ~36 card thumbnails at ~10 KB, ~4 recipe photos at ~90 KB
+  repeatVisitMb: num("CAP_REPEAT_VISIT_MB", 0.3), // returning visitor: browser keeps photos 7 days, CSS/JS 1 day
   photoKb: num("CAP_PHOTO_KB", 85),        // a photo after the browser shrinks it (1000 px, under 90 KB)
 };
 // ---- Per-person footprint in the database (bytes).
 const TYPICAL = { recipes: 3, comments: 20, follows: 10 };
-const WORST = { recipes: L.maxRecipesPerUser, comments: L.dailyComments * 365, follows: L.maxFollowing };
+// Worst case: every per-account cap full, every recipe and comment at its
+// largest allowed size (24,000 and 1,000 bytes of text, plus row overhead).
+const WORST = { recipes: L.maxRecipesPerUser, comments: L.maxCommentsPerUser, follows: L.maxFollowing, recipeBytes: 24_000 * 1.3, commentBytes: 1_000 * 1.3 };
 const BYTES = { user: 2500, recipe: 3500, comment: 450, follow: 120, session: 800, auditPerDay: 4 * 350 };
-const dbPerPerson = ({ recipes, comments, follows }) =>
-  BYTES.user + recipes * BYTES.recipe + comments * BYTES.comment + follows * BYTES.follow + BYTES.session
+const dbPerPerson = ({ recipes, comments, follows, recipeBytes = BYTES.recipe, commentBytes = BYTES.comment }) =>
+  BYTES.user + recipes * recipeBytes + comments * commentBytes + follows * BYTES.follow + BYTES.session
   + BYTES.auditPerDay * L.auditKeepDays * 0.3; // audit rows exist only while kept; most people create few
 const mb = b => b / 1024 / 1024;
 
@@ -88,6 +90,17 @@ const pagesPerSec = 1000 / A.pageCpuMs;
 row("People browsing at the same moment (CPU)", fmt(pagesPerSec * A.secondsPerPage * 0.5), fmt(pagesPerSec * A.secondsPerPage),
   `~${pagesPerSec.toFixed(0)} pages a second at 0.1 CPU, one page per person every ${A.secondsPerPage} s; typical keeps the CPU half free so pages stay quick`);
 row("Database connections at once", String(L.dbPoolMax), String(L.dbPoolMax), "queries take a few ms, so 5 serve the CPU's whole page rate; more requests wait briefly in the pool");
+
+// 3d. Browsing allowances (utils/visitors.js): how many people can use
+// their WHOLE allowance in one day before the day's data runs out.
+const signedOutShare = outDay * L.outSignedOutPct / 100;
+row("Signed-out addresses using their whole preview a day", fmt(signedOutShare / Math.min(L.previewMbPerDay, A.firstVisitMb * 2)), fmt(signedOutShare / L.previewMbPerDay),
+  `signed-out share ${signedOutShare.toFixed(0)} MB (${L.outSignedOutPct}%); preview ${L.previewPagesPerHour} pages an hour, ${L.previewPagesPerDay} a day, at most ${L.previewMbPerDay} MB`);
+const membersShare = outDay * L.budgetMembersPct / 100;
+row("Members using their whole data allowance a day", fmt(membersShare / (A.repeatVisitMb * 4)), fmt(membersShare / L.memberMbPerDay),
+  `${membersShare.toFixed(0)} MB before the admins-only stage; typical member ~${(A.repeatVisitMb * 4).toFixed(1)} MB a day, worst ${L.memberMbPerDay} MB (then photo placeholders)`);
+row("Members clicking as fast as allowed, at once (CPU)", fmt(pagesPerSec / (L.memberPagesPerMin / 60)), fmt(pagesPerSec / (L.memberPagesPerMin / 60)),
+  `${L.memberPagesPerMin} pages a minute each is the most one account can ask for; real people open far fewer (see the CPU row above)`);
 
 // 4. Memory -> bursts
 const hashPeak = L.hashConcurrency * A.hashMb;

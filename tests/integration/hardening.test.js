@@ -4,6 +4,7 @@
 // written to the database.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { resetVisitors } from "../../utils/visitors.js";
 import {
   db, startServer, resetDb, createUser, createRecipe, Client, waitForMail, linkIn, pathOf, nextCode, textOnly,
 } from "./helpers.js";
@@ -18,6 +19,7 @@ let server;
 before(async () => { server = await startServer(); });
 after(async () => { await server?.close(); await db.end(); });
 beforeEach(async () => {
+  resetVisitors(); // browsing allowances start at zero too (they have their own tests in visitors.test.js)
   await resetDb();
   for (const key of ["uploadsOpen", "searchOpen", "dailyRecipeEdits"]) await clearSetting(key);
   resetPhotoBudget();

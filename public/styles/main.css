@@ -95,6 +95,7 @@ p { margin: 0 0 12px; }
 .alert-warning { background: var(--warn-bg); color: var(--warn); border-color: #f2dda3; }
 .alert-error { background: var(--err-bg); color: var(--err); border-color: #f5c3cc; }
 .alert-info { background: var(--info-bg); color: var(--info); border-color: #c7dbf3; }
+.visitor-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--info-bg); color: var(--info); font-size: 0.9rem; }
 
 /* ---------- buttons & forms ---------- */
 .btn {

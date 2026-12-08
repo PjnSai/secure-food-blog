@@ -78,6 +78,12 @@ test("breach check fails closed when the service is down", async () => {
   await assert.rejects(isPwned("anything", { fetchImpl: async () => { throw new Error("offline"); } }), /try again/);
 });
 
+test("breach check fails closed on an oversized answer instead of scanning it (untrusted third-party data)", async () => {
+  const sha1 = crypto.createHash("sha1").update("anything").digest("hex").toUpperCase();
+  const huge = `${"0".repeat(35)}:0\r\n`.repeat(30_000) + `${sha1.slice(5)}:1`;
+  await assert.rejects(isPwned("anything", { fetchImpl: fakeFetch(huge) }), /try again/);
+});
+
 test("hashes made with older settings are flagged for upgrade", async () => {
   assert.equal(needsRehash(await hashPassword("purple tomato river cloud", pepper)), false);
   assert.equal(needsRehash("scrypt$16384$8$1$c2FsdA==$aGFzaA=="), true);

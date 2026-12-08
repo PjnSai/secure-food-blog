@@ -165,6 +165,40 @@ Every change was caught by at least one test.
 | N47 | Rate-limited photos answer with text (a broken image) instead of the placeholder | RT-09 |
 | N48 | The Cloudflare origin check lets any request through | OC-01 |
 
+
+## Checks added in the browsing-allowance audit (5 December)
+
+Each change below was made to a copy of the code, the listed tests were run and failed, and the change was undone. All 25 were caught.
+
+| # | Protection removed or broken | Caught by |
+|---|---|---|
+| N49 | Signed-out pages are no longer counted against the preview (previewGate removed) | VL-01, VL-02, VL-03, VL-04, VL-11 |
+| N50 | Any session cookie, even a made-up one, unlocks the members' data share | VL-10 |
+| N51 | A signed-out session is not checked again once loaded, near the end of the day's data | VL-10 |
+| N52 | Admins are held by the hourly and daily member page limits | VL-05, VU-05 |
+| N53 | Photos per hour no longer counted | VL-07 |
+| N54 | Searches per hour no longer counted | VL-08 |
+| N55 | Data per member / signed-out address no longer checked before sending a photo | VL-09 |
+| N56 | Signing out leaves the session on the members' list | VL-12 |
+| N57 | The session cookie's signature is not checked | VU-01 |
+| N58 | Preview pages counted against the hour only, not the day | VL-02, VL-11, VU-03 |
+| N59 | Signed-out visitors with a form session are never counted | VL-04 |
+| N60 | The 'pages left' marker is never filled in | VL-03 |
+| N61 | The daily preview counter is not saved across restarts | VL-11 |
+| N62 | Email budget back to 250 (over Mailjet's 200) | LC-20, LC-21 |
+| N63 | Signed-out share of the day's data back to 80% | LC-20 |
+| N64 | Signed-out preview raised to 100 pages an hour | LC-01, LC-20, LC-24 |
+| N65 | Members' per-minute page limit made admin-editable | LC-23, LC-24 |
+| N66 | A visitor coming back after using a day's preview writes an audit row every time | VL-02 |
+| N67 | No warning when visitor addresses look internal (TRUST_PROXY too low) | VU-09 |
+| N68 | A member refused by a page limit writes an audit row for every refused page | VL-05 |
+| N69 | The breached-password check scans an answer of any size | passwords.test.js "breach check fails closed on an oversized answer" |
+| N70 | Sign-up takes the role from the form (mass assignment) | AP-01 |
+| N71 | Saving a recipe edit un-hides a recipe an admin hid | AP-02 |
+| N72 | No cap on signed-in sessions per account | VL-13 |
+| N73 | The session cap signs out the new sign-in instead of the oldest | VL-13 |
+| N74 | The per-minute search limit is removed (checked after the signed-out preview limits were tightened, with those limits raised inside PT-07, RT-05 and RT-10 so this limit is what they prove) | PT-07, RT-05, RT-10, RT-13 |
+
 ## Problems found by this validation, and fixed
 
 Validating the tests also found real issues, which were fixed before the

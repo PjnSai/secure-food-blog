@@ -12,7 +12,7 @@
 //    placeholder (pages still work, so several people sharing one address,
 //    like a university or phone network, can carry on reading); at twice
 //    that, the address is paused for the day;
-//  - visitors with no session cookie may use outSignedOutPct of the day; the
+//  - signed-out visitors may use outSignedOutPct of the day; the
 //    rest is kept for people who are signed in.
 // Once a budget is used up, a visitor gets one short plain-text notice a
 // minute; any other request that minute has its connection closed without a
@@ -26,6 +26,7 @@ import { limit } from "./settings.js";
 import { ipBucket } from "./rateLimiter.js";
 import { audit, alertAdmins } from "./audit.js";
 import { allowance } from "./monthlyPace.js";
+import { recordVisitorBytes } from "./visitors.js";
 
 const MB = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60_000;
@@ -63,10 +64,10 @@ export function recordSent(address, bytes, now = Date.now()) {
 }
 
 // Why a request must be refused, or null. `hasSession`: the request carries
-// a session cookie (people signed in), so the members' share is open to it.
+// a validly signed session cookie, so the members' share may be open to it.
 //
 // Stages of the day's allowance (the daily share plus any carried over):
-//   outSignedOutPct (80%): visitors without a session are refused;
+//   outSignedOutPct (40%): signed-out visitors are refused;
 //   budgetMembersPct (90%): "admins" - requests with a session go on, and
 //     only admins get past the gate after the session loads (index.js);
 //   100%: everyone is refused until midnight UTC.
@@ -172,10 +173,21 @@ export function outboundBudget(cookieName) {
       if (chunk && typeof chunk !== "function") bytes += Buffer.byteLength(chunk, typeof encoding === "string" ? encoding : undefined);
       return end.call(this, chunk, encoding, cb);
     };
-    res.on("finish", () => recordSent(address, req.method === "HEAD" ? HEADER_BYTES : bytes));
+    res.on("finish", () => {
+      const sent = req.method === "HEAD" ? HEADER_BYTES : bytes;
+      recordSent(address, sent);
+      // Also per member (by account) or per signed-out address (utils/visitors.js).
+      recordVisitorBytes({ userId: req.user?.user_id ?? req.visitorMember?.userId ?? null, address, bytes: sent });
+    });
 
     if (process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test") return next();
-    const hasSession = String(req.get("Cookie") ?? "").includes(`${cookieName}=`);
+    // Only a session cookie with a valid signature counts (a made-up cookie
+    // is no cookie). A valid session that isn't known to be signed in is let
+    // through here and checked again once the session is loaded
+    // (middleware/visitorLimits.js afterSession).
+    const hasSession = req.visitorSid !== undefined
+      ? Boolean(req.visitorSid)
+      : String(req.get("Cookie") ?? "").includes(`${cookieName}=`);
     warnIfHigh(Date.now());
     const reason = outboundRefusal(address, { hasSession });
     // Past the members' stage, requests with a session go on to the

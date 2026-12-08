@@ -34,9 +34,11 @@ services:
         sync: false
       - key: SESSION_SECRET
         sync: false
-      - key: BREVO_API_KEY       # Render's free tier blocks SMTP
+      - key: MAILJET_API_KEY     # Render's free tier blocks SMTP, so email goes over Mailjet's HTTPS API
         sync: false
-      - key: MAIL_FROM           # sender verified in Brevo
+      - key: MAILJET_SECRET_KEY
+        sync: false
+      - key: MAIL_FROM           # sender verified in Mailjet
         sync: false
       - key: OPERATOR_NAME       # your name, shown in the privacy notice and terms
         sync: false

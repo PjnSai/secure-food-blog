@@ -19,12 +19,15 @@ import { outbox } from "../../utils/mailer.js";
 import { limits } from "../../middleware/rateLimit.js";
 import { resetPace, loadPace, allowance, periodOf, paceAllowance, weeklyAllowance } from "../../utils/monthlyPace.js";
 
+import { resetVisitors } from "../../utils/visitors.js";
+
 process.env.RATE_LIMIT = ""; // limits on for this whole file (it runs in its own process)
 
 let server;
 before(async () => { server = await startServer(); });
 after(async () => { await server?.close(); await db.end(); });
 beforeEach(async () => {
+  resetVisitors(); // browsing allowances start at zero too (they have their own tests in visitors.test.js)
   await resetDb();
   resetOutboundBudget();
   resetDbAwake();

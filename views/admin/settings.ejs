@@ -74,7 +74,7 @@
     <% }) %>
 
     <h2>Is the server seeing real visitor addresses?</h2>
-    <p class="muted small">Rate limits count by address. If the address below is a hosting platform's internal one (or the same for everyone), set TRUST_PROXY=1 or every visitor shares one limit.</p>
+    <p class="muted small">Limits for signed-out visitors count by address. "Your address" below must be your own public address (compare it with any "what is my IP" page). If it is an internal one (10.x, 172.16-31.x, 192.168.x, 100.64-127.x) or the same for everyone, raise TRUST_PROXY by one on the host; if it is an address from the left of the X-Forwarded-For list that you could have typed yourself, lower it. Admins are emailed if internal addresses are seen.</p>
     <ul class="mono small">
       <li>Your address as the app sees it: <%= network.ip %></li>
       <li>X-Forwarded-For header: <%= network.forwardedFor %></li>

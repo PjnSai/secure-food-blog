@@ -8,7 +8,7 @@ Only what is needed to set up and run this app on free hosting. Checked against 
 |---|---|---|
 | Web app | **Render** free web service (Node runtime, no Docker needed) | Runs the Express app as it is; HTTPS and a health check included. Free instance: 0.1 CPU, 512 MB, 750 hours a month, sleeps after 15 idle minutes. The free (Hobby) workspace includes **5 GB of outbound data a month**; without a payment method, going over suspends the site for the rest of the month, so the app stops at 150 MB a day |
 | Database | **Neon** free Postgres | 1 GB, 100 CU-hours and 5 GB transfer a month, no expiry, scales to zero after 5 minutes. The app caps database time at 12 hours a day |
-| Email | **Brevo** (300 a day) or **Mailjet** (200 a day), sent through their **HTTPS API** | Render's free tier blocks SMTP, so an API is required. Set `BREVO_API_KEY`, or `MAILJET_API_KEY` and `MAILJET_SECRET_KEY` (and `MAIL_PROVIDER` only if both are set). With Mailjet, set `LIMIT_EMAIL_DAILY_BUDGET=150` so the app stops before Mailjet's cap; it's an environment setting, not in Admin > Settings |
+| Email | **Brevo** (300 a day) or **Mailjet** (200 a day), sent through their **HTTPS API** | Render's free tier blocks SMTP, so an API is required. Set `BREVO_API_KEY`, or `MAILJET_API_KEY` and `MAILJET_SECRET_KEY` (and `MAIL_PROVIDER` only if both are set). The app stops at 150 a day by default (under Mailjet's 200); with Brevo you may raise `LIMIT_EMAIL_DAILY_BUDGET` to 250. It's an environment setting, not in Admin > Settings |
 | DNS, CDN, WAF | **Cloudflare** free (optional, needs a domain) | DNS, caching, DDoS protection. Caching photos and styles there would take most of the data off Render's 5 GB |
 
 Run `npm run capacity` for what this supports: about 100 daily active people in a typical pattern (33 if every visitor is new and everything goes wrong at once), set by Render's 5 GB of data and Neon's compute hours; around 200 people can be browsing at the same moment before the 0.1 CPU slows pages.
@@ -72,7 +72,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] **Read Dependabot pull requests**; merge only when CI is green.
 - [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").
 - [ ] **Set the reset days** in Admin > Settings (`renderResetDay`, `neonResetDay`) to the days Render and Neon reset your monthly usage, so unused days carry over correctly. Today's use of every budget is on the admin dashboard; the daily figures and stages are in `docs/limits.md` (Daily budgets).
-- [ ] **Check your email provider's daily count** is well under its cap (Brevo 300, Mailjet 200). The app stops at 250 unless you lower `LIMIT_EMAIL_DAILY_BUDGET`.
+- [ ] **Check your email provider's daily count** is well under its cap (Brevo 300, Mailjet 200). The app stops at 150 unless you change `LIMIT_EMAIL_DAILY_BUDGET`.
 - [ ] **Check Neon compute hours and storage**; lower the limits in Admin > Settings if you are near a cap.
 
 ## 5. Gaps found and fixed in this pass
@@ -81,7 +81,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - Providers with their own database certificate authority (Aiven, Supabase) failed verification: added `DB_SSL_CA`. Verification stays on.
 - Error page only had a "Home" button: now also "Browse recipes" and "Sign in" (when signed out).
 - No `robots.txt`: added, keeps sign-in, account and admin pages out of search results.
-- CI ran one Node version and could hang: now runs Node 20 and 22, has a timeout, and cancels superseded runs.
+- CI ran one Node version and could hang: now runs Node 22 (20 reached end of life), has a timeout, and cancels superseded runs.
 - Capacity default for Neon storage updated to 1 GB (Neon raised it in October 2026).
 - No migration runner: added `npm run migrate` (records applied migrations, one transaction each, `--list` to preview) and a CI check for it.
 - No privacy notice: added `/privacy` (what is kept, retention periods read from the live settings, who else handles data, your rights, basic site rules), linked from the footer. It is a plain-language summary, not legal advice: check it says what you want, and add a contact address (`SECURITY_CONTACT` or `MAIL_FROM`).
@@ -113,7 +113,7 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 
 ## 8. CI/CD (already set up in `.github/workflows/ci.yml`)
 
-- Runs on every push to `main` and every pull request: `npm ci`, `npm audit` (production dependencies, high severity), builds a PostgreSQL 16 test database from `db/schema.sql` and `db/roles.sql`, then `npm test` (unit, functional, security and production-mode tests) on Node 20 and 22.
+- Runs on every push to `main` and every pull request: `npm ci`, `npm audit` (production dependencies, high severity), builds a PostgreSQL 16 test database from `db/schema.sql` and `db/roles.sql`, then `npm test` (unit, functional, security and production-mode tests) on Node 22.
 - **To make it protect `main`**: GitHub > Settings > Branches > require the CI check to pass before merging.
 - **To deploy only after CI passes**: in Render, set Auto-Deploy to wait for CI (or use a deploy hook called from a final workflow job).
 - **Known gap**: CI builds the database fresh from `schema.sql`, so it doesn't prove a migration applies to an older database. Until a migration test exists, apply each migration to a copy of your real database first.
@@ -145,7 +145,7 @@ Worth doing as soon as you have a domain: Cloudflare caches photos, styles and s
 
 ## 9. CI/CD (how updates go live)
 
-- GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm audit`, the migration-runner check, and all tests on Node 20 and 22 against a real PostgreSQL 16.
+- GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `npm audit`, the migration-runner check, and all tests on Node 22 against a real PostgreSQL 16.
 - `render.yaml` sets `autoDeployTrigger: checksPass`: Render deploys a push to `main` only after every CI check on that commit has passed. A failing test means nothing is deployed. (For a service created by hand, set Settings > Auto-Deploy to "After CI Checks Pass".)
 - Render routes traffic to a new version only after its health check passes, so a version that can't start never replaces the running one.
 - Workflow for each change: work on a branch, open a pull request, wait for CI, merge to `main`. If the change has a migration, apply it from your PC **before** merging (migrations are written so the old code still works with the new schema).

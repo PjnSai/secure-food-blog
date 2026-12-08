@@ -7,6 +7,7 @@
 //  * Lockouts are temporary and are reported with the normal failure
 //    message, so they don't confirm that an account exists.
 import express from "express";
+import { forgetSession } from "../utils/visitors.js";
 import crypto from "node:crypto";
 import { config } from "../config.js";
 import { db } from "../db/pool.js";
@@ -521,6 +522,7 @@ router.post("/login/resend", limits.otp, async (req, res) => {
 
 router.post("/logout", (req, res, next) => {
   const userId = req.session.userId;
+  forgetSession(req.sessionID);
   req.session.destroy(err => {
     if (err) return next(err);
     res.clearCookie(req.app.get("sessionCookieName"), req.app.get("sessionCookieClear"));

@@ -120,6 +120,7 @@ const FREE_TIER_CEILINGS = {
   stepUpMaxWrong: 5,
   failedLoginsSiteHour: 300,
   anonymousSessionMin: 60,
+  maxSessionsPerUser: 10,
   maxFailedLogins: 5,
   maxFailedCodes: 8,
   maxCodeStreak: 30,
@@ -140,11 +141,23 @@ const FREE_TIER_CEILINGS = {
   hashConcurrency: 1,
   hashQueueMax: 6,
   maxBrowsePage: 50,
-  emailDailyBudget: 250,
+  // Mailjet free sends 200 a day (Brevo's 300 before 5 Dec 2026).
+  emailDailyBudget: 150,
   emailReserve: 60,
   outMbPerDay: 150,
   outMbPerAddressDay: 25,
-  outSignedOutPct: 80,
+  outSignedOutPct: 40,
+  previewPagesPerHour: 10,
+  previewPagesPerDay: 20,
+  previewPhotosPerHour: 80,
+  previewSearchesPerHour: 5,
+  previewMbPerDay: 2,
+  memberPagesPerMin: 60,
+  memberPagesPerHour: 300,
+  memberPagesPerDay: 1000,
+  memberPhotosPerHour: 600,
+  memberSearchesPerHour: 60,
+  memberMbPerDay: 8,
   dbAwakeMinutesPerDay: 720,
   dbWarnPct: 80,
   dbFullPct: 90,
@@ -173,7 +186,7 @@ const FREE_PLANS = {
   neonComputeCu: 0.25,                 // fixed smallest size (set min = max = 0.25 CU)
   neonEgressMbPerMonth: 5 * 1024,      // Neon Free, per project
   neonStorageMb: 1024,                 // Neon Free, per project
-  brevoEmailsPerDay: 300,              // Brevo Free
+  mailjetEmailsPerDay: 200,            // Mailjet Free (in use since 5 Dec 2026)
 };
 
 test("LC-21 the free-tier limits keep a 31-day month inside every free plan, so no provider can suspend the site mid-month", () => {
@@ -187,7 +200,7 @@ test("LC-21 the free-tier limits keep a 31-day month inside every free plan, so 
   assert.ok(L.photoDbMbPerDay * month < FREE_PLANS.neonEgressMbPerMonth * 0.8, "photo reads leave 20% of Neon's transfer for pages");
   assert.ok(L.maxTotalImageMb < FREE_PLANS.neonStorageMb * L.dbFullPct / 100 * 0.5, "photos can use at most half the room before growth pauses");
   assert.ok(L.dbSizeMb <= FREE_PLANS.neonStorageMb, "the size guard measures against the real plan size");
-  assert.ok(L.emailDailyBudget < FREE_PLANS.brevoEmailsPerDay, "emails stop before Brevo's daily cap");
+  assert.ok(L.emailDailyBudget < FREE_PLANS.mailjetEmailsPerDay, "emails stop before Mailjet's daily cap");
   for (const key of ["outMbPerDay", "dbAwakeMinutesPerDay"]) {
     assert.equal(resolveLimits({}).defs[key].admin, false, `${key} can't be raised from a (possibly hijacked) admin session`);
   }
@@ -219,4 +232,25 @@ test("LC-23 every limit an admin can change is in exactly one Settings section, 
     assert.ok(s.id && s.title && s.affects && s.keys.length, s.id);
   }
   assert.equal(new Set(ADMIN_SECTIONS.map(s => s.id)).size, ADMIN_SECTIONS.length, "section ids are unique (they are page anchors)");
+});
+
+test("LC-24 the browsing allowances fit the free data budget: signed-out visitors are held well below members, and nobody alone can use a large part of the day", () => {
+  const L = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
+  // A signed-out address's whole day stays a small slice of the signed-out share.
+  const signedOutShareMb = L.outMbPerDay * L.outSignedOutPct / 100;
+  assert.ok(L.previewMbPerDay * 10 <= signedOutShareMb, `ten maxed-out signed-out addresses (${L.previewMbPerDay * 10} MB) fit the signed-out share (${signedOutShareMb} MB)`);
+  assert.ok(L.memberMbPerDay * 10 <= L.outMbPerDay * L.budgetMembersPct / 100, "ten maxed-out members fit before the admins-only stage");
+  assert.ok(L.previewMbPerDay < L.memberMbPerDay && L.memberMbPerDay <= L.outMbPerAddressDay, "signed-out < member <= one whole address (several members can share a network)");
+  // Signed-out allowances are far below members'.
+  for (const [preview, member] of [["previewPagesPerHour", "memberPagesPerHour"], ["previewPagesPerDay", "memberPagesPerDay"],
+    ["previewPhotosPerHour", "memberPhotosPerHour"], ["previewSearchesPerHour", "memberSearchesPerHour"]]) {
+    assert.ok(L[preview] * 4 <= L[member], `${preview} (${L[preview]}) is at most a quarter of ${member} (${L[member]})`);
+  }
+  // The preview is enough to judge the site (a browse page has 12 thumbnails), never enough to scrape it.
+  assert.ok(L.previewPhotosPerHour >= L.recipesPerPage * 5, "photos for at least 5 browse pages an hour");
+  assert.ok(L.previewPagesPerDay <= L.anonPagesPerAddressDay, "the preview is stricter than the older per-address database ceiling");
+  assert.ok(L.memberPagesPerHour <= L.memberPagesPerMin * 60 && L.memberPagesPerDay <= L.memberPagesPerHour * 24, "each window is tighter than the one below it");
+  for (const key of ["memberPagesPerMin", "usageNoticePct"]) {
+    assert.equal(resolveLimits({}).defs[key].admin, false, `${key} is set on the server only`);
+  }
 });

@@ -21,6 +21,8 @@ import { MIN_PASSWORD_LENGTH } from "./utils/passwords.js";
 import { TEXT_LIMITS } from "./utils/validation.js";
 import { blockCrawlers, robotsTxt, anonymousCeiling } from "./middleware/botControl.js";
 import { anonymousPageCache } from "./middleware/pageCache.js";
+import { identifyVisitor, previewGate, afterSession, limitsOff } from "./middleware/visitorLimits.js";
+import { takePhoto, visitorDataUsedUp } from "./utils/visitors.js";
 import { outboundBudget, photosOverShare } from "./utils/outboundBudget.js";
 import { originCheck } from "./middleware/originCheck.js";
 import { dbAwakeRefused, firstAwakeRefusal, awakeMinutesToday, secondsToReset as awakeReset } from "./utils/dbAwake.js";
@@ -66,6 +68,10 @@ app.use((req, res, next) => {
   if (!config.isProduction || req.secure || req.path === "/healthz") return next();
   return res.redirect(308, config.baseUrl + req.originalUrl);
 });
+
+// Who is visiting: a validly signed session cookie, and whether that session
+// was seen signed in (no database; middleware/visitorLimits.js).
+app.use(identifyVisitor(cookieName));
 
 // Every byte sent counts against the host's free monthly data allowance
 // (Render Hobby: 5 GB; going over suspends the site for the month). This
@@ -144,7 +150,15 @@ const servePhoto = thumb => async (req, res) => {
 
   const send = photo => res.set({ ETag: etag, "Cache-Control": "public, max-age=604800" }).type(photo.type).send(photo.data);
   const address = ipBucket(req.ip);
-  if (!quotaChecksOff() && photosOverShare(address)) {
+  // Photos per hour and data per day, per member (by account) or per
+  // signed-out address (utils/visitors.js). Admins are not limited here.
+  const member = req.visitorMember;
+  const visitor = { userId: member?.userId ?? null, address };
+  if (!limitsOff() && !member?.isAdmin && !takePhoto(visitor)) {
+    res.set({ "Cache-Control": "no-store", "Retry-After": "3600" });
+    return res.status(429).type("image/svg+xml").send(PLACEHOLDER_SVG);
+  }
+  if (!quotaChecksOff() && (photosOverShare(address) || (!member?.isAdmin && visitorDataUsedUp(visitor)))) {
     res.set({ "Cache-Control": "no-store", "Retry-After": String(secondsToReset()) });
     return res.type("image/svg+xml").send(PLACEHOLDER_SVG);
   }
@@ -217,6 +231,8 @@ app.get("/.well-known/security.txt", (req, res) => {
 // This sits BEFORE the visit tracking, settings refresh and session, so a
 // cached page never touches the database or counts as a visit that keeps
 // /healthz checking it (middleware/pageCache.js).
+// Signed-out visitors' free preview is counted first, so cached pages count too.
+app.use(previewGate);
 app.use(anonymousPageCache(cookieName));
 app.use(dbAwakeGate);
 
@@ -290,6 +306,10 @@ app.use((req, res, next) => {
     message: `This free site has nearly used its allowance for today, so it's resting until midnight UTC (about ${hours} ${hours === 1 ? "hour" : "hours"}). Nothing you've saved is lost.`,
   });
 });
+
+// Members' page allowances, and signed-out visitors who carry a form session
+// (middleware/visitorLimits.js).
+app.use(afterSession);
 
 // Signed-out page views that need the database have a daily budget
 // (middleware/botControl.js). Placed after loadUser so members are never counted.
