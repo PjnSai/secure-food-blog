@@ -149,4 +149,4 @@ Worth doing as soon as you have a domain: Cloudflare caches photos, styles and s
 - `render.yaml` sets `autoDeployTrigger: checksPass`: Render deploys a push to `main` only after every CI check on that commit has passed. A failing test means nothing is deployed. (For a service created by hand, set Settings > Auto-Deploy to "After CI Checks Pass".)
 - Render routes traffic to a new version only after its health check passes, so a version that can't start never replaces the running one.
 - Workflow for each change: work on a branch, open a pull request, wait for CI, merge to `main`. If the change has a migration, apply it from your PC **before** merging (migrations are written so the old code still works with the new schema).
-- Roll back: Render dashboard > the service > Events > Rollback (the free plan keeps the two previous deploys), or `git revert` and push.
+- Roll back: Render dashboard > the service > Events > Rollback (the free plan keeps the two previous deploys), or `git revert` the bad commit on a new branch and merge it through a pull request (`main` only accepts pull requests).
