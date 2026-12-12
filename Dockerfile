@@ -21,6 +21,14 @@ CMD ["npm", "test"]
 
 # ---- production image ----
 FROM node:${NODE_VERSION}-bookworm-slim AS production
+# Security fixes Debian has released since the base image was built, and
+# no npm, npx or corepack: the running app only needs node, and their bundled
+# packages would otherwise ship (with their own known problems) in the image.
+RUN apt-get update \
+ && apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/* \
+    /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
