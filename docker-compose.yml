@@ -75,8 +75,13 @@ services:
   test:
     build: { context: ., target: test }
     profiles: [test]
+    # Share the test database's network so it is reached as 127.0.0.1, the
+    # same as on a PC or in CI. In production mode the app insists on TLS for
+    # any database that isn't local (config.js), and the throwaway test
+    # database has no TLS, so the production-mode tests need it to be local.
+    network_mode: "service:db-test"
     environment:
-      DB_HOST: db-test
+      DB_HOST: 127.0.0.1
       DB_PORT: "5432"
       DB_NAME: foodblog_test
       DB_USER: blog_app
