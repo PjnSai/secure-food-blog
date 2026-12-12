@@ -1,0 +1,47 @@
+name: Live check
+
+# Detection: once a day (and on demand) checks the live site is up and still
+# sends its security headers. It only calls /healthz and the sign-in page,
+# which don't wake the database, so it costs nothing from the free quotas
+# beyond a few KB of data. A failure emails you (GitHub's normal workflow
+# failure notice).
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE: ${{ vars.SITE_URL || 'https://pjnsai-secure-food-blog.onrender.com' }}
+    steps:
+      - name: Health check (allows for the free host waking up)
+        run: |
+          for i in $(seq 1 12); do
+            body=$(curl -s --max-time 20 "$SITE/healthz" || true)
+            [ "$body" = "ok" ] && echo "up" && exit 0
+            sleep 10
+          done
+          echo "::error::$SITE/healthz did not answer ok"; exit 1
+      - name: Security headers on the sign-in page
+        run: |
+          h=$(curl -s -D - -o /dev/null --max-time 20 "$SITE/login")
+          echo "$h"
+          check() { echo "$h" | grep -qi "$1" || { echo "::error::missing: $1"; exit 1; }; }
+          check "^content-security-policy:.*frame-ancestors 'none'"
+          check "^strict-transport-security: max-age="
+          check "^x-frame-options: DENY"
+          check "^x-content-type-options: nosniff"
+          check "^referrer-policy:"
+          check "^cache-control: no-store"
+          check "^set-cookie: __Host-sfb-form=.*; HttpOnly; Secure; SameSite=Lax"
+          if echo "$h" | grep -qi "^x-powered-by"; then echo "::error::X-Powered-By is sent"; exit 1; fi
+      - name: Plain HTTP goes to HTTPS
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code} %{redirect_url}" "${SITE/https:/http:}/login")
+          echo "$code"; echo "$code" | grep -Eq "^30[178] https://"

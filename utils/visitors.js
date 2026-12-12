@@ -103,6 +103,8 @@ export function memberForSession(sessionId, now = Date.now()) {
 export const previewPagesHour = new RateLimiter({ windowMs: HOUR, max: () => limit("previewPagesPerHour"), id: "preview-pages-hour" });
 export const previewPagesDay = new RateLimiter({ windowMs: DAY, max: () => limit("previewPagesPerDay"), id: "preview-pages-day" });
 export const previewPhotosHour = new RateLimiter({ windowMs: HOUR, max: () => limit("previewPhotosPerHour"), id: "preview-photos-hour" });
+export const previewOtherHour = new RateLimiter({ windowMs: HOUR, max: () => limit("previewOtherPagesPerHour"), id: "preview-other-hour" });
+export const previewOtherDay = new RateLimiter({ windowMs: DAY, max: () => limit("previewOtherPagesPerDay"), id: "preview-other-day" });
 export const previewSearchesHour = new RateLimiter({ windowMs: HOUR, max: () => limit("previewSearchesPerHour"), id: "preview-searches-hour" });
 export const memberPagesMin = new RateLimiter({ windowMs: MINUTE, max: () => limit("memberPagesPerMin") });
 export const memberPagesHour = new RateLimiter({ windowMs: HOUR, max: () => limit("memberPagesPerHour"), id: "member-pages-hour" });
@@ -117,12 +119,13 @@ export const newPagesDay = new RateLimiter({ windowMs: DAY, max: scaled("memberP
 export const newPhotosHour = new RateLimiter({ windowMs: HOUR, max: scaled("memberPhotosPerHour"), id: "new-photos-hour" });
 export const newSearchesHour = new RateLimiter({ windowMs: HOUR, max: scaled("memberSearchesPerHour"), id: "new-searches-hour" });
 
-const ALL = [previewPagesHour, previewPagesDay, previewPhotosHour, previewSearchesHour,
+const ALL = [previewPagesHour, previewPagesDay, previewOtherHour, previewOtherDay, previewPhotosHour, previewSearchesHour,
   memberPagesMin, memberPagesHour, memberPagesDay, memberPhotosHour, memberSearchesHour,
   newPagesHour, newPagesDay, newPhotosHour, newSearchesHour];
 setInterval(() => ALL.forEach(l => l.sweep()), MINUTE).unref();
 
 const resetIn = (limiter, key, now = Date.now()) => {
+  limiter.claim(key, now);
   const entry = limiter.hits.get(key);
   return entry && entry.resetAt > now ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) : 0;
 };
@@ -149,6 +152,11 @@ function left(hour, day, key) {
 
 // A signed-out visitor's page view (address = ipBucket(req.ip)).
 export const takePreviewPage = address => takeTwo(previewPagesHour, previewPagesDay, address);
+
+// A signed-out visitor's other page: sign-up, password reset, about, the
+// legal pages, a page that doesn't exist. They stay open after the preview,
+// within this separate, smaller count.
+export const takeOtherPage = address => takeTwo(previewOtherHour, previewOtherDay, address);
 
 // A member's page view. The per-minute limit applies to everyone; admins
 // skip the hour and day counts so they can always deal with a problem.
@@ -221,6 +229,17 @@ export function visitorDataUsedUp({ userId = null, address, isNew = false, now =
   return used >= max * MB;
 }
 
+// True once a signed-out address has been sent previewStopMbPerDay today in
+// all (pages, sign-in, styles, scripts, photos, refusals): it then gets
+// nothing until midnight UTC. An address the table has no room for is not
+// stopped here (fail open on purpose: otherwise a botnet filling the table
+// would stop every real visitor from even signing in); the site-wide
+// signed-out share still holds them all.
+export function signedOutAddressStopped(address, now = Date.now()) {
+  rollOver(now);
+  return (previewBytes.get(address) ?? 0) >= limit("previewStopMbPerDay") * MB;
+}
+
 export function visitorBytesToday({ userId = null, address }) {
   rollOver(Date.now());
   return (userId ? memberBytes.get(userId) : previewBytes.get(address)) ?? 0;
@@ -229,7 +248,7 @@ export function visitorBytesToday({ userId = null, address }) {
 // For tests: everything back to zero.
 export function resetVisitors() {
   members.clear();
-  for (const l of ALL) l.hits.clear();
+  for (const l of ALL) { l.hits.clear(); l.restored.clear(); }
   dataDay = -1;
   rollOver(Date.now());
 }

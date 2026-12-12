@@ -51,8 +51,8 @@ const DEFS = {
   rateSearchPerMin:    { free: 10,  std: 60,   min: 5,  max: 60,   admin: true,  text: "Searches per minute per address" },
   rateSearchSitePerMin:{ free: 30,  std: 300,  min: 20, max: 1000, admin: true,  text: "Searches per minute for the WHOLE site" },
   rateUploadPerHour:   { free: 6,   std: 30,   min: 3,  max: 30,   admin: true,  text: "Recipe form saves with photos (new or edited) per hour per account" },
-  rateNewSession10Min: { free: 10,  std: 60,   min: 5,  max: 100,  admin: false, text: "New anonymous sessions per 10 minutes per address" },
-  rateNewSessionSiteHour: { free: 300, std: 2000, min: 50, max: 10000, admin: false, text: "New anonymous sessions per hour for the WHOLE site" },
+  captchaMaxNumber:    { free: 500000, std: 500000, min: 10000, max: 5000000, admin: false, text: "Browser check strength on sign-up, sign-in and forgot password: the browser tries up to this many answers (about 1-3 seconds on a phone, done while the person types)" },
+  captchaMinutes:      { free: 30,  std: 30,   min: 5,  max: 120,  admin: false, text: "Minutes a browser-check puzzle stays valid (each one works once)" },
   rateCspReportPerMin: { free: 20,  std: 20,   min: 5,  max: 60,   admin: false, text: "CSP violation reports per minute per address" },
   cspRowsPerHour:      { free: 50,  std: 50,   min: 10, max: 200,  admin: false, text: "CSP violation rows written per hour for the whole site" },
   // ---- Email per address / account (each one costs from the daily email budget) ----
@@ -71,7 +71,7 @@ const DEFS = {
   idleMinutesAdmin:    { free: 15,  std: 15,   min: 5,  max: 30,   admin: false, text: "Minutes of inactivity before an admin is signed out" },
   absoluteHours:       { free: 8,   std: 8,    min: 1,  max: 12,   admin: false, text: "Hours before every session ends, active or not" },
   maxSessionsPerUser:  { free: 10,  std: 20,   min: 3,  max: 50,   admin: false, text: "Signed-in sessions one account can hold at once (the oldest is signed out when a new one starts)" },
-  anonymousSessionMin: { free: 60,  std: 60,   min: 10, max: 120,  admin: false, text: "Minutes a signed-out visitor's form session lasts" },
+  anonymousSessionMin: { free: 60,  std: 60,   min: 10, max: 120,  admin: false, text: "Minutes a signed-out visitor's form cookie, and a sign-in waiting for its code, last" },
   // ---- Sign-in protection ----
   maxFailedLogins:     { free: 5,   std: 5,    min: 3,  max: 10,   admin: false, text: "Wrong passwords before sign-in pauses" },
   lockMinutes:         { free: 15,  std: 15,   min: 5,  max: 60,   admin: false, text: "Minutes sign-in pauses after too many wrong passwords" },
@@ -98,12 +98,18 @@ const DEFS = {
   // ---- Browsing allowances (utils/visitors.js). Signed-out visitors are counted by
   // address and get a short preview, then a page asking them to sign in or create
   // a free account. Members are counted by account. Pages are home, browse,
-  // search, a recipe and a profile (sign-in, sign-up and the legal pages are free).
+  // search, a recipe and a profile. Sign-in, sign-up, password reset, about and
+  // the legal pages stay reachable after the preview (people need them to sign
+  // up), but have their own smaller count, and every signed-out address has a
+  // hard daily data stop covering everything it is sent.
   previewPagesPerHour:  { free: 10,  std: 60,   min: 5,  max: 60,   admin: true,  text: "Pages a signed-out address may view per hour (then 'create a free account')" },
   previewPagesPerDay:   { free: 20,  std: 200,  min: 10, max: 300,  admin: true,  text: "Pages a signed-out address may view per 24 hours" },
   previewPhotosPerHour: { free: 80,  std: 600,  min: 30, max: 600,  admin: true,  text: "Photos sent to a signed-out address per hour (a browse page has 12 thumbnails; then placeholders)" },
   previewSearchesPerHour:{ free: 5,  std: 60,   min: 3,  max: 60,   admin: true,  text: "Searches a signed-out address may run per hour" },
   previewMbPerDay:      { free: 2,   std: 25,   min: 1,  max: 25,   admin: true,  text: "Data sent to a signed-out address per day, in MB (then photos become placeholders)" },
+  previewOtherPagesPerHour: { free: 20, std: 60, min: 10, max: 300, admin: true, text: "Other pages (sign-up, password reset, about, privacy, terms, not-found) a signed-out address may open per hour; sign-in itself is not counted" },
+  previewOtherPagesPerDay:  { free: 40, std: 200, min: 20, max: 1000, admin: true, text: "The same per 24 hours" },
+  previewStopMbPerDay:  { free: 5,   std: 50,   min: 2,  max: 100,  admin: true,  text: "Everything sent to a signed-out address per day, in MB (pages, sign-in, styles, scripts, photos, refusals): past this the address gets nothing until midnight UTC" },
   memberPagesPerMin:    { free: 20,  std: 120,  min: 20, max: 300,  admin: false, text: "Pages one member may open per minute" },
   memberPagesPerHour:   { free: 120, std: 1000, min: 60, max: 3000, admin: true,  text: "Pages one member may open per hour (admins are not limited)" },
   memberPagesPerDay:    { free: 400,  std: 5000, min: 200, max: 10000, admin: true, text: "Pages one member may open per 24 hours (admins are not limited)" },
@@ -222,6 +228,7 @@ export const ADMIN_SECTIONS = [
     keys: ["rateSignupSiteHour", "rateSignupSiteDay", "trustedBrowserDays"] },
   { id: "visitors", title: "Signed-out visitors and data per address", affects: "People browsing without signing in (their free preview), and how much data one address may use in a day.",
     keys: ["previewPagesPerHour", "previewPagesPerDay", "previewPhotosPerHour", "previewSearchesPerHour", "previewMbPerDay",
+      "previewOtherPagesPerHour", "previewOtherPagesPerDay", "previewStopMbPerDay",
       "anonPagesPerDay", "anonPagesPerAddressDay", "anonAwakeMinutesPerDay", "outMbPerAddressDay"] },
   { id: "browsing", title: "Members browsing", affects: "How many pages, photos, searches and how much data one signed-in member may use. Admins are not limited by the hourly and daily page counts.",
     keys: ["memberPagesPerHour", "memberPagesPerDay", "memberPhotosPerHour", "memberSearchesPerHour", "memberMbPerDay",

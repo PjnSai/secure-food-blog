@@ -60,8 +60,8 @@ test("RL-02 the limiters use the deployed free-tier values from utils/limitConfi
     login: free.rateLoginPer15Min, otp: free.rateCodePer15Min, signup: free.rateSignupPerHour,
     signupDay: free.rateSignupPerDay, signupSite: free.rateSignupSiteHour, signupSiteDay: free.rateSignupSiteDay,
     passwordReset: free.rateResetPerHour, write: free.rateWritePer10Min, search: free.rateSearchPerMin,
-    searchSite: free.rateSearchSitePerMin, upload: free.rateUploadPerHour, newSession: free.rateNewSession10Min,
-    newSessionSite: free.rateNewSessionSiteHour, cspReport: free.rateCspReportPerMin,
+    searchSite: free.rateSearchSitePerMin, upload: free.rateUploadPerHour,
+    cspReport: free.rateCspReportPerMin,
   };
   assert.equal(config.deployProfile, "free-tier");
   for (const [name, value] of Object.entries(expected)) assert.equal(limits[name].limiter.max, value, name);

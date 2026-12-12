@@ -4,7 +4,7 @@ import { db, withTransaction } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyCsrfToken } from "../middleware/csrf.js";
 import { limit, isOn } from "../utils/settings.js";
-import { limits, both } from "../middleware/rateLimit.js";
+import { limits } from "../middleware/rateLimit.js";
 import { RateLimiter, ipBucket } from "../utils/rateLimiter.js";
 import { takeSearch, isNewAccount } from "../utils/visitors.js";
 import { limitsOff } from "../middleware/visitorLimits.js";
@@ -159,7 +159,13 @@ const searchLimit = (req, res, next) => {
     });
   });
 };
-const searchLimits = both(limits.search, limits.searchSite);
+// The whole-site cap protects the database from many addresses searching at
+// once. Established members (accounts past newAccountDays) don't count
+// towards it and aren't stopped by it: they have their own per-account
+// limits, and this way scripts from many addresses can't switch search off
+// for the site's real members. Signed-out visitors and new accounts share it.
+const searchLimits = (req, res, next) => limits.search(req, res, () => (
+  req.user && !isNewAccount(req.user) ? next() : limits.searchSite(req, res, next)));
 
 router.get("/browse", searchLimit, async (req, res) => {
   const viewer = req.user?.user_id ?? null;

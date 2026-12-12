@@ -15,7 +15,7 @@ history after it shows how it was hardened for public use.
 | Area | Assessment version | Production version |
 |---|---|---|
 | Hosting | Localhost only | Render + Neon + Mailjet free tiers, HTTPS, HSTS, health check, migrations, backups, CI |
-| Abuse controls | None | 94 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets |
+| Abuse controls | None | 128 limits in one file ([`docs/limits.md`](docs/limits.md)): per address, per account and site-wide; daily quotas; kill switches; email and photo budgets; free browser check (captcha) on sign-up, sign-in and reset |
 | Sign-in | Password + email code | Also authenticator apps, recovery codes, trusted browsers, NIST/NCSC password rules, breached-password check, per-account lock-outs |
 | Free-tier resilience | n/a | Daily budgets for data sent (Render 5 GB a month) and database time (Neon 100 CU-hours), kept across restarts; database size guard; photo cache and transfer budget; strict hourly garbage collection; calm "back at midnight" pages instead of a suspended month |
 | Admin | n/a | Admin area, two-admin approval, append-only audit log, settings page |
@@ -52,7 +52,8 @@ Full comparison: [`docs/comparison-with-original.md`](docs/comparison-with-origi
 | Session hijacking | Server-side sessions; new session id at sign-in; HttpOnly + SameSite=Lax cookie (+ Secure and `__Host-` prefix in production); 30-minute idle (15 for admins) and 8-hour absolute timeout; session tied to the browser; sessions ended on password change, reset, ban or deletion |
 | SQL injection | Every query parameterised; ids validated; database account that can't change tables; query timeout |
 | Cross-site scripting | All output escaped; text stored as typed; strict Content Security Policy with no inline scripts; only YouTube ids stored for videos |
-| Cross-site request forgery | Hand-written synchroniser tokens + Origin/Sec-Fetch-Site checks + SameSite cookie |
+| Cross-site request forgery | Hand-written synchroniser tokens (signed double-submit cookie for signed-out forms, so they need no session row) + Origin/Sec-Fetch-Site checks + SameSite cookie |
+| Bots signing up or guessing passwords | Free browser check (proof of work, no outside service) on sign-up, sign-in and forgot password, checked before any password hashing or email; optional Cloudflare Turnstile on sign-up and reset; hidden trap field, minimum fill-in time, throwaway-email list |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Denial of service / brute force / spam | Hand-written rate limiter (per IP or IPv6 network, per account, per email address); daily limits per account; every list paged; request, upload, image-size and memory limits; database and slow-request timeouts ([full list](docs/security.md#limits-and-abuse-controls)) |
 | Bots and scrapers using up free quotas | `robots.txt` disallows everything and every response says `noindex`; crawlers that name themselves (AI and SEO scrapers) get a plain 403 before any database work; signed-out pages are served from a memory cache (so the database can sleep); a daily budget of database-built signed-out pages and database-awake time, after which signed-out visitors see a calm "busy today" page while members, sign-in and cached pages carry on. Signed-out visitors get a free preview counted by address (10 pages an hour, 20 a day, then "create a free account or sign in"), members have their own allowances by account, and a small notice says how much is left ([details](docs/security.md#bots-and-signed-out-traffic), [numbers](docs/limits.md)) |
@@ -186,6 +187,41 @@ GitHub Actions runs the whole suite and `npm audit` on every push. The tests wer
 validated by breaking each defence on purpose and checking the right test fails
 (91 checks, see [`docs/testing/test-validation.md`](docs/testing/test-validation.md)).
 
+## Docker (optional)
+
+The same app and database on any computer, with nothing to install but Docker:
+
+```bash
+cp .env.example .env          # then fill in the four secrets (npm run secrets, or the line below)
+docker compose run --rm app npm run secrets
+docker compose up --build     # http://localhost:3000 with its own PostgreSQL
+docker compose --profile test run --rm --build test   # the full test suite against a throwaway database
+docker compose down           # stop (add -v to delete the local database too)
+```
+
+The database is created from `db/schema.sql` and `db/roles.sql` the first time,
+and the app connects as the least-privilege `blog_app` role. Ports are bound to
+127.0.0.1 only. The app container runs as a non-root user with a read-only file
+system and no Linux capabilities. Render still runs the app with its own Node
+runtime; CI builds this image, runs the tests inside it and scans it (Trivy).
+
+## CI/CD
+
+- `ci.yml` (every push and pull request): dependency audit, syntax check,
+  migrations, the full test suite, generated docs up to date, then the
+  container: Dockerfile lint, tests inside Docker, production image build,
+  health check, and an image vulnerability scan.
+- `security.yml` (push, pull request, weekly): CodeQL, Gitleaks, dependency
+  review, SBOM, OWASP ZAP baseline scan of the running app, OpenSSF Scorecard.
+- `live-check.yml` (daily): the live site is up, sends its security headers
+  and redirects HTTP to HTTPS.
+- Render deploys only after the checks pass (`autoDeployTrigger: checksPass`).
+- Dependabot: npm, GitHub Actions and Docker base images, weekly.
+
+How to handle Dependabot pull requests, failed checks and security alerts, and
+how to make a change safely: [docs/maintenance.md](docs/maintenance.md).
+Features still to build, each with the limits it needs: [ROADMAP.md](ROADMAP.md).
+
 ## Deploying
 
 The app is ready to run behind a hosting platform with a managed PostgreSQL
@@ -199,7 +235,7 @@ database) is up. See [`DEPLOYMENT-CHECKLIST.md`](DEPLOYMENT-CHECKLIST.md) for th
 
 ### Limits for free hosting
 
-The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Mailjet). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `010_saved_recipes_and_activity.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
+The default `DEPLOY_PROFILE=free-tier` uses strict limits sized for free plans (Render, Neon, Mailjet). Run `npm run capacity` to estimate how many people they support, override any limit with `LIMIT_<NAME>` (see `.env.example`), and adjust the low-risk ones, or switch sign-ups, uploads, comments and search off, at `/admin/settings`. Existing databases need the migrations in `db/migrations/` up to `011_one_account_per_inbox.sql` (and the app role re-granted with `db/roles.sql`; `npm run migrate` applies them).
 
 ### Sleeping and waking
 

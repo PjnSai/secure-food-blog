@@ -16,15 +16,23 @@ import { audit, alertAdmins } from "../utils/audit.js";
 import { config } from "../config.js";
 import { outboundRefusal } from "../utils/outboundBudget.js";
 import {
-  signedSessionId, memberForSession, rememberMember, forgetSession, takePreviewPage, takeMemberPage, isNewAccount,
+  signedSessionId, memberForSession, rememberMember, forgetSession, takePreviewPage, takeOtherPage, takeMemberPage, isNewAccount,
 } from "../utils/visitors.js";
 
 export const limitsOff = () => process.env.RATE_LIMIT === "off" && process.env.NODE_ENV === "test";
 
 // The pages that make up the preview: home, browse and search, a recipe, a
-// profile. Sign-in, sign-up, password reset and the legal pages are free.
+// profile. Every other page a signed-out visitor opens (sign-up, password
+// reset, about, privacy, terms, a page that doesn't exist) has its own,
+// separate count (previewOtherPagesPerHour/Day), so they stay open after the
+// preview without being free to loop over. Sign-in itself is never counted;
+// the hard daily data stop per address (utils/visitors.js) covers it.
 export const PUBLIC_PAGE = /^\/(?:browse|recipes\/[0-9a-f-]{36}|u\/[^/]+)?$/i;
 const isPreviewPage = req => (req.method === "GET" || req.method === "HEAD") && PUBLIC_PAGE.test(req.path);
+
+const SIGN_IN_PAGE = /^\/(?:login(?:\/verify|\/resend)?|logout)$/;
+const isOtherPage = req => (req.method === "GET" || req.method === "HEAD")
+  && !PUBLIC_PAGE.test(req.path) && !SIGN_IN_PAGE.test(req.path);
 
 export const NOTICE_MARKER = "<!--visitor-notice-->";
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -109,6 +117,21 @@ function previewUsedUp(req, res, result) {
 // The lockdown switch (Admin > Settings): with signed-out browsing off, a
 // visitor who is not signed in sees only this page, and sign-in, sign-up and
 // the legal pages stay open.
+// Too many other pages from one signed-out address: a short page that keeps
+// sign-in open.
+function otherPagesUsedUp(req, res, result) {
+  if (result.window === "day" && reportOnce(`other:${ipBucket(req.ip)}`)) {
+    audit(req, "preview.other_pages_used", { actorId: null, details: { path: req.path.slice(0, 100) } });
+  }
+  res.set({ "Retry-After": String(result.retryAfter), "Cache-Control": "no-store" });
+  return res.status(429).render("preview-limit.ejs", {
+    title: "Too many pages for now",
+    when: whenText(result.retryAfter),
+    window: "other",
+    signupsOpen: false,
+  });
+}
+
 function previewClosed(req, res) {
   res.set({ "Retry-After": "3600", "Cache-Control": "no-store" });
   return res.status(503).render("preview-limit.ejs", {
@@ -128,6 +151,11 @@ function previewNotice(res, result) {
 // Signed-out visitors without a valid session cookie (people with one are
 // counted in afterSession, once it is known whether they are signed in).
 export function previewGate(req, res, next) {
+  if (!req.visitorSid && isOtherPage(req) && !limitsOff()) {
+    const result = takeOtherPage(ipBucket(req.ip));
+    if (!result.ok) return otherPagesUsedUp(req, res, result);
+    return next();
+  }
   if (req.visitorSid || !isPreviewPage(req)) return next();
   if (!isOn("previewOpen")) return previewClosed(req, res);
   if (limitsOff()) return next();

@@ -1,7 +1,9 @@
 <%- include("partials/header", { title }) %>
 <section class="card narrow error-card">
   <h1><%= title %></h1>
-  <% if (window === "closed") { %>
+  <% if (window === "other") { %>
+  <p>This connection has opened a lot of pages without signing in. You can still sign in; the other pages come back <%= when %>.</p>
+  <% } else if (window === "closed") { %>
   <p>Browsing without an account is switched off for the moment. Sign in to carry on<%= signupsOpen ? ", or create a free account" : "" %>.</p>
   <% } else { %>
   <p>You've used the free preview<%= window === "day" ? " for today" : " for this hour" %>. Create a free account or sign in to keep browsing.</p>

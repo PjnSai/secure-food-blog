@@ -190,6 +190,27 @@ test("QT-08 long-window rate limits survive a restart; tampered saved rows can't
   assert.ok(RateLimiter.saved().size >= 15, "every long-window limiter is registered");
 });
 
+test("QT-20 saved rate-limit rows hold no IP addresses or account ids, yet the counts still apply after a restart", async () => {
+  const signup = RateLimiter.saved().get("signup");
+  const ip = "203.0.113.77";
+  for (let i = 0; i < config.limits.rateSignupPerHour; i++) signup.hit(`signup:${ip}`);
+  await saveQuotaState();
+  const { rows } = await db.query("SELECT id, entries::text AS text FROM limiter_state");
+  assert.ok(rows.length > 0);
+  for (const row of rows) {
+    assert.doesNotMatch(row.text, /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/, `no IPv4 address in ${row.id}`);
+    assert.doesNotMatch(row.text, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/, `no account id in ${row.id}`);
+  }
+  assert.ok(rows.find(r => r.id === "signup").text.includes('"h:'), "keys are stored hashed");
+  signup.hits.clear(); // restart
+  signup.restored.clear();
+  forgetLimiterRestore();
+  await loadQuotaState();
+  assert.equal(signup.hits.size, 0, "nothing is matched until the key is seen again");
+  assert.ok(signup.isBlocked(`signup:${ip}`), "the saved count applies to that address");
+  assert.ok(!signup.isBlocked("signup:203.0.113.78"), "and to no other");
+});
+
 // ------------------------------------------------------------ garbage collector
 
 test("QT-09 housekeeping removes exactly what has expired, and keeps everything else", async () => {

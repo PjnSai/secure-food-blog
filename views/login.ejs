@@ -43,8 +43,9 @@
     </div>
   <% } else { %>
     <h1>Sign in</h1>
-    <form action="/login" method="POST">
+    <form action="/login" method="POST" data-pow="<%= locals.pow || "" %>">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="next" value="<%= locals.next || "" %>">
       <div class="field">
         <label for="email">Email address</label>
         <input id="email" type="email" name="email" autocomplete="username" maxlength="254" required autofocus>
@@ -53,6 +54,7 @@
         <label for="password">Password</label>
         <input id="password" type="password" name="password" autocomplete="current-password" maxlength="128" required>
       </div>
+      <%- include("partials/check", { withTurnstile: Boolean(locals.loginTurnstile), action: "login" }) %>
       <button class="btn btn-block" type="submit">Continue</button>
     </form>
     <p class="small actions"><a href="/forgot-password">Forgot your password?</a> <% if (signupsOpen) { %><span class="muted">·</span> <a href="/signup">Create an account</a><% } %></p>

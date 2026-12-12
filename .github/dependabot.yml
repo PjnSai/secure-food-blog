@@ -1,11 +1,43 @@
 version: 2
 updates:
+  # Node packages. Security fixes come as soon as they're published (turn on
+  # "Dependabot security updates" in the repository settings). Ordinary
+  # updates come weekly, with minor and patch versions grouped into one pull
+  # request. Major versions arrive one per pull request, because they can
+  # break things. How to handle them: docs/maintenance.md.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+      day: monday
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+  # Base images. A new Node or PostgreSQL MAJOR version is a deliberate
+  # change (Render's NODE_VERSION, the CI matrix and Neon's version must
+  # match), so only minor and patch updates are raised automatically.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]

@@ -163,16 +163,37 @@ test("ST-10 passwords, personal data and 2FA secrets are not stored in plain tex
 
 // ------------------------------------------------------------ session hijacking
 
-test("ST-11 session cookie is HttpOnly and SameSite=Lax, and is replaced at login", async () => {
+test("ST-11 session and form cookies are HttpOnly and SameSite=Lax, and the session id is replaced at login (fixation)", async () => {
   const user = await createUser();
   const c = client();
   const loginPage = await c.get("/login");
-  const cookieLine = loginPage.headers.getSetCookie().find(l => l.startsWith("foodblog.sid="));
-  assert.match(cookieLine, /HttpOnly/i);
-  assert.match(cookieLine, /SameSite=Lax/i);
-  const before = sessionCookie(c);
-  await c.login(user);
-  assert.notEqual(sessionCookie(c), before, "session id must change at login (fixation)");
+  const formLine = loginPage.headers.getSetCookie().find(l => l.startsWith("sfb.form="));
+  assert.match(formLine, /HttpOnly/i);
+  assert.match(formLine, /SameSite=Lax/i);
+  assert.equal(sessionCookie(c), undefined, "the sign-in page gives no session");
+  // The password step starts the first session (pending code).
+  await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+  const pendingLine = sessionCookie(c);
+  assert.ok(pendingLine, "a session exists once the password is right");
+  // An attacker plants a session id of their own in the victim's browser
+  // (fixation): signing in must still end on a brand-new id.
+  const attacker = client();
+  const other = await createUser();
+  await attacker.get("/login");
+  await attacker.post("/login", { _csrf: attacker.csrf(), email: other.email, password: other.password });
+  const planted = sessionCookie(attacker);
+  const victim = client();
+  victim.cookies.set("foodblog.sid", planted);
+  // The victim sees a code step they can't complete, so they start again.
+  await victim.get("/login?restart=1");
+  assert.equal((await victim.post("/login", { _csrf: victim.csrf(), email: user.email, password: user.password })).status, 303);
+  await victim.get("/login");
+  await victim.post("/login/verify", { _csrf: victim.csrf(), code: nextCode(user) });
+  assert.equal((await victim.get("/account")).status, 200, "the victim is signed in to their own account");
+  assert.notEqual(sessionCookie(victim), planted, "session id must change at login (fixation)");
+  await c.get("/login");
+  await c.post("/login/verify", { _csrf: c.csrf(), code: nextCode(user) });
+  assert.notEqual(sessionCookie(c), pendingLine, "the code step's session is replaced too");
 });
 
 test("ST-12 a stolen cookie used from a different browser is rejected", async () => {
@@ -511,16 +532,19 @@ test("ST-37 the sign-in code email states the real configured lifetime", async (
   }
 });
 
-test("ST-34 signed-out sessions last 1 hour; signing in starts a normal 8-hour session", async () => {
-  const lifetime = headers => {
-    const line = headers.getSetCookie().find(l => l.startsWith("foodblog.sid="));
+test("ST-34 the signed-out form cookie and the code-step session last 1 hour; signing in starts a normal 8-hour session", async () => {
+  const lifetime = (headers, name = "foodblog.sid") => {
+    const line = headers.getSetCookie().find(l => l.startsWith(`${name}=`));
     return (Date.parse(line.match(/Expires=([^;]+)/i)[1]) - Date.now()) / 3_600_000;
   };
   const c = client();
   const page = await c.get("/login");
-  assert.ok(Math.abs(lifetime(page.headers) - 1) < 0.05, "anonymous session about 1 hour");
+  assert.ok(Math.abs(lifetime(page.headers, "sfb.form") - 1) < 0.05, "form cookie about 1 hour");
   const user = await createUser();
-  const signedIn = await c.login(user);
+  const pending = await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
+  assert.ok(Math.abs(lifetime(pending.headers) - 1) < 0.05, "code-step session about 1 hour");
+  await c.get("/login");
+  const signedIn = await c.post("/login/verify", { _csrf: c.csrf(), code: nextCode(user) });
   assert.ok(Math.abs(lifetime(signedIn.headers) - 8) < 0.05, "signed-in session about 8 hours");
 });
 

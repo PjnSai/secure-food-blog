@@ -8,6 +8,8 @@ import { spawn, execFile } from "node:child_process";
 import net from "node:net";
 import { db } from "../../db/pool.js";
 import { config } from "../../config.js";
+import { createUser } from "./helpers.js";
+import { solvePuzzle } from "../../utils/captcha.js";
 
 const BASE = "https://blog.example.test";
 let child;
@@ -75,15 +77,32 @@ test("PT-02 HTTPS responses send HSTS and upgrade-insecure-requests", async () =
   assert.match(res.headers.get("content-security-policy"), /upgrade-insecure-requests/);
 });
 
-test("PT-03 session cookie uses the __Host- prefix and is Secure, HttpOnly, SameSite=Lax", async () => {
-  const res = await viaProxy("/login", "https");
-  const cookie = res.headers.getSetCookie().find(line => line.startsWith("__Host-foodblog="));
-  assert.ok(cookie, "__Host- cookie set");
-  assert.match(cookie, /; Secure/i);
-  assert.match(cookie, /HttpOnly/i);
-  assert.match(cookie, /SameSite=Lax/i);
-  assert.match(cookie, /Path=\//);
-  assert.doesNotMatch(cookie, /Domain=/i);
+test("PT-03 form and session cookies use the __Host- prefix and are Secure, HttpOnly, SameSite=Lax", async () => {
+  const checkCookie = cookie => {
+    assert.match(cookie, /; Secure/i);
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /SameSite=Lax/i);
+    assert.match(cookie, /Path=\//);
+    assert.doesNotMatch(cookie, /Domain=/i);
+  };
+  const page = await viaProxy("/login", "https");
+  const formCookie = page.headers.getSetCookie().find(line => line.startsWith("__Host-sfb-form="));
+  assert.ok(formCookie, "__Host- form cookie set");
+  checkCookie(formCookie);
+  assert.ok(!page.headers.getSetCookie().some(line => line.startsWith("__Host-foodblog=")), "no session for just opening the page");
+  // The session cookie appears once the password is right.
+  const user = await createUser();
+  const html = await page.text();
+  const answer = solvePuzzle(html.match(/data-pow="([^"]+)"/)[1]);
+  const res = await viaProxy("/login", "https", {
+    method: "POST",
+    headers: { Cookie: formCookie.split(";")[0], Origin: BASE, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ _csrf: html.match(/name="_csrf" value="([^"]+)"/)[1], _pow: answer, email: user.email, password: user.password }).toString(),
+  });
+  assert.equal(res.status, 303);
+  const session = res.headers.getSetCookie().find(line => line.startsWith("__Host-foodblog="));
+  assert.ok(session, "__Host- session cookie set");
+  checkCookie(session);
 });
 
 test("PT-04 a malformed id gets a plain 404 in production, with no stack or error details (the 500 page is checked in EH-01)", async () => {

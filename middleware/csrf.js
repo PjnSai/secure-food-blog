@@ -11,7 +11,6 @@
 import crypto from "node:crypto";
 import { safeEqual } from "../utils/crypto.js";
 import { audit } from "../utils/audit.js";
-import { limits, both } from "./rateLimit.js";
 import { config } from "../config.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -28,33 +27,66 @@ export function getCsrfToken(req) {
   return req.session.csrfToken;
 }
 
-// Makes the token available to templates as `csrfToken` for signed-in
-// visitors (and anyone mid-way through signing in). Anonymous visitors only
-// get a token (and so a session) on pages that contain a form, via
-// withCsrf, so bots crawling public pages don't create sessions.
+// Makes the token available to templates as `csrfToken`: the session's for
+// signed-in visitors (and anyone mid-way through signing in), the form-cookie
+// token for a signed-out visitor who already has the form cookie (so a form
+// shown again after a mistake still works). Nobody gets a session here.
 export function exposeCsrfToken(req, res, next) {
+  req.formKey = readFormKey(req);
   const hasState = Boolean(req.session?.userId || req.session?.pending || req.session?.csrfToken);
-  res.locals.csrfToken = hasState ? getCsrfToken(req) : "";
+  res.locals.csrfToken = hasState ? getCsrfToken(req) : (req.formKey ? formToken(req.formKey) : "");
   next();
 }
 
-// Signed-out visitors get a session only to hold this token (and a sign-in
-// in progress). It lasts 1 hour instead of the usual 8, so repeatedly
-// loading the sign-in page can't fill the session table for long.
-const ANONYMOUS_SESSION_MS = config.limits.anonymousSessionMin * 60_000;
-const newSessionLimit = both(limits.newSession, limits.newSessionSite);
+// Signed-out visitors don't get a session (a database row) just to see a
+// form. Instead their forms use a signed double-submit token (OWASP CSRF
+// Prevention Cheat Sheet): a random "form cookie" (HttpOnly, SameSite=Lax,
+// __Host- prefixed in production) and a token that is an HMAC of it with
+// SESSION_SECRET. Another site can neither read the cookie nor work out the
+// token, so it still can't build a valid form, and bots loading the sign-in
+// page by the thousand cost the database nothing. A session is only created
+// once someone gets a password right (the code step) or signs in.
+export const FORM_COOKIE = config.isProduction ? "__Host-sfb-form" : "sfb.form";
+const FORM_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const FORM_COOKIE_MS = config.limits.anonymousSessionMin * 60_000;
 
+export function readFormKey(req) {
+  const header = req.get("Cookie") ?? "";
+  if (header.length > 8192) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === FORM_COOKIE) {
+      const value = part.slice(eq + 1).trim();
+      return FORM_KEY_RE.test(value) ? value : null;
+    }
+  }
+  return null;
+}
+
+export const formToken = key => crypto.createHmac("sha256", config.sessionSecret)
+  .update(`csrf-form:${key}`).digest("base64url");
+
+// The form cookie for this visitor, set now if they don't have one yet.
+export function ensureFormKey(req, res) {
+  req.formKey ??= readFormKey(req);
+  if (!req.formKey) {
+    req.formKey = crypto.randomBytes(32).toString("base64url");
+    res.cookie(FORM_COOKIE, req.formKey, {
+      httpOnly: true, secure: config.isProduction, sameSite: "lax", path: "/", maxAge: FORM_COOKIE_MS,
+    });
+  }
+  return req.formKey;
+}
+
+// For pages with a form. Signed-in visitors (and anyone part-way through
+// signing in) use their session's token; everyone else the form-cookie one.
+// Every visitor who isn't signed in also gets the form cookie, because the
+// browser check on sign-in forms is tied to it (utils/captcha.js).
 export function withCsrf(req, res, next) {
-  const setUp = () => {
-    if (!req.session.userId) req.session.cookie.maxAge = ANONYMOUS_SESSION_MS;
-    res.locals.csrfToken = getCsrfToken(req);
-    next();
-  };
-  // A brand-new anonymous session costs a database row, and bots can ask
-  // for thousands. Limit how fast one address can start new ones (visitors
-  // who already have a session are not counted).
-  if (!req.session.userId && !req.session.csrfToken) return newSessionLimit(req, res, setUp);
-  return setUp();
+  if (!req.session?.userId) ensureFormKey(req, res);
+  const hasState = Boolean(req.session?.userId || req.session?.pending || req.session?.csrfToken);
+  res.locals.csrfToken = hasState ? getCsrfToken(req) : formToken(req.formKey);
+  next();
 }
 
 function reject(req, res, reason) {
@@ -85,10 +117,13 @@ export function verifyOrigin(req, res, next) {
 
 export function verifyCsrfToken(req, res, next) {
   if (SAFE_METHODS.has(req.method)) return next();
-  const expected = req.session?.csrfToken;
   const submitted = typeof req.body?._csrf === "string" ? req.body._csrf : "";
-  if (!expected || !submitted || !safeEqual(expected, submitted)) {
-    return reject(req, res, "bad-token");
-  }
+  const expected = req.session?.csrfToken;
+  const formKey = req.formKey ?? readFormKey(req);
+  // Either the session's token, or (signed-out forms) the form-cookie token.
+  const valid = Boolean(submitted) && (
+    (expected && safeEqual(expected, submitted))
+    || (formKey && safeEqual(formToken(formKey), submitted)));
+  if (!valid) return reject(req, res, "bad-token");
   return next();
 }

@@ -36,6 +36,31 @@ export function normaliseEmail(email) {
   return String(email ?? "").trim().toLowerCase();
 }
 
+// The inbox an address delivers to. Many providers ignore anything after a
+// "+" (you+food@example.com reaches you@example.com), and Gmail also ignores
+// dots, so one person could otherwise open any number of accounts, each with
+// its own allowances, from a single inbox. Used only to spot that, never to
+// sign in or to send email (mail always goes to the address that was typed).
+const DOTLESS_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
+export function mailboxAddress(email) {
+  const value = normaliseEmail(email);
+  const at = value.lastIndexOf("@");
+  if (at < 1) return value;
+  let local = value.slice(0, at);
+  let domain = value.slice(at + 1);
+  const plus = local.indexOf("+");
+  if (plus > 0) local = local.slice(0, plus);
+  if (DOTLESS_DOMAINS.has(domain)) {
+    local = local.replace(/\./g, "");
+    domain = "gmail.com";
+  }
+  return `${local}@${domain}`;
+}
+
+export function mailboxIndex(email, key) {
+  return crypto.createHmac("sha256", key).update(`mailbox:${mailboxAddress(email)}`).digest("hex");
+}
+
 // Keyed HMAC of the normalised email. Lets us find an account and enforce
 // unique emails with an index, without storing the email in plain text.
 // Without the separate EMAIL_INDEX_KEY an attacker with the database cannot

@@ -44,5 +44,9 @@ services:
         sync: false
       - key: SECURITY_CONTACT    # contact address for privacy requests, complaints and security reports
         sync: false
+      - key: TURNSTILE_SITE_KEY  # optional: Cloudflare Turnstile on sign-up and forgot password (set both or neither)
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
       - key: ORIGIN_SECRET       # only with Cloudflare in front: the value its transform rule adds (npm run secrets style, 32+ chars)
         sync: false

@@ -6,7 +6,7 @@
   <p class="actions"><a class="btn" href="/login">Sign in</a> <a class="btn btn-secondary" href="/browse">Browse recipes</a></p>
   <% } else { %>
   <% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
-  <form action="/signup" method="POST">
+  <form action="/signup" method="POST" data-pow="<%= locals.pow || "" %>">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
     <input type="hidden" name="_t" value="<%= signupStamp %>">
     <div class="hp-field" aria-hidden="true">
@@ -40,6 +40,7 @@
     <div class="field">
       <label class="check"><input type="checkbox" name="agree" required> <span>I'm 13 or older and I agree to the <a href="/terms" target="_blank" rel="noopener">terms of use</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>.</span></label>
     </div>
+    <%- include("partials/check", { withTurnstile: true, action: "signup" }) %>
     <button class="btn btn-block" type="submit">Create account</button>
   </form>
   <p class="small">Already have an account? <a href="/login">Sign in</a></p>

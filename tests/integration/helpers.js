@@ -9,8 +9,8 @@ import { encrypt } from "../../utils/crypto.js";
 import { generateSecret, hotp, currentStep } from "../../utils/totp.js";
 import app from "../../index.js";
 import { outbox } from "../../utils/mailer.js";
-import { signedSessionId } from "../../utils/visitors.js";
 import { signupStamp } from "../../utils/signupGuard.js";
+import { solvePuzzle } from "../../utils/captcha.js";
 
 export { db };
 export const UA = "IntegrationTest/1.0";
@@ -141,6 +141,10 @@ export class Client {
     this.store(res);
     const text = await res.text();
     if (method === "GET") this.lastHtml = text;
+    // A page that is shown again after a refused form carries a new puzzle,
+    // as it would in a browser.
+    const puzzle = text.match(/data-pow="([^"]+)"/);
+    if (puzzle) this.lastPuzzle = puzzle[1];
     return { status: res.status, text, headers: res.headers, location: res.headers.get("location") };
   }
 
@@ -152,12 +156,30 @@ export class Client {
   // sign-up checks themselves (tests/integration/signup-guard.test.js) send
   // their own stamps, or none, by passing "_t" explicitly.
   agedSignupStamp(ageMs = 60_000) {
-    const sid = signedSessionId(this.cookieHeader(), "foodblog.sid");
-    return sid ? signupStamp(sid, Date.now() - ageMs) : "";
+    const key = this.cookies.get("sfb.form");
+    return key ? signupStamp(key, Date.now() - ageMs) : "";
   }
 
+  // The answer to the browser check on the most recently loaded page, as the
+  // site's script (public/js/check.js) would fill it in.
+  puzzleAnswer() {
+    const puzzle = this.lastPuzzle;
+    this.lastPuzzle = null; // each puzzle works once
+    return puzzle ? solvePuzzle(puzzle) : "";
+  }
+
+  // Forms with the browser check get the answer filled in, as a browser with
+  // JavaScript would, unless the test passes "_pow" itself (tests CP-*).
   post(path, form, options = {}) {
     if (path === "/signup" && form && !("_t" in form)) form = { ...form, _t: this.agedSignupStamp() };
+    if (["/signup", "/login", "/forgot-password"].includes(path) && form && !("_pow" in form)) {
+      form = { ...form, _pow: this.puzzleAnswer() };
+    }
+    // The sign-in form carries where to go afterwards in a hidden field.
+    if (path === "/login" && form && !("next" in form)) {
+      const next = this.lastHtml.match(/name="next" value="([^"]*)"/);
+      if (next?.[1]) form = { ...form, next: next[1].replace(/&amp;/g, "&") };
+    }
     return this.request("POST", path, { ...options, form });
   }
 
@@ -184,8 +206,10 @@ export function sessionCookie(client) {
   return client.cookies.get("foodblog.sid");
 }
 
+// A page without its per-visitor random parts (form token, browser-check
+// puzzle), so two pages can be compared for everything else.
 export function textOnly(html) {
-  return html.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
+  return html.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "").replace(/ data-pow="[^"]*"/g, "");
 }
 
 // Emails are sent in the background; in tests they are collected in the

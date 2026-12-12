@@ -44,11 +44,13 @@ CREATE TABLE users (
     terms_accepted_at  TIMESTAMPTZ,                         -- when the terms and privacy notice were accepted
     terms_version      VARCHAR(20),                         -- which version (utils/legal.js)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_login_at      TIMESTAMPTZ
+    last_login_at      TIMESTAMPTZ,
+    mailbox_hash       CHAR(64)                             -- HMAC of the inbox (you+x@ = you@): one account per inbox (migration 011)
 );
 CREATE UNIQUE INDEX users_verify_token_idx ON users (verify_token_hash) WHERE verify_token_hash IS NOT NULL;
 CREATE UNIQUE INDEX users_verify_token_prev_idx ON users (verify_token_prev_hash) WHERE verify_token_prev_hash IS NOT NULL;
 CREATE UNIQUE INDEX users_reset_token_idx  ON users (reset_token_hash)  WHERE reset_token_hash  IS NOT NULL;
+CREATE INDEX users_mailbox_idx ON users (mailbox_hash) WHERE mailbox_hash IS NOT NULL;
 
 CREATE TABLE recipes (
     recipe_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),

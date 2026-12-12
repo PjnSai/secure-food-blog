@@ -95,13 +95,17 @@ test("FT-50 a third confirmation email drops the oldest link", async () => {
   const email = "three.links@example.test";
   const c = client();
   await c.get("/signup");
+  // Each attempt opens the sign-up page again, as a person would (each form
+  // carries its own one-use browser-check puzzle).
   const body = () => ({ _csrf: c.csrf(), firstName: "Ada", lastName: "Cook", email, password: PASSWORD, passwordConfirm: PASSWORD, agree: "on" });
   await c.post("/signup", body());
   const first = pathOf(linkIn(await waitForMail(email, /Confirm your email/)));
   let stamp = Date.now();
+  await c.get("/signup");
   await c.post("/signup", body());
   const second = pathOf(linkIn(await waitForMail(email, /Confirm your email/, { after: stamp })));
   stamp = Date.now();
+  await c.get("/signup");
   await c.post("/signup", body());
   const third = pathOf(linkIn(await waitForMail(email, /Confirm your email/, { after: stamp })));
   assert.equal(new Set([first, second, third]).size, 3);
@@ -808,8 +812,10 @@ test("FT-36 break-glass reset link script: prints a one-time link and flags it",
 
 // ------------------------------------------------------------ trusted browser (14 days)
 
+// "Start again" (restart=1) shows the password form even if a code step was
+// left open, as a person would get it from the code page's link.
 async function signInTrusting(c, user, { trust = true } = {}) {
-  await c.get("/login");
+  await c.get("/login?restart=1");
   await c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
   await c.get("/login");
   const form = { _csrf: c.csrf(), code: (await import("./helpers.js")).nextCode(user) };
@@ -818,7 +824,7 @@ async function signInTrusting(c, user, { trust = true } = {}) {
 }
 
 async function passwordOnly(c, user) {
-  await c.get("/login");
+  await c.get("/login?restart=1");
   return c.post("/login", { _csrf: c.csrf(), email: user.email, password: user.password });
 }
 
@@ -926,7 +932,8 @@ test("ST-30 trusted browsers don't change sign-in responses for wrong passwords 
   const unknown = await c.post("/login", { _csrf: c.csrf(), email: "nobody@example.test", password: "wrong password here" });
   assert.equal(wrong.status, 401);
   assert.equal(unknown.status, 401);
-  const strip = h => h.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "");
+  // Per-visitor random parts (form token, browser-check puzzle) aside.
+  const strip = h => h.replace(/<input type="hidden" name="_csrf"[^>]*>/g, "").replace(/ data-pow="[^"]*"/g, "");
   assert.equal(strip(wrong.text), strip(unknown.text));
 });
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
   encrypt, decrypt, emailIndex, normaliseEmail, hashToken, randomToken, safeEqual, maskEmail,
+  mailboxAddress, mailboxIndex,
 } from "../../utils/crypto.js";
 
 const key = crypto.randomBytes(32);
@@ -61,4 +62,25 @@ test("safeEqual compares correctly", () => {
 test("maskEmail hides most of the local part", () => {
   assert.equal(maskEmail("pujan@example.com"), "p****@example.com");
   assert.equal(maskEmail("a@b.com"), "a**@b.com");
+});
+
+test("EM-01 addresses that reach the same inbox give the same mailbox value; different inboxes don't", () => {
+  const same = [
+    ["you+food@example.com", "you@example.com"],
+    ["You+A+B@Example.COM", "you@example.com"],
+    ["j.o.h.n@gmail.com", "john@gmail.com"],
+    ["J.Ohn+blog@googlemail.com", "john@gmail.com"],
+  ];
+  for (const [a, b] of same) {
+    assert.equal(mailboxAddress(a), b, a);
+    assert.equal(mailboxIndex(a, key), mailboxIndex(b, key), a);
+  }
+  // Dots only matter at Gmail; a "+" at the very start isn't a tag.
+  assert.notEqual(mailboxIndex("j.ohn@example.com", key), mailboxIndex("john@example.com", key));
+  assert.equal(mailboxAddress("+x@example.com"), "+x@example.com");
+  assert.notEqual(mailboxIndex("you@example.com", key), mailboxIndex("you@example.org", key));
+  // Keyed and separate from the email index: the database alone can't be
+  // used to test guesses, and the two values never collide.
+  assert.notEqual(mailboxIndex("you@example.com", key), mailboxIndex("you@example.com", crypto.randomBytes(32)));
+  assert.notEqual(mailboxIndex("you@example.com", key), emailIndex("you@example.com", key));
 });

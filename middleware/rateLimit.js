@@ -97,17 +97,5 @@ export const limits = {
     message: "Search is very busy right now. Please try again in a minute, or browse by tag.",
   }),
   upload: rateLimit({ name: "upload", windowMs: 60 * 60_000, max: () => limit("rateUploadPerHour"), keyFn: perAccountOrIp }),
-  // Each new anonymous visitor on a page with a form gets a session row in
-  // the database, so creating them is limited per address.
-  newSession: rateLimit({ name: "new-session", windowMs: 10 * 60_000, max: () => limit("rateNewSession10Min") }),
-  newSessionSite: rateLimit({
-    name: "new-session-site",
-    windowMs: 60 * 60_000,
-    max: () => limit("rateNewSessionSiteHour"),
-    keyFn: () => "all",
-    message: "The site is very busy right now. Please try again in a few minutes.",
-  }),
 };
 
-// Runs two limiters in a row (both must allow the request).
-export const both = (first, second) => (req, res, next) => first(req, res, () => second(req, res, next));

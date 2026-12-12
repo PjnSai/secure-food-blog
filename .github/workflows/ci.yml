@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,8 +16,9 @@ concurrency:
 
 jobs:
   test:
+    name: Tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +42,8 @@ jobs:
       - run: npm ci
       - name: Check dependencies for known vulnerabilities
         run: npm audit --omit=dev --audit-level=high
+      - name: Check every file parses
+        run: for f in $(git ls-files '*.js'); do node --check "$f" || exit 1; done
       - name: Create test database
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE foodblog_test"
@@ -67,3 +71,41 @@ jobs:
           SESSION_SECRET=$(openssl rand -base64 36)
           ENV
       - run: npm test
+      - name: Generated docs are up to date
+        run: |
+          npm run limits-doc
+          npm run test-catalogue
+          git diff --exit-code -- docs/limits.md docs/testing/test-catalogue.md
+
+  container:
+    name: Container build, tests and image scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+      - name: Run the whole test suite inside the containers
+        run: docker compose --profile test run --rm --build test
+      - name: Build the production image
+        run: docker build --target production -t secure-food-blog:${{ github.sha }} .
+      - name: Start it and check the health check answers
+        run: |
+          docker run -d --name app --read-only --tmpfs /tmp --cap-drop ALL \
+            -e NODE_ENV=development -e DB_HOST=127.0.0.1 -e DB_PORT=5432 -e DB_NAME=x -e DB_USER=x -e DB_PASSWORD=x \
+            -e ENCRYPTION_KEY=$(openssl rand -hex 32) -e EMAIL_INDEX_KEY=$(openssl rand -hex 32) \
+            -e PEPPER=$(openssl rand -base64 36) -e SESSION_SECRET=$(openssl rand -base64 36) \
+            -p 3000:3000 secure-food-blog:${{ github.sha }}
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:3000/healthz && break; sleep 1; done
+          test "$(docker inspect -f '{{.Config.User}}' app)" = "node"
+          docker rm -f app
+      - name: Scan the image for known vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: secure-food-blog:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"

@@ -8,7 +8,21 @@
 // shutdown, and loaded again after a restart (utils/quotaState.js). So a
 // restart, or the free host putting the app to sleep, doesn't give anyone a
 // fresh allowance of sign-ups, emails or sign-in attempts.
+//
+// Many keys contain an IP address or an account id. They are saved as keyed
+// hashes, not as they are, so the table never holds anyone's address (UK
+// GDPR data minimisation): a saved count is matched to its key again the
+// next time that key is checked.
+import crypto from "node:crypto";
+
 const SAVED = new Map(); // id -> limiter
+let hashKey = null;
+const storedKey = key => {
+  hashKey ??= process.env.SESSION_SECRET
+    ? crypto.createHash("sha256").update(`limiter-state:${process.env.SESSION_SECRET}`).digest()
+    : crypto.randomBytes(32);
+  return `h:${crypto.createHmac("sha256", hashKey).update(key).digest("base64url").slice(0, 32)}`;
+};
 const MAX_SAVED_KEYS = 5000;
 export const LONG_WINDOW_MS = 15 * 60_000;
 
@@ -19,6 +33,7 @@ export class RateLimiter {
     this.maxKeys = maxKeys;
     this.now = now;
     this.hits = new Map();
+    this.restored = new Map(); // saved counts not yet matched to a key (stored key -> entry)
     this.id = id;
     if (id && windowMs >= LONG_WINDOW_MS) {
       if (SAVED.has(id)) throw new Error(`Two rate limiters share the id ${id}`);
@@ -30,12 +45,28 @@ export class RateLimiter {
     return SAVED;
   }
 
-  // Live counters worth keeping: [key, count, resetAt], busiest first, capped.
+  // Live counters worth keeping: [stored key, count, resetAt], busiest
+  // first, capped. Saved counts not yet matched are kept too, so two restarts
+  // in a row don't lose them.
   snapshot(now = this.now()) {
     const live = [];
-    for (const [key, entry] of this.hits) if (entry.resetAt > now) live.push([key, entry.count, entry.resetAt]);
+    for (const [key, entry] of this.hits) if (entry.resetAt > now) live.push([storedKey(key), entry.count, entry.resetAt]);
+    for (const [key, entry] of this.restored) if (entry.resetAt > now) live.push([key, entry.count, entry.resetAt]);
     live.sort((a, b) => b[1] - a[1]);
     return live.slice(0, MAX_SAVED_KEYS);
+  }
+
+  // A saved count for this key (from before a restart) joins the live one.
+  claim(key, now = this.now()) {
+    if (!this.restored.size) return;
+    const stored = storedKey(key);
+    const saved = this.restored.get(stored);
+    if (!saved) return;
+    this.restored.delete(stored);
+    if (saved.resetAt <= now) return;
+    const entry = this.hits.get(key);
+    if (entry && entry.resetAt > now) entry.count = Math.max(entry.count, saved.count);
+    else this.hits.set(key, { count: saved.count, resetAt: saved.resetAt });
   }
 
   // Merges saved counters back in. Never lowers a live count, and ignores
@@ -49,6 +80,14 @@ export class RateLimiter {
       const [key, count, resetAt] = item;
       if (typeof key !== "string" || key.length > 200 || !Number.isInteger(count) || count < 1) continue;
       if (!Number.isFinite(resetAt) || resetAt <= now || resetAt > now + this.windowMs) continue;
+      if (key.startsWith("h:")) {
+        const waiting = this.restored.get(key);
+        if (waiting) waiting.count = Math.max(waiting.count, count);
+        else if (this.restored.size < MAX_SAVED_KEYS) this.restored.set(key, { count, resetAt });
+        restored += 1;
+        continue;
+      }
+      // Rows saved before keys were hashed: used as they are.
       const entry = this.hits.get(key);
       if (entry && entry.resetAt > now) {
         entry.count = Math.max(entry.count, count);
@@ -67,6 +106,7 @@ export class RateLimiter {
   // Records one attempt. Returns { allowed, retryAfterSeconds }.
   hit(key) {
     const now = this.now();
+    this.claim(key, now);
     let entry = this.hits.get(key);
     if (!entry || entry.resetAt <= now) {
       if (!entry && this.hits.size >= this.maxKeys) this.sweep(now);
@@ -92,6 +132,7 @@ export class RateLimiter {
   // True when the key has used up its allowance in the current window
   // (without counting another attempt).
   isBlocked(key) {
+    this.claim(key);
     const entry = this.hits.get(key);
     return Boolean(entry && entry.resetAt > this.now() && entry.count >= this.max);
   }
@@ -102,6 +143,7 @@ export class RateLimiter {
 
   // How many attempts the key has used in the current window (0 when none).
   used(key) {
+    this.claim(key);
     const entry = this.hits.get(key);
     return entry && entry.resetAt > this.now() ? entry.count : 0;
   }
@@ -110,12 +152,14 @@ export class RateLimiter {
   // limit counts mistakes and real costs, not people using the site normally.
   // Never goes below zero, so it can't be used to bank extra attempts.
   refund(key) {
+    this.claim(key);
     const entry = this.hits.get(key);
     if (entry && entry.resetAt > this.now() && entry.count > 0) entry.count -= 1;
   }
 
   sweep(now = this.now()) {
     for (const [key, entry] of this.hits) if (entry.resetAt <= now) this.hits.delete(key);
+    for (const [key, entry] of this.restored) if (entry.resetAt <= now) this.restored.delete(key);
   }
 }
 

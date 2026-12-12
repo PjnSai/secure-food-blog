@@ -1,0 +1,93 @@
+# Local development in containers, the same on any computer:
+#
+#   docker compose up --build          the app on http://localhost:3000 with its own database
+#   docker compose --profile test run --rm test     the full test suite against a throwaway database
+#   docker compose down                stop (add -v to also delete the local database)
+#
+# Secrets come from your .env (npm run secrets, or
+# docker compose run --rm app npm run secrets). The database settings below
+# override the ones in .env so the app talks to the container database.
+# Only bound to 127.0.0.1, so nothing is reachable from your network.
+name: secure-food-blog
+
+x-db: &db
+  image: postgres:16-alpine
+  environment: &db-env
+    POSTGRES_USER: owner
+    POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-local-owner-only}
+    BLOG_APP_PASSWORD: ${DOCKER_DB_PASSWORD:-local-app-only}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U owner -d $${POSTGRES_DB}"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  db:
+    <<: *db
+    environment:
+      <<: *db-env
+      POSTGRES_DB: foodblog
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+      - ./docker/03-app-password.sh:/docker-entrypoint-initdb.d/03-app-password.sh:ro
+    ports: ["127.0.0.1:5433:5432"]
+
+  app:
+    build: { context: ., target: production }
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: development
+      APP_BASE_URL: http://localhost:3000
+      TRUST_PROXY: "0"
+      DATABASE_URL: ""
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: foodblog
+      DB_USER: blog_app
+      DB_PASSWORD: ${DOCKER_DB_PASSWORD:-local-app-only}
+      DB_SSL: "off"
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  # Test database: lives in memory and is thrown away afterwards.
+  db-test:
+    <<: *db
+    profiles: [test]
+    environment:
+      <<: *db-env
+      POSTGRES_DB: foodblog_test
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+      - ./docker/03-app-password.sh:/docker-entrypoint-initdb.d/03-app-password.sh:ro
+
+  test:
+    build: { context: ., target: test }
+    profiles: [test]
+    environment:
+      DB_HOST: db-test
+      DB_PORT: "5432"
+      DB_NAME: foodblog_test
+      DB_USER: blog_app
+      DB_PASSWORD: ${DOCKER_DB_PASSWORD:-local-app-only}
+      # Throwaway keys for the test run only (never used for real data).
+      ENCRYPTION_KEY: 1111111111111111111111111111111111111111111111111111111111111111
+      EMAIL_INDEX_KEY: 2222222222222222222222222222222222222222222222222222222222222222
+      PEPPER: test-pepper-not-secret-000000000000000000
+      SESSION_SECRET: test-session-not-secret-0000000000000000
+    depends_on:
+      db-test: { condition: service_healthy }
+
+volumes:
+  pgdata:

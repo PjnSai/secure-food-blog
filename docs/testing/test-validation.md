@@ -208,6 +208,52 @@ Each change below was made to a copy of the code, the listed tests were run and 
 | N82 | The lockdown switch no longer closes the signed-out public pages | LD-01, LD-03, LD-05, LD-06 |
 | N83 | The lockdown switch no longer closes pages for a signed-out visitor who has a session cookie | LD-03 |
 
+## Checks added in the browser-check and form-cookie audit (9 December)
+
+Each change was made to a copy of the code, the listed tests were run and
+failed, and the change was undone. All 18 were caught.
+
+| # | Protection removed or broken | Caught by |
+|---|---|---|
+| N84 | The puzzle's signature is not checked (any made-up or other visitor's puzzle accepted) | CP-01, CP-02, CP-06 |
+| N85 | A solved puzzle can be used again | CP-01, CP-06 |
+| N86 | Expired puzzles are accepted | CP-02 |
+| N87 | The answer itself is not checked (any number accepted) | CP-02 |
+| N88 | Sign-in no longer asks for the browser check | CP-04 |
+| N89 | Sign-up no longer asks for the browser check | CP-05, CP-06, CP-07 |
+| N90 | Forgot password no longer asks for the browser check | CP-05 |
+| N91 | A refused Turnstile token is accepted | CP-07 |
+| N92 | Turnstile fails open when Cloudflare can't be reached | CP-07 |
+| N100 | A Turnstile token made for another form is accepted | CP-07 |
+| N101 | Sign-in doesn't ask for Turnstile during a password-guessing attack | CP-09 |
+| N93 | The signed-out form token is not tied to the form cookie | CS-01 |
+| N94 | The whole-site sign-up limits are removed | RT-12, RT-14 |
+| N95 | The whole-site sign-up limits count refused (bot or invalid) sign-ups again | RT-14 |
+| N96 | New accounts skip the whole-site search cap too | RT-17 |
+| N97 | Established members are stopped by the whole-site search cap | RT-17 |
+| N98 | Opening a signed-out form creates a session row again | CS-02, RT-06 |
+| N99 | The sign-up stamp's signature is not checked (now tied to the form cookie) | SG-04 |
+
+## Checks added for signed-out pages outside the preview (10 December)
+
+| # | Protection removed or broken | Caught by |
+|---|---|---|
+| N102 | Sign-up, reset, about, privacy, terms and unknown pages not counted for signed-out visitors | VL-14, VL-15 |
+| N103 | Sign-in counted with them (could lock a visitor out of signing in) | VL-14 |
+| N104 | No hard daily data stop for a signed-out address | VL-16 |
+| N105 | The stop also applied to signed-in members at that address | VL-16 |
+| N106 | Only the hourly count applies (no daily count) | VL-14, VL-15 |
+| N107 | Sign-up looks up only the exact address, so you+food@ opens a second account | SG-09 |
+| N108 | Account-email limits keyed by the exact address, so aliases each get their own allowance | SG-12 |
+| N109 | No special case for a link with broken %-encoding (500 page, stack trace in the log) | HD-24 |
+| N110 | Key rotation recomputes the email index but not the inbox index | KR-03 |
+| N111 | Housekeeping never fills in the inbox value for older accounts | SG-13 |
+| N112 | The "+tag" is not removed when working out the inbox | EM-01 |
+| N113 | Sign-in looks up only the exact address | SG-11 |
+| N114 | Rate-limit counts saved with the raw key (IP address) | QT-20 |
+| N115 | A saved count is not matched again when the key is checked after a restart | QT-20 |
+| N116 | The privacy notice states a typed-in number instead of the live setting | HD-25 |
+
 ## Problems found by this validation, and fixed
 
 Validating the tests also found real issues, which were fixed before the
@@ -224,7 +270,16 @@ results above were recorded:
 | The route-level limiter wiring was only tested for 9 of 17 limiters, so removing the site-wide sign-up limit failed no test | RT-11 to RT-14 read the route table: every POST route needs a limiter, every limiter must be attached, sign-up needs all four |
 | A single address could use the whole site's daily signed-out budget (about 25 minutes at the old per-address rate) and show "busy" to everyone | Per-address daily cap `anonPagesPerAddressDay`; BT-21, BC-20, BC-21 |
 | ST-35 left its stalled connections open when it failed, so a failing run hung instead of reporting | The connections are now always closed, even when the test fails |
+| Scripts could use up the WHOLE SITE's sign-up allowance with junk posts (it was counted before the bot checks), so real people couldn't sign up that day | The site-wide limits now count only sign-ups that pass every check; RT-14 |
+| Scripts loading the sign-in page from many addresses could use up the site-wide "new session" cap (300 an hour), after which nobody could open the sign-in page | Signed-out forms no longer need a session (signed form cookie), so the cap was removed; RT-06, CS-01, CS-02 |
+| After the preview, a signed-out script could keep loading sign-up, about, privacy, terms, sign-in, unknown pages or the stylesheet (only the general 60-a-minute limit applied), so two addresses could use the whole signed-out data share | Those pages now have their own count (20 an hour, 40 a day; sign-in not counted), and every signed-out address has a hard daily stop of 5 MB covering everything it is sent; VL-14 to VL-16 |
+| Scripts searching from many addresses could use up the site-wide search cap and switch search off for members | Established members no longer count towards it; RT-17 |
 | HD-16 passed on a fresh database but failed on the second run, because the append-only audit log keeps the rows an earlier run inserted | The test now marks its own rows with a per-run suffix and checks only those |
+| One inbox could open many accounts (you+1@, you+2@, Gmail dots), each with its own allowances, and get round the per-address email limits | One account per inbox (migration 011, keyed inbox fingerprint); SG-09 to SG-13, EM-01, KR-03 |
+| A link with broken %-encoding gave a 500 page and wrote a stack trace to the log on every request (log flooding) | Plain 400 page, nothing logged; HD-24 |
+| The privacy notice said unconfirmed sign-ups are removed after 7 days; the setting is 2 | The figure now comes from the live setting; HD-25 |
+| The privacy notice said IP addresses are never written to disk outside the security log, but saved rate-limit counts used them as keys | Saved keys are keyed hashes; QT-20. Notice updated |
+| The four site images had picked up extra hidden metadata when they were copied between computers | Restored the committed versions, which have none |
 
 ## How to repeat it
 

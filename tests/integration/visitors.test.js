@@ -117,8 +117,9 @@ test("VL-04 a made-up session cookie is treated as no cookie, and a real signed-
   assert.equal((await forged.get("/browse")).status, 429, "the forged cookie didn't escape the preview");
   resetVisitors();
   const form = client();
-  await form.get("/login"); // a real session that holds only a form token
-  assert.ok(form.cookies.get("foodblog.sid"), "the visitor has a real session cookie");
+  await form.get("/login"); // a form cookie, no session
+  assert.ok(form.cookies.get("sfb.form"), "the visitor has a form cookie");
+  assert.equal(form.cookies.get("foodblog.sid"), undefined, "and no session");
   for (let i = 0; i < L().previewPagesPerHour; i++) assert.equal((await form.get("/browse")).status, 200);
   assert.equal((await form.get("/browse")).status, 429, "a signed-out session is still a signed-out visitor");
 });
@@ -237,8 +238,12 @@ test("VL-10 near the end of the day's data, a made-up cookie or a signed-out ses
   const member = await createUser();
   const m = client();
   await m.login(member);
+  // A real signed-out session: the password was right, the code not yet given.
+  const half = await createUser();
   const form = client();
   await form.get("/login");
+  await form.post("/login", { _csrf: form.csrf(), email: half.email, password: half.password });
+  assert.ok(form.cookies.get("foodblog.sid"), "a real session cookie");
   recordSent("203.0.113.9", Math.ceil(config.limits.outMbPerDay * config.limits.outSignedOutPct / 100) * MB);
   const forged = await fetch(`${server.base}/browse`, { headers: { Cookie: "foodblog.sid=s%3Aabc.def", "User-Agent": "x" } });
   assert.equal(forged.status, 503, "a forged cookie is no cookie");
@@ -296,4 +301,63 @@ test("VL-13 one account holds at most maxSessionsPerUser signed-in sessions: a n
   const other = await createUser();
   await client().login(other);
   assert.equal((await db.query(`SELECT 1 FROM "session" WHERE sess->>'userId' = $1`, [member.user_id])).rows.length, 3, "another account's sign-in doesn't touch this one's sessions");
+});
+
+test("VL-14 after the preview, sign-up, reset, about, privacy, terms and unknown pages stay open but share their own count (previewOtherPagesPerHour); sign-in is never refused by it", async () => {
+  config.limits.previewOtherPagesPerHour = 12; // the real 20 needs more requests; the same code path
+  const c = client();
+  for (let i = 0; i < L().previewPagesPerHour; i++) await c.get("/browse");
+  assert.equal((await c.get("/")).status, 429, "the preview is used up");
+  const pages = ["/signup", "/forgot-password", "/about", "/privacy", "/terms", "/no-such-page"];
+  const codes = [];
+  for (let i = 0; i < L().previewOtherPagesPerHour; i++) codes.push((await c.get(pages[i % pages.length])).status);
+  assert.deepEqual([...new Set(codes)].sort(), [200, 404], `each opens normally until the count is reached: ${codes}`);
+  const refused = await c.get("/privacy");
+  assert.equal(refused.status, 429);
+  assert.match(refused.text, /You can still sign in/);
+  assert.match(refused.text, /href="\/login"/);
+  assert.doesNotMatch(refused.text, /href="\/signup"/, "doesn't offer a page it would refuse");
+  assert.ok(Number(refused.headers.get("retry-after")) > 0);
+  assert.equal((await c.get("/no-such-page")).status, 429, "unknown pages are counted too (bots probing paths)");
+  for (let i = 0; i < 5; i++) assert.equal((await c.get("/login")).status, 200, "sign-in stays open");
+  // Members never use this count.
+  const member = client();
+  await member.login(await createUser());
+  assert.equal((await member.get("/privacy")).status, 200);
+});
+
+test("VL-15 the day count (previewOtherPagesPerDay) takes over once the hour count is moved on", async () => {
+  config.limits.previewOtherPagesPerHour = 10;
+  config.limits.previewOtherPagesPerDay = 15;
+  const c = client();
+  for (let i = 0; i < 10; i++) assert.equal((await c.get("/terms")).status, 200);
+  assert.equal((await c.get("/terms")).status, 429);
+  const { previewOtherHour } = await import("../../utils/visitors.js");
+  previewOtherHour.hits.clear(); // an hour later
+  for (let i = 0; i < 5; i++) assert.equal((await c.get("/terms")).status, 200);
+  const dayRefusal = await c.get("/terms");
+  assert.equal(dayRefusal.status, 429, "the day count is reached");
+  assert.ok(Number(dayRefusal.headers.get("retry-after")) > 3600, "comes back at the end of the day window");
+});
+
+test("VL-16 a signed-out address past previewStopMbPerDay gets nothing at all until midnight UTC: pages, sign-in, styles, scripts; members at the same address are not affected", async () => {
+  const user = await createUser();
+  const member = client();
+  await member.login(user); // signed in before the address is stopped
+  // Bring the address to a few KB under the stop (its sign-in above already counted).
+  const { visitorBytesToday } = await import("../../utils/visitors.js");
+  recordVisitorBytes({ address: LOCAL, bytes: L().previewStopMbPerDay * MB - visitorBytesToday({ address: LOCAL }) - 1000 });
+  const c = client();
+  const under = await c.get("/login");
+  assert.equal(under.status, 200, `just under the stop: still open (${under.text.slice(0, 120)})`);
+  // The first refusal says why in a few bytes; after that, for a while, the
+  // connection is just closed (nothing sent at all).
+  const first = await c.get("/login");
+  assert.equal(first.status, 429, "sign-in refused");
+  assert.match(first.text, /returns at midnight UTC/);
+  assert.ok(first.text.length < 200, "the refusal is a few bytes, not a page");
+  for (const path of ["/login", "/signup", "/terms", "/styles/main.css", "/js/site.js", "/browse"]) {
+    await assert.rejects(c.get(path), /fetch failed/, `${path}: nothing sent`);
+  }
+  assert.equal((await member.get("/browse")).status, 200, "a member at the same address carries on");
 });

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { config } from "../../config.js";
 import { encryptProfile } from "../../db/users.js";
-import { encrypt, decrypt, emailIndex } from "../../utils/crypto.js";
+import { encrypt, decrypt, emailIndex, mailboxIndex } from "../../utils/crypto.js";
 import { rotateRow, rotateAllUsers, ENCRYPTED_COLUMNS } from "../../utils/keyRotation.js";
 
 const newKey = () => crypto.randomBytes(32);
@@ -42,13 +42,17 @@ test("KR-02 an account without an authenticator is fine", () => {
   assert.ok(changes.email_enc);
 });
 
-test("KR-03 rotating only the email index recomputes email_hash and leaves the ciphertext alone", () => {
+test("KR-03 rotating only the email index recomputes email_hash and mailbox_hash and leaves the ciphertext alone", () => {
   const row = userRow();
   const indexKey = newKey();
   const changes = rotateRow(row, { oldKey, newIndexKey: indexKey });
-  assert.deepEqual(Object.keys(changes), ["email_hash"]);
+  assert.deepEqual(Object.keys(changes).sort(), ["email_hash", "mailbox_hash"]);
   assert.equal(changes.email_hash, emailIndex("nia.cook@example.test", indexKey), "case-insensitive, like the app's lookups");
   assert.notEqual(changes.email_hash, row.email_hash);
+  // Without this, after a key rotation every older account would stop
+  // matching its inbox and one person could open a second account.
+  assert.equal(changes.mailbox_hash, mailboxIndex("nia.cook+x@example.test", indexKey), "same inbox under the new key");
+  assert.notEqual(changes.mailbox_hash, mailboxIndex("nia.cook@example.test", oldIndexKey));
 });
 
 test("KR-04 both keys at once", () => {

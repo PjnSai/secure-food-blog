@@ -96,6 +96,13 @@ const contactEmail = (env.SECURITY_CONTACT || env.MAIL_FROM || smtpUser || "").r
 if (isProduction && !operatorName) throw new Error("OPERATOR_NAME (the person or organisation running the site, shown in the privacy notice) is required in production.");
 if (isProduction && !contactEmail) throw new Error("SECURITY_CONTACT or MAIL_FROM (a contact address shown in the privacy notice) is required in production.");
 
+// Optional Cloudflare Turnstile (free, no card) on sign-up and forgot
+// password, on top of the built-in proof-of-work check (utils/captcha.js).
+const turnstileSiteKey = (env.TURNSTILE_SITE_KEY || "").trim();
+const turnstileSecretKey = (env.TURNSTILE_SECRET_KEY || "").trim();
+if (Boolean(turnstileSiteKey) !== Boolean(turnstileSecretKey)) throw new Error("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set, or neither.");
+if (turnstileSiteKey && !/^[0-9A-Za-z_-]{10,100}$/.test(turnstileSiteKey)) throw new Error("TURNSTILE_SITE_KEY doesn't look like a Turnstile site key.");
+
 const baseUrl = (env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 if (isProduction && !baseUrl.startsWith("https://")) throw new Error("APP_BASE_URL must use https:// in production.");
 
@@ -132,6 +139,7 @@ export const config = {
     pass: smtpPass,
     from: env.MAIL_FROM || smtpUser,
   },
+  turnstile: { siteKey: turnstileSiteKey, secretKey: turnstileSecretKey },
   // Limits and abuse controls: see utils/limitConfig.js for what each one
   // does and its allowed range. `limits` holds the startup values; the live
   // value (which an admin may have changed) comes from utils/settings.js.

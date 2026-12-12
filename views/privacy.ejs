@@ -14,12 +14,12 @@
     <div class="table-wrap"><table>
       <thead><tr><th>Data</th><th>Why</th><th>Lawful basis</th><th>Kept for</th></tr></thead>
       <tbody>
-        <tr><td>Name, email address (both encrypted), a keyed fingerprint of your email, your public handle</td><td>To run your account, sign you in and send account emails</td><td>Contract (the service you asked for)</td><td>Until your account is deleted. Sign-ups never confirmed are removed after 7 days</td></tr>
+        <tr><td>Name, email address (both encrypted), keyed fingerprints of your email and of the inbox it reaches (so one inbox has one account), your public handle</td><td>To run your account, sign you in and send account emails</td><td>Contract (the service you asked for)</td><td>Until your account is deleted. Sign-ups never confirmed are removed after <%= unconfirmedDays %> days</td></tr>
         <tr><td>Password hash (never the password itself)</td><td>To check your password</td><td>Contract</td><td>Until your account is deleted</td></tr>
         <tr><td>Two-factor details: authenticator secret (encrypted), hashed recovery codes, short-lived email codes</td><td>Second step of sign-in</td><td>Contract</td><td>Email codes: 5 minutes. The rest until you turn the app off or delete your account</td></tr>
         <tr><td>Recipes, photos, comments, follows, blocks, reports you make</td><td>To publish what you share and run the community features</td><td>Contract</td><td>Until you or an admin delete them, or your account is deleted. Photo location data is removed when you upload</td></tr>
         <tr><td>Security log: important events (sign-ins, lockouts, password changes, admin actions) with the IP address</td><td>To protect accounts and the site, investigate abuse and meet our duties under the Online Safety Act</td><td>Legitimate interests (security) and legal obligation</td><td>Ordinary entries <%= auditDays %> days, flagged security events <%= auditFlaggedDays %> days</td></tr>
-        <tr><td>Your IP address, held briefly in memory</td><td>Rate limits that stop password guessing, spam and overload</td><td>Legitimate interests (security)</td><td>Up to 24 hours, never written to disk except in the security log</td></tr>
+        <tr><td>Your IP address, held briefly in memory</td><td>Rate limits that stop password guessing, spam and overload</td><td>Legitimate interests (security)</td><td>Up to 24 hours. So a restart doesn't reset the limits, the counts are also saved for up to a day under a keyed fingerprint, never the address itself. The address is only written down in the security log</td></tr>
         <tr><td>Reports and moderation decisions about content or accounts</td><td>To keep the site safe and handle complaints</td><td>Legal obligation (Online Safety Act) and legitimate interests</td><td>While the account exists, and in the security log as above</td></tr>
       </tbody>
     </table></div>

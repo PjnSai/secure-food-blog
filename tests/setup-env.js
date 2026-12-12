@@ -26,6 +26,10 @@ process.env.PWNED_CHECK ??= "off";
 // The signed-out page cache is switched off for the general tests, which read
 // pages straight after changing data; it has its own tests that switch it on.
 process.env.LIMIT_PAGE_CACHE_SEC ??= "0";
+// The browser check (utils/captcha.js) at its weakest allowed strength, so
+// the test client can solve it in a few milliseconds. Its tests (CP-*) check
+// it at full strength too.
+process.env.LIMIT_CAPTCHA_MAX_NUMBER ??= "10000";
 const defaults = {
   DB_USER: "blog_app", DB_PASSWORD: "unused", DB_HOST: "localhost", DB_PORT: "5432", DB_NAME: "foodblog_test",
   ENCRYPTION_KEY: crypto.randomBytes(32).toString("hex"),

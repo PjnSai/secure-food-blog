@@ -109,8 +109,7 @@ const FREE_TIER_CEILINGS = {
   rateSearchPerMin: 10,
   rateSearchSitePerMin: 30,
   rateUploadPerHour: 6,
-  rateNewSession10Min: 10,
-  rateNewSessionSiteHour: 300,
+  captchaMinutes: 30,
   rateCspReportPerMin: 20,
   cspRowsPerHour: 50,
   accountEmailsPerHour: 3,
@@ -189,6 +188,12 @@ const FREE_PLANS = {
   mailjetEmailsPerDay: 200,            // Mailjet Free (in use since 5 Dec 2026)
 };
 
+test("LC-27 the browser check on sign-up, sign-in and reset is at least this strong (a bigger number is stricter)", () => {
+  const free = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
+  assert.ok(free.captchaMaxNumber >= 500_000, `captchaMaxNumber is ${free.captchaMaxNumber}`);
+  assert.equal(resolveLimits({ LIMIT_CAPTCHA_MAX_NUMBER: "1" }).values.captchaMaxNumber, 10_000, "can't be set below the floor");
+});
+
 test("LC-21 the free-tier limits keep a 31-day month inside every free plan, so no provider can suspend the site mid-month", () => {
   const L = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
   const month = 31;
@@ -238,6 +243,9 @@ test("LC-24 the browsing allowances fit the free data budget: signed-out visitor
   const L = resolveLimits({ DEPLOY_PROFILE: "free-tier" }).values;
   // A signed-out address's whole day stays a small slice of the signed-out share.
   const signedOutShareMb = L.outMbPerDay * L.outSignedOutPct / 100;
+  assert.ok(L.previewStopMbPerDay > L.previewMbPerDay, "the hard stop comes after the photo placeholders");
+  assert.ok(L.previewStopMbPerDay * 10 <= signedOutShareMb, `ten stopped signed-out addresses (${L.previewStopMbPerDay * 10} MB) fit the signed-out share (${signedOutShareMb} MB)`);
+  assert.ok(L.previewOtherPagesPerHour <= L.previewOtherPagesPerDay && L.previewOtherPagesPerDay * 4 <= L.memberPagesPerDay, "other pages for signed-out visitors stay small");
   assert.ok(L.previewMbPerDay * 10 <= signedOutShareMb, `ten maxed-out signed-out addresses (${L.previewMbPerDay * 10} MB) fit the signed-out share (${signedOutShareMb} MB)`);
   assert.ok(L.memberMbPerDay * 10 <= L.outMbPerDay * L.budgetMembersPct / 100, "ten maxed-out members fit before the admins-only stage");
   assert.ok(L.previewMbPerDay < L.memberMbPerDay && L.memberMbPerDay <= L.outMbPerAddressDay, "signed-out < member <= one whole address (several members can share a network)");

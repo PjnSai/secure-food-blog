@@ -2,13 +2,14 @@
 import crypto from "node:crypto";
 import { db } from "./pool.js";
 import { config } from "../config.js";
-import { decrypt, emailIndex, encrypt } from "../utils/crypto.js";
+import { decrypt, emailIndex, encrypt, mailboxIndex } from "../utils/crypto.js";
 
 const key = config.encryptionKey;
 
 export function encryptProfile({ email, firstName, lastName }) {
   return {
     emailHash: emailIndex(email, config.emailIndexKey),
+    mailboxHash: mailboxIndex(email, config.emailIndexKey),
     emailEnc: encrypt(email.trim(), key, "users.email"),
     firstNameEnc: encrypt(firstName, key, "users.first_name"),
     lastNameEnc: encrypt(lastName, key, "users.last_name"),
@@ -43,6 +44,19 @@ export async function findByEmail(email, client = db) {
   const { rows } = await client.query(
     "SELECT * FROM users WHERE email_hash = $1",
     [emailIndex(email, config.emailIndexKey)],
+  );
+  return rows[0] ?? null;
+}
+
+// The account for an inbox: the exact address first, otherwise an account
+// whose address reaches the same inbox (you+food@ and you@, or Gmail with
+// dots). One indexed query either way, so timing is the same. Used by
+// sign-up, sign-in and password reset, so one inbox means one account.
+export async function findByInbox(email, client = db) {
+  const { rows } = await client.query(
+    `SELECT * FROM users WHERE email_hash = $1 OR mailbox_hash = $2
+     ORDER BY (email_hash = $1) DESC, created_at LIMIT 1`,
+    [emailIndex(email, config.emailIndexKey), mailboxIndex(email, config.emailIndexKey)],
   );
   return rows[0] ?? null;
 }

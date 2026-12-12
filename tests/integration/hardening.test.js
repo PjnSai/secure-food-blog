@@ -477,3 +477,28 @@ test("HD-23 the privacy notice and terms are public, linked from every page, and
   assert.match(home.text, /href="\/terms"/);
   assert.doesNotMatch(home.text, /CMP-6045B/, "the footer describes the live site, not the assessment");
 });
+
+test("HD-24 a link with broken %-encoding gets a plain 400 page and is not logged as a server error", async () => {
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.join(" "));
+  try {
+    for (const path of ["/verify-email/%E0%A4%A", "/recipes/%E0%A4", "/u/%ZZ", "/reset-password/%C0"]) {
+      const res = await new Client(server.base).get(path);
+      assert.equal(res.status, 400, path);
+      assert.match(res.text, /That link isn(&#39;|')t valid/);
+      assert.doesNotMatch(res.text, /URIError|at .*\.js:\d+/, "no error details shown");
+    }
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(logged, [], "nothing written to the server log");
+});
+
+test("HD-25 the privacy notice's retention figures come from the live settings, not typed-in numbers", async () => {
+  const text = (await new Client(server.base).get("/privacy")).text;
+  assert.match(text, new RegExp(`never confirmed are removed after ${config.limits.unconfirmedDays} days`));
+  assert.match(text, new RegExp(`Ordinary entries ${config.limits.auditKeepDays} days, flagged security events ${config.limits.auditKeepFlaggedDays} days`));
+  assert.match(text, /never the address itself/, "says how rate-limit counts are kept");
+  assert.match(text, /one inbox has one account/);
+});

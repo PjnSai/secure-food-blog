@@ -1,0 +1,9 @@
+<%# Browser check for sign-up, sign-in and forgot password (utils/captcha.js, public/js/check.js). %>
+<input type="hidden" name="_pow" value="">
+<% if (locals.turnstileSiteKey && locals.withTurnstile) { %>
+<div class="cf-turnstile" data-sitekey="<%= turnstileSiteKey %>" data-action="<%= action %>"></div>
+<% } %>
+<p class="hint check-status" aria-live="polite"></p>
+<noscript><p class="alert alert-warning">Please turn on JavaScript to use this form. It runs a quick security check in your browser that keeps automated sign-ups out.</p></noscript>
+<script src="/js/check.js" defer></script>
+<% if (locals.turnstileSiteKey && locals.withTurnstile) { %><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><% } %>

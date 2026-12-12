@@ -26,7 +26,7 @@ import { limit } from "./settings.js";
 import { ipBucket } from "./rateLimiter.js";
 import { audit, alertAdmins } from "./audit.js";
 import { allowance } from "./monthlyPace.js";
-import { recordVisitorBytes, newMemberBytesToday, isNewAccount } from "./visitors.js";
+import { recordVisitorBytes, newMemberBytesToday, isNewAccount, signedOutAddressStopped } from "./visitors.js";
 
 const MB = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60_000;
@@ -196,7 +196,11 @@ export function outboundBudget(cookieName) {
       ? Boolean(req.visitorSid)
       : String(req.get("Cookie") ?? "").includes(`${cookieName}=`);
     warnIfHigh(Date.now());
-    const reason = outboundRefusal(address, { hasSession, isNewMember: Boolean(req.visitorMember?.isNew) });
+    // A signed-out address past its hard daily stop gets nothing, sign-in
+    // included: everything it is sent counts (utils/visitors.js).
+    const reason = !hasSession && signedOutAddressStopped(address)
+      ? "address"
+      : outboundRefusal(address, { hasSession, isNewMember: Boolean(req.visitorMember?.isNew) });
     // Past the members' stage, requests with a session go on to the
     // admins-only gate (index.js), which lets only admins through.
     if (reason === "admins") { req.budgetStage = "admins"; return next(); }

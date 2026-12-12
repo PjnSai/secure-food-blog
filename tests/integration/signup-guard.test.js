@@ -7,11 +7,12 @@
 // see Client.agedSignupStamp); the minimum-time test waits for real.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { db, startServer, resetDb, Client } from "./helpers.js";
+import { db, startServer, resetDb, Client, waitForMail, linkIn, pathOf, createUser } from "./helpers.js";
+import { runMaintenance } from "../../utils/maintenance.js";
+import { mailboxIndex } from "../../utils/crypto.js";
 import { config } from "../../config.js";
 import { outbox } from "../../utils/mailer.js";
 import { resetAuditCap } from "../../utils/audit.js";
-import { signedSessionId } from "../../utils/visitors.js";
 import { signupStamp, STAMP_MAX_AGE_MS } from "../../utils/signupGuard.js";
 
 let server;
@@ -30,7 +31,8 @@ const form = (c, extra = {}) => ({
 const stampOnPage = c => c.lastHtml.match(/name="_t" value="([^"]*)"/)?.[1];
 const users = async () => (await db.query("SELECT COUNT(*)::int AS n FROM users")).rows[0].n;
 const blocked = async () => (await db.query("SELECT details->>'reason' AS reason FROM audit_log WHERE action = 'signup.blocked' AND created_at >= $1 ORDER BY created_at", [since])).rows.map(r => r.reason);
-const sessionIdOf = c => signedSessionId(c.cookieHeader(), "foodblog.sid");
+// Stamps are tied to the visitor's form cookie (middleware/csrf.js).
+const formKeyOf = c => c.cookies.get("sfb.form");
 
 test("SG-01 a filled trap field gets the ordinary reply but makes no account and sends no email, and is logged", async () => {
   const c = client();
@@ -93,7 +95,7 @@ test("SG-04 a stamp that was altered, copied from another visitor, expired or fr
   const theirs = b.agedSignupStamp();
   assert.equal((await a.post("/signup", form(a, { _t: theirs }))).status, 400, "another visitor's genuine stamp");
 
-  const sid = sessionIdOf(a);
+  const sid = formKeyOf(a);
   const old = signupStamp(sid, Date.now() - STAMP_MAX_AGE_MS - 60_000);
   assert.equal((await a.post("/signup", form(a, { _t: old }))).status, 400, "older than 12 hours");
   const future = signupStamp(sid, Date.now() + 3_600_000);
@@ -159,4 +161,91 @@ test("SG-08 the checks don't change what a person sees when sign-ups are paused,
   assert.equal(second.status, 200);
   assert.match(second.text, /Check your email/, "an address that already has an account gets the same reply (no account enumeration)");
   assert.equal(await users(), 1);
+});
+
+// One inbox, one account (migration 011). you+food@ and you@ reach the same
+// inbox, so without this one person could open any number of accounts, each
+// with its own recipe, photo and comment allowances.
+test("SG-09 another spelling of an inbox that already has an account makes no second account, and the reply is the same", async () => {
+  const c = client();
+  await c.get("/signup");
+  await c.post("/signup", form(c));
+  const first = await waitForMail("nia.cook@example.test", /Confirm your email/);
+  await c.get(pathOf(linkIn(first)));
+  for (const alias of ["nia.cook+food@example.test", "Nia.Cook+2@Example.TEST"]) {
+    const other = client();
+    await other.get("/signup");
+    const res = await other.post("/signup", form(other, { email: alias }));
+    assert.equal(res.status, 200, alias);
+    assert.match(res.text, /Check your email/, "same reply as a new address (no enumeration)");
+    // The mail goes to the address typed, which reaches the same inbox, and
+    // tells them they already have an account.
+    await waitForMail(alias, /Someone tried to sign up with your email/);
+  }
+  assert.equal(await users(), 1, "still one account");
+  assert.equal(outbox.filter(m => /Confirm your email/.test(m.subject)).length, 1, "no new confirmation link for an alias");
+});
+
+test("SG-10 before the first account is confirmed, an alias gets a fresh link that confirms that one account", async () => {
+  const c = client();
+  await c.get("/signup");
+  await c.post("/signup", form(c, { email: "kai@gmail.com" }));
+  const other = client();
+  await other.get("/signup");
+  await other.post("/signup", form(other, { email: "k.a.i+x@googlemail.com" }));
+  const mail = await waitForMail("k.a.i+x@googlemail.com", /Confirm your email/);
+  await other.get(pathOf(linkIn(mail)));
+  const { rows } = await db.query("SELECT email_verified FROM users");
+  assert.deepEqual(rows, [{ email_verified: true }], "one account, now confirmed");
+});
+
+test("SG-11 sign-in and password reset find the account from any spelling of its inbox", async () => {
+  const c = client();
+  await c.get("/signup");
+  await c.post("/signup", form(c, { email: "ren.cook@example.test" }));
+  await c.get(pathOf(linkIn(await waitForMail("ren.cook@example.test", /Confirm your email/))));
+  const signIn = client();
+  await signIn.get("/login");
+  const res = await signIn.post("/login", { _csrf: signIn.csrf(), email: "ren.cook+food@example.test", password: PASSWORD });
+  assert.equal(res.status, 303, "correct password through an alias reaches the code step");
+  await waitForMail("ren.cook@example.test", /sign-in code/);
+  const wrong = client();
+  await wrong.get("/login");
+  const bad = await wrong.post("/login", { _csrf: wrong.csrf(), email: "ren.cook+food@example.test", password: "not the password at all" });
+  assert.equal(bad.status, 401, "a wrong password is still refused");
+  const reset = client();
+  await reset.get("/forgot-password");
+  await reset.post("/forgot-password", { _csrf: reset.csrf(), email: "ren.cook+r@example.test" });
+  const link = await waitForMail("ren.cook+r@example.test", /Reset your password/);
+  assert.match(link.text, /\/reset-password\//);
+});
+
+test("SG-12 the account-email limits count per inbox, so aliases can't flood one inbox", async () => {
+  const c = client();
+  await c.get("/signup");
+  await c.post("/signup", form(c, { email: "ola.cook@example.test" }));
+  await c.get(pathOf(linkIn(await waitForMail("ola.cook@example.test", /Confirm your email/))));
+  // Each test uses its own inbox: the email limits are kept in memory for a day.
+  outbox.length = 0;
+  for (let i = 0; i < config.limits.accountEmailsPerHour + 3; i++) {
+    const r = client();
+    await r.get("/forgot-password");
+    await r.post("/forgot-password", { _csrf: r.csrf(), email: `ola.cook+${i}@example.test` });
+  }
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(outbox.length, config.limits.accountEmailsPerHour, "one inbox gets the hourly number, however the address is written");
+});
+
+test("SG-13 housekeeping fills in the inbox value for accounts made before migration 011, so they count too", async () => {
+  const old = await createUser();
+  assert.equal((await db.query("SELECT mailbox_hash FROM users WHERE user_id = $1", [old.user_id])).rows[0].mailbox_hash, null);
+  const results = await runMaintenance();
+  assert.ok(results.mailboxKeys >= 1);
+  const { rows: [row] } = await db.query("SELECT mailbox_hash FROM users WHERE user_id = $1", [old.user_id]);
+  const [local, domain] = old.email.split("@");
+  assert.equal(row.mailbox_hash, mailboxIndex(`${local}+later@${domain}`, config.emailIndexKey));
+  const c = client();
+  await c.get("/signup");
+  await c.post("/signup", form(c, { email: `${local}+later@${domain}` }));
+  assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM users")).rows[0].n, 1, "no second account for the older one's inbox");
 });

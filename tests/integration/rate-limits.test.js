@@ -89,10 +89,14 @@ test("RT-05 searches per address; browsing without a search isn't counted", asyn
   assert.equal((await c.get("/browse")).status, 200);
 });
 
-test("RT-06 new anonymous sessions per address (each costs a database row)", async () => {
-  const codes = await statuses(L.rateNewSession10Min + 1, () => client().get("/login").then(r => r.status));
-  allowedThenRefused(codes, L.rateNewSession10Min);
-  assert.equal((await db.query(`SELECT COUNT(*)::int AS n FROM "session"`)).rows[0].n, L.rateNewSession10Min, "no row for the refused visitor");
+test("RT-06 signed-out forms cost no database row, however many visitors open them (nothing for bots to fill or use up)", async () => {
+  // Old design: each visitor with a form got a session row, capped per address
+  // and for the whole site, so a bot could use up the site-wide cap and stop
+  // real people opening the sign-in page. Now forms use a signed form cookie.
+  const pages = ["/login", "/signup", "/forgot-password"];
+  const codes = await statuses(30, i => client().get(pages[i % 3]).then(r => r.status));
+  assert.deepEqual([...new Set(codes)], [200], "every visitor gets the form");
+  assert.equal((await db.query(`SELECT COUNT(*)::int AS n FROM "session"`)).rows[0].n, 0, "no session rows");
 });
 
 test("RT-07 writes (follow, comment, report...) per account", async () => {
@@ -145,16 +149,21 @@ test("RT-15 edits that send no photo (fixing a typo) don't use the hourly photo 
 });
 
 test("RT-16 correct sign-ins from one shared address aren't counted; wrong passwords still are", async () => {
+  const users = [];
+  for (let i = 0; i < L.rateLoginPer15Min + 2; i++) users.push(await createUser());
+  // Many people behind one address (a university, a phone network) signing
+  // in correctly, each in their own browser.
+  for (const user of users) {
+    const person = client();
+    await person.get("/login");
+    const res = await person.post("/login", { _csrf: person.csrf(), email: user.email, password: user.password });
+    assert.equal(res.status, 303, "correct password step goes through");
+  }
   const c = client();
   await c.get("/login");
   const token = c.csrf();
-  const users = [];
-  for (let i = 0; i < L.rateLoginPer15Min + 2; i++) users.push(await createUser());
-  // Many people behind one address (a university, a phone network) signing in correctly.
-  for (const user of users) {
-    const res = await c.post("/login", { _csrf: token, email: user.email, password: user.password });
-    assert.equal(res.status, 303, "correct password step goes through");
-  }
+  // A refused password shows the form again with a new puzzle, which the
+  // next try uses (helpers.js), as a browser would.
   const wrong = await statuses(L.rateLoginPer15Min + 1, () => c.post("/login", { _csrf: token, email: users[0].email, password: "wrong password" }).then(r => r.status));
   allowedThenRefused(wrong, L.rateLoginPer15Min);
 });
@@ -234,7 +243,7 @@ test("RT-12 every limiter in limits.* is wired in somewhere, and the sign-up pat
   for (const [name, middleware] of Object.entries(limits)) if (!used.has(middleware.limiter)) wrapped.push(name);
   // Some limiters are reached through a wrapper function (search is chosen at run time);
   // those are proven by their own route test. Only these may be missing here.
-  const ALLOWED_VIA_WRAPPER = new Set(["search", "searchSite", "newSession", "newSessionSite"]); // RT-05, RT-06, RT-13, RT-14
+  const ALLOWED_VIA_WRAPPER = new Set(["search", "searchSite"]); // RT-05, RT-13
   assert.deepEqual(wrapped.filter(n => !ALLOWED_VIA_WRAPPER.has(n)), [], "limiters defined but never attached to a route");
 
   const signup = routeTable().find(r => r.path === "/signup" && r.methods.includes("post"));
@@ -254,9 +263,39 @@ test("RT-13 site-wide search limit refuses a fresh visitor once the whole site h
   assert.equal((await client().get("/browse")).status, 200, "browsing without a search still works");
 });
 
-test("RT-14 site-wide new-session limit refuses a fresh visitor once the whole site has made too many", async () => {
-  for (let i = 0; i < L.rateNewSessionSiteHour; i++) assert.equal(limits.newSessionSite.limiter.hit("new-session-site:all").allowed, true);
-  const res = await client().get("/login");
-  assert.equal(res.status, 429);
-  assert.equal((await db.query(`SELECT COUNT(*)::int AS n FROM "session"`)).rows[0].n, 0, "no session row was created");
+test("RT-17 when the site-wide search cap is used up, established members can still search; new accounts can't", async () => {
+  for (let i = 0; i < L.rateSearchSitePerMin; i++) limits.searchSite.limiter.hit("search-site:all");
+  const member = client();
+  await member.login(await createUser());
+  assert.equal((await member.get("/browse?q=soup")).status, 200, "an established member's search goes through");
+  const newbie = client();
+  await newbie.login(await createUser({ ageDays: 1 }));
+  assert.equal((await newbie.get("/browse?q=soup")).status, 429, "a new account shares the site-wide cap");
 });
+
+test("RT-14 refused sign-ups (bot checks, mistakes) don't use the WHOLE SITE's sign-up allowance; real ones do", async () => {
+  const saved = { rateSignupPerHour: L.rateSignupPerHour, rateSignupPerDay: L.rateSignupPerDay };
+  Object.assign(L, { rateSignupPerHour: 10, rateSignupPerDay: 10 }); // this test is about the site-wide count
+  try { await siteCountTest(); } finally { Object.assign(L, saved); }
+});
+
+async function siteCountTest() {
+  const before = { hour: limits.signupSite.limiter.used("signup-site:all"), day: limits.signupSiteDay.limiter.used("signup-site-day:all") };
+  const c = client();
+  await c.get("/signup");
+  const good = { firstName: "Ada", lastName: "Cook", password: "purple tomato river cloud", passwordConfirm: "purple tomato river cloud", agree: "on" };
+  // No browser-check answer, a filled trap, and an invalid form: none counts.
+  await c.post("/signup", { _csrf: c.csrf(), ...good, email: "a@example.test", _pow: "" });
+  await c.get("/signup");
+  await c.post("/signup", { _csrf: c.csrf(), ...good, email: "b@example.test", website_url: "http://spam.example" });
+  await c.get("/signup");
+  await c.post("/signup", { _csrf: c.csrf(), ...good, email: "c@example.test", passwordConfirm: "different words here" });
+  assert.equal(limits.signupSite.limiter.used("signup-site:all"), before.hour, "hourly site count unchanged");
+  assert.equal(limits.signupSiteDay.limiter.used("signup-site-day:all"), before.day, "daily site count unchanged");
+  // A genuine sign-up counts once on each.
+  await c.get("/signup");
+  const ok = await c.post("/signup", { _csrf: c.csrf(), ...good, email: "d@example.test" });
+  assert.equal(ok.status, 200);
+  assert.equal(limits.signupSite.limiter.used("signup-site:all"), before.hour + 1);
+  assert.equal(limits.signupSiteDay.limiter.used("signup-site-day:all"), before.day + 1);
+}

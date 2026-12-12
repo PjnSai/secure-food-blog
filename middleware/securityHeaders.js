@@ -1,14 +1,18 @@
 // HTTP security headers, set by hand so each one can be explained.
 import { config } from "../config.js";
 
+// Cloudflare Turnstile (optional, utils/captcha.js) is the only outside
+// script ever allowed, and only when it is configured.
+const TURNSTILE = config.turnstile?.siteKey ? " https://challenges.cloudflare.com" : "";
+
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",            // no inline scripts, no third-party scripts
+  `script-src 'self'${TURNSTILE}`, // no inline scripts, no third-party scripts (except Turnstile when set up)
   "style-src 'self'",             // no inline styles
   "img-src 'self' data:",
   "font-src 'self'",
   "connect-src 'self'",
-  "frame-src https://www.youtube-nocookie.com", // only recipe video embeds
+  `frame-src https://www.youtube-nocookie.com${TURNSTILE}`, // only recipe video embeds (and Turnstile's box)
   "object-src 'none'",            // no Flash/plugins
   "base-uri 'none'",              // stops <base> tag hijacking of links
   "form-action 'self'",           // forms can only post back to this site

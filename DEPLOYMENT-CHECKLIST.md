@@ -67,9 +67,9 @@ Run `npm run capacity` for what this supports: about 100 daily active people in 
 - [ ] **Set `OPERATOR_NAME` and `SECURITY_CONTACT`** on Render (production won't start without them); open `/privacy` and `/terms` and check they're right.
 - [ ] **ICO fee**: run the [ICO self-assessment](https://ico.org.uk/for-organisations/data-protection-fee/self-assessment/) and pay the fee if it says you must.
 - [ ] **Online Safety Act**: complete `docs/legal/online-safety-risk-assessment.md` within three months of launch; review reports regularly.
-- [ ] **Don't keep it awake artificially**: no uptime pingers (they use Neon's 100 free compute hours and break Render's free-tier spirit). The app handles cold starts (see README, Sleeping and waking).
+- [ ] **Keeping it awake is optional**: an uptime pinger on `/healthz` doesn't use Neon time (the health check skips the database when nobody has visited for 5 minutes), but it uses about 744 of Render's 750 free hours. The app handles cold starts without one (see README, Sleeping and waking, and `docs/maintenance.md`).
 - [ ] **Apply new migrations before deploying code that needs them**: `MIGRATE_DATABASE_URL=<owner string> npm run migrate` (add `-- --list` to preview). Re-run `db/roles.sql` if a migration adds a table. Make migrations backward compatible so the old code still works for the minutes between steps. Use the owner login only on your PC; never put it in Render.
-- [ ] **Read Dependabot pull requests**; merge only when CI is green.
+- [ ] **Handle Dependabot pull requests every week** (steps in `docs/maintenance.md`): merge when every check is green, then `git pull` and `npm ci` on your PC before your next change.
 - [ ] **Review flagged audit events** in Admin > Audit log (filter "Flagged only").
 - [ ] **Set the reset days** in Admin > Settings (`renderResetDay`, `neonResetDay`) to the days Render and Neon reset your monthly usage, so unused days carry over correctly. Today's use of every budget is on the admin dashboard; the daily figures and stages are in `docs/limits.md` (Daily budgets).
 - [ ] **Check your email provider's daily count** is well under its cap (Brevo 300, Mailjet 200). The app stops at 150 unless you change `LIMIT_EMAIL_DAILY_BUDGET`.

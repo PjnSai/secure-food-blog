@@ -13,7 +13,7 @@
 // re-computed without every person's password. See docs/security.md.
 //
 // No database or config import here, so it is easy to test.
-import { decrypt, encrypt, emailIndex } from "./crypto.js";
+import { decrypt, encrypt, emailIndex, mailboxIndex } from "./crypto.js";
 
 // column -> context string. These MUST match the strings used when the data
 // is written (db/users.js, routes/account.js); a unit test checks that.
@@ -41,6 +41,7 @@ export function rotateRow(row, { oldKey, newKey, newIndexKey }) {
   if (newIndexKey) {
     if (email === undefined) throw new Error("this account has no email to re-index");
     changes.email_hash = emailIndex(email, newIndexKey);
+    changes.mailbox_hash = mailboxIndex(email, newIndexKey);
   }
   return changes;
 }

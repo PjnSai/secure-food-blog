@@ -1,0 +1,20 @@
+# Kept out of the image and the build context.
+node_modules
+npm-debug.log*
+.git
+.github
+.env
+.env.*
+!.env.example
+backups
+coverage
+HANDOFF*.md
+public/uploads/*
+!public/uploads/.gitkeep
+docs/testing/screenshots
+.vscode
+.idea
+*.swp
+Dockerfile
+docker-compose.yml
+.dockerignore

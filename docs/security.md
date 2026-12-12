@@ -90,6 +90,14 @@ Written by hand in `middleware/csrf.js` (the old `csurf` package is deprecated):
 1. **Synchroniser token:** a random 256-bit token stored in the session and put in
    every form. Each POST must send it back; it's compared in constant time.
    Another site can't read our pages, so it can't get the token.
+   Signed-out forms (sign-in, sign-up, forgot password) don't get a session:
+   they use a **signed double-submit cookie** instead (OWASP CSRF cheat sheet).
+   The visitor gets a random HttpOnly, SameSite=Lax "form cookie"
+   (`__Host-sfb-form` in production) and the form's token is an HMAC of it with
+   `SESSION_SECRET`. Another site can neither read the cookie nor work out the
+   token. This means opening a form costs the database nothing, so bots can't
+   fill the session table or use up a site-wide cap that real people need. A
+   session is only created once a password is right (the code step).
 2. **Origin check:** the browser-controlled `Origin` and `Sec-Fetch-Site` headers
    must show the request came from this site.
 3. **SameSite=Lax cookie:** browsers don't send the session cookie with forms
@@ -100,6 +108,32 @@ Written by hand in `middleware/csrf.js` (the old `csurf` package is deprecated):
 For file uploads the form is parsed into memory, the token checked, and only then
 are files written. Multipart requests are refused on every other route, so no
 route can skip the check by mistake.
+
+### Browser check on sign-up, sign-in and forgot password
+
+`utils/captcha.js` and `public/js/check.js`. Free, no outside service, no
+tracking, works the same on localhost and on Render.
+
+- **Proof of work (always on).** Each form carries a puzzle: a salt and the
+  SHA-256 of `salt:N` for a secret N up to `captchaMaxNumber` (500,000). The
+  browser finds N while the person types (about 1-3 seconds on a phone; a
+  password manager's instant submit simply waits for it). The server checks it
+  with one hash. Puzzles are signed, tied to the visitor's form cookie, expire
+  after `captchaMinutes` and work once. The check runs **before** the password
+  hash, the database lookup and any email, so every guess or sign-up costs the
+  sender their own processor time first. It doesn't prove a human is there: it
+  makes bulk attempts expensive.
+- **Cloudflare Turnstile (optional).** With `TURNSTILE_SITE_KEY` and
+  `TURNSTILE_SECRET_KEY` set (free Cloudflare account, no card), sign-up and
+  forgot password also need Turnstile's token, checked with Cloudflare from the
+  server; if Cloudflare can't be reached the form is refused (fails closed).
+  Sign-in only asks for it while the site is under a password-guessing attack
+  (more than `failedLoginsSiteHour` failed sign-ins in the last hour), because
+  proof of work alone can't stop many addresses using up the one slow password
+  hash at a time that 0.1 CPU allows. On an ordinary day sign-in never uses it,
+  so a Cloudflare outage can't lock members out. The
+  Content Security Policy only allows `challenges.cloudflare.com` when it is set.
+- Without JavaScript these three forms can't be sent; the page says so.
 
 ## Additional protections
 
@@ -505,6 +539,15 @@ Node's built-in `crypto` module.
   aren't shared between several servers; one free instance is all there is.
 - Search has trigram indexes (`pg_trgm`, migration 007), so it reads only the
   matching recipes.
+- Scripts from many addresses can no longer starve real people of shared
+  allowances: signed-out forms need no session row (no site-wide session cap),
+  site-wide sign-up limits only count sign-ups that pass every check, and
+  established members don't count towards the site-wide search cap.
+- Signed-out visitors who have used the preview can still open sign-up, password
+  reset, about, privacy and terms (they need them to join), but those pages have
+  their own count (`previewOtherPagesPerHour`/`Day`), and every signed-out
+  address stops getting anything at all after `previewStopMbPerDay` (5 MB) in a
+  day, sign-in, styles and refusals included.
 - A very large distributed denial-of-service attack has to be absorbed in front of
   the app (for example by Cloudflare's free plan with a domain name), not inside it.
   Inside the app, the daily data and database-time budgets mean such an attack
@@ -522,7 +565,7 @@ Node's built-in `crypto` module.
 
 ## Abuse controls and resource limits
 
-- **Layers.** Per-address rate limits (global, assets, login, code, sign-up, reset, writes, search, uploads, new sessions); per-account lock-outs; per-account caps (recipes a day and in total, comments a day with a cooldown and no repeats, open reports, people followed, photo size and count); site-wide budgets (sign-ups an hour, emails a day).
+- **Layers.** Per-address rate limits (global, assets, login, code, sign-up, reset, writes, search, uploads), a browser check (proof of work) on sign-up, sign-in and forgot password; per-account lock-outs; per-account caps (recipes a day and in total, comments a day with a cooldown and no repeats, open reports, people followed, photo size and count); site-wide budgets (sign-ups an hour, emails a day).
 - **Two-factor lock-out (NIST SP 800-63B, OWASP ASVS 2.2.1).** Wrong codes are counted per account, across sessions and addresses. After `maxFailedCodes` the account pauses code entry for `codeLockMinutes`; after `maxCodeStreak` consecutive failures (never more than 100) it pauses for 24 hours. A correct code, a password reset, or an admin 2FA reset clears the counters. The owner gets one "sign-in paused" email a day. Trusted browsers skip the code step and are not affected.
 - **Denial of service.** Password hashing (scrypt, 32 MiB each) runs through a small semaphore with a bounded queue; when it is full the request gets 503 with Retry-After, and this is not counted as a wrong password. Uploads are limited by size, count and concurrency. Pagination is capped (`maxBrowsePage`). Database connections, statement time and request timeouts are bounded.
 - **Email budget.** A daily counter in the database stops the app exceeding the email provider's cap. Security-critical mail (sign-in codes, resets, notices) may use the whole budget; ordinary mail stops `emailReserve` short of it.

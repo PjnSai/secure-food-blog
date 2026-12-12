@@ -13,6 +13,7 @@ import { BUDGET_COUNTERS } from "./monthlyPace.js";
 import { audit } from "./audit.js";
 import { mail, sendInBackground } from "./mailer.js";
 import { decryptField } from "../db/users.js";
+import { mailboxIndex } from "./crypto.js";
 
 export async function runMaintenance() {
   const results = {};
@@ -58,6 +59,19 @@ export async function runMaintenance() {
     }
   } catch (err) {
     console.error("Maintenance task requestedDeletions failed:", err.message);
+  }
+  // Accounts made before migration 011 get their inbox value (one account per
+  // inbox), a batch at a time. It needs the app's key, so SQL can't do it.
+  try {
+    const { rows: missing } = await db.query(
+      "SELECT user_id, email_enc FROM users WHERE mailbox_hash IS NULL LIMIT 200");
+    for (const row of missing) {
+      await db.query("UPDATE users SET mailbox_hash = $1 WHERE user_id = $2 AND mailbox_hash IS NULL",
+        [mailboxIndex(decryptField(row, "email"), config.emailIndexKey), row.user_id]);
+    }
+    results.mailboxKeys = missing.length;
+  } catch (err) {
+    console.error("Maintenance task mailboxKeys failed:", err.message);
   }
   // Reports: closed ones after closedReportDays; open ones whose recipe,
   // comment or account no longer exists (nothing left to review).

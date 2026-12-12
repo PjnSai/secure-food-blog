@@ -12,12 +12,12 @@ import crypto from "node:crypto";
 import { config } from "../config.js";
 import { db } from "../db/pool.js";
 import {
-  findByEmail, findById, encryptProfile, decryptField, newHandle, revokeSessions,
+  findByInbox, findById, encryptProfile, decryptField, newHandle, revokeSessions,
 } from "../db/users.js";
 import {
   hashPassword, verifyPassword, burnPasswordCheck, passwordProblem, isPwned, needsRehash, hashCode, checkCode,
 } from "../utils/passwords.js";
-import { hashToken, randomToken, emailIndex, decrypt } from "../utils/crypto.js";
+import { hashToken, randomToken, mailboxIndex, decrypt } from "../utils/crypto.js";
 import { verifyTotp } from "../utils/totp.js";
 import { normaliseRecoveryCode, hashRecoveryCode } from "../utils/recoveryCodes.js";
 import { validateEmail, validateName, ValidationError } from "../utils/validation.js";
@@ -35,6 +35,7 @@ import { noStore } from "../middleware/securityHeaders.js";
 import {
   STAMP_FIELD, signupStamp, stampForForm, checkSignupStamp, trapFilled, isDisposableEmail,
 } from "../utils/signupGuard.js";
+import { POW_FIELD, TURNSTILE_FIELD, issuePuzzle, checkPuzzle, checkTurnstile, turnstile } from "../utils/captcha.js";
 
 const router = express.Router();
 router.use(noStore);
@@ -46,6 +47,7 @@ const OTP_TTL_MS = config.limits.codeLifetimeMin * 60_000;
 const OTP_MAX_ATTEMPTS = config.limits.triesPerCode;
 const PENDING_TTL_MS = config.limits.signInStepMin * 60_000;
 const RESEND_SECONDS = config.limits.codeResendSec;
+const ANONYMOUS_SESSION_MS = config.limits.anonymousSessionMin * 60_000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 // Prepare the dummy hash at start-up so the very first "unknown email"
@@ -56,11 +58,12 @@ burnPasswordCheck("warm-up", config.pepper).catch(() => {});
 // Limits how many account emails (confirmation, "already registered",
 // password reset) one address can be sent, so the forms can't be used to
 // flood someone's inbox. Only limits emails, never sign-in, so it can't be
-// used to lock anyone out.
+// used to lock anyone out. Counted per inbox, so writing the address
+// differently (you+1@, you+2@) doesn't get round it.
 const mailPerHour = new RateLimiter({ windowMs: 60 * 60_000, max: config.limits.accountEmailsPerHour, id: "account-mail-hour" });
 const mailPerDay = new RateLimiter({ windowMs: 24 * 60 * 60_000, max: config.limits.accountEmailsPerDay, id: "account-mail-day" });
 const canEmail = email => {
-  const key = emailIndex(email, config.emailIndexKey);
+  const key = mailboxIndex(email, config.emailIndexKey);
   if (mailPerDay.isBlocked(key)) return false;
   if (!mailPerHour.hit(key).allowed) return false;
   return mailPerDay.hit(key).allowed;
@@ -89,6 +92,13 @@ async function recordFailedLogin(req) {
   }
 }
 const slowIfUnderAttack = () => (failedSitewide.isBlocked("all") ? new Promise(r => setTimeout(r, 2000)) : null);
+// While the site is under a password-guessing attack (above), and Turnstile
+// is set up, sign-in asks for Turnstile too. The proof of work alone can't
+// stop many addresses using up the one slow password hash at a time that
+// 0.1 CPU allows; a human check can. Normally sign-in never uses Turnstile,
+// so a Cloudflare outage can't lock members out on an ordinary day.
+export const signInNeedsTurnstile = () => turnstile.enabled && failedSitewide.isBlocked("all");
+export const failedSignInsSitewide = failedSitewide;
 
 // "Sign-in paused" emails: at most one a day per account and kind. Otherwise
 // someone could keep an account locked (or just keep hitting it) and turn
@@ -133,16 +143,47 @@ const whenSignupsOpen = middleware => (req, res, next) => (isOn("signupsOpen") ?
 // print it. After a refused post the same stamp is kept, so waiting out the
 // minimum and trying again works.
 const withSignupStamp = (req, res, next) => {
-  res.locals.signupStamp = req.sessionID ? stampForForm(req.sessionID, req.body?.[STAMP_FIELD]) : "";
+  res.locals.signupStamp = req.formKey ? stampForForm(req.formKey, req.body?.[STAMP_FIELD]) : "";
   next();
 };
 
-router.get("/signup", whenSignupsOpen(withCsrf), withSignupStamp, (req, res) => {
+// A fresh browser-check puzzle (utils/captcha.js) for the form on this page,
+// also when the form is shown again after a mistake.
+const withPuzzle = (req, res, next) => {
+  res.locals.pow = issuePuzzle(req.formKey);
+  res.locals.turnstileSiteKey = turnstile.enabled ? turnstile.siteKey : "";
+  next();
+};
+
+// Checks the browser check before any expensive work (password hashing,
+// database lookups, email). Returns a message for the person, or null.
+const CHECK_MESSAGES = {
+  missing: "Your browser hadn't finished its quick security check. Please wait a moment and press the button again (JavaScript must be on).",
+  expired: "This form has timed out. Please try again.",
+  unavailable: "We couldn't complete the security check just now. Please try again in a minute.",
+};
+async function browserCheckProblem(req, action, { withTurnstile }) {
+  const pow = checkPuzzle(req.formKey, req.body?.[POW_FIELD]);
+  let problem = pow === "ok" ? null : pow;
+  if (!problem && withTurnstile) {
+    const result = await checkTurnstile(req.body?.[TURNSTILE_FIELD], req.ip, action);
+    if (result !== "ok" && result !== "off") problem = `turnstile-${result}`;
+  }
+  if (!problem) return null;
+  await audit(req, "captcha.failed", { actorId: null, details: { form: action, reason: problem } });
+  return CHECK_MESSAGES[problem] ?? CHECK_MESSAGES[problem.replace(/^turnstile-/, "")] ?? CHECK_MESSAGES.missing;
+}
+
+router.get("/signup", whenSignupsOpen(withCsrf), withSignupStamp, withPuzzle, (req, res) => {
   if (req.user) return res.redirect("/");
   res.render("signup.ejs", { error: null, values: {} });
 });
 
-router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limits.signupSiteDay, withSignupStamp, async (req, res) => {
+// Order matters: the per-address limits first (cheap), then the bot checks,
+// then the form itself, and only a sign-up that passes all of them counts
+// towards the WHOLE SITE's sign-up limits. Otherwise scripts posting junk from
+// many addresses could use up the day's sign-ups and lock real people out.
+router.post("/signup", limits.signup, limits.signupDay, withSignupStamp, withPuzzle, async (req, res, next) => {
   if (!isOn("signupsOpen")) {
     return res.status(503).render("signup.ejs", { error: "New sign-ups are paused for the moment. Please try again later.", values: {} });
   }
@@ -155,7 +196,7 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     return res.render("message.ejs", { title: "Check your email", message: checkEmailMessage(req.body.email) });
   }
   // The form must carry a genuine stamp that is at least a moment old.
-  const stampProblem = checkSignupStamp(req.sessionID, req.body[STAMP_FIELD]);
+  const stampProblem = checkSignupStamp(req.formKey, req.body[STAMP_FIELD]);
   if (stampProblem !== "ok") {
     await audit(req, "signup.blocked", { actorId: null, details: { reason: stampProblem } });
     return res.status(400).render("signup.ejs", {
@@ -165,6 +206,8 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
       values,
     });
   }
+  const checkProblem = await browserCheckProblem(req, "signup", { withTurnstile: true });
+  if (checkProblem) return res.status(400).render("signup.ejs", { error: checkProblem, values });
   let firstName, lastName, email;
   try {
     firstName = validateName(req.body.firstName, "first name");
@@ -189,17 +232,25 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     if (!err.expose) throw err;
     return res.status(400).render("signup.ejs", { error: err.message, values });
   }
+  req.signup = { firstName, lastName, email };
+  return next();
+}, limits.signupSite, limits.signupSiteDay, async (req, res) => {
+  const { firstName, lastName, email } = req.signup;
 
   // Hash before looking anything up, so both paths below do the same work.
   const passwordHash = await hashPassword(req.body.password, config.pepper);
-  const existing = await findByEmail(email);
+  // An account for the same inbox under another spelling (you+food@ for
+  // you@) counts as already registered: one inbox, one account, so nobody can
+  // multiply the per-account allowances from a single email address.
+  const existing = await findByInbox(email);
   const verifyToken = randomToken();
 
   if (existing && !canEmail(email)) {
     await audit(req, "signup.email_suppressed", { actorId: null, targetId: existing.user_id });
   } else if (existing) {
     if (!existing.email_verified) {
-      // Never finished signing up: send a fresh confirmation link.
+      // Never finished signing up: send a fresh confirmation link (to the
+      // address just typed, which reaches the same inbox).
       await issueVerifyLink(existing.user_id, verifyToken);
       sendInBackground(() => mail.verifyEmail(email, decryptField(existing, "firstName"), `${config.baseUrl}/verify-email/${verifyToken}`));
     } else {
@@ -211,11 +262,11 @@ router.post("/signup", limits.signup, limits.signupDay, limits.signupSite, limit
     try {
       const { rows } = await db.query(
         `INSERT INTO users (handle, email_hash, email_enc, first_name_enc, last_name_enc,
-                            password_hash, verify_token_hash, verify_expires, terms_accepted_at, terms_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + INTERVAL '24 hours', NOW(), $8)
+                            password_hash, verify_token_hash, verify_expires, terms_accepted_at, terms_version, mailbox_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + INTERVAL '24 hours', NOW(), $8, $9)
          RETURNING user_id`,
         [newHandle(), profile.emailHash, profile.emailEnc, profile.firstNameEnc, profile.lastNameEnc,
-          passwordHash, hashToken(verifyToken), TERMS_VERSION],
+          passwordHash, hashToken(verifyToken), TERMS_VERSION, profile.mailboxHash],
       );
       sendInBackground(() => mail.verifyEmail(email, firstName, `${config.baseUrl}/verify-email/${verifyToken}`));
       await audit(req, "signup.created", { actorId: rows[0].user_id, targetId: rows[0].user_id });
@@ -266,19 +317,29 @@ function renderLogin(req, res, { error = null, status = 200, step = "password" }
   });
 }
 
-router.get("/login", withCsrf, (req, res) => {
+router.get("/login", withCsrf, withPuzzle, (req, res) => {
   if (req.user) return res.redirect("/");
+  res.locals.loginTurnstile = signInNeedsTurnstile();
   if (req.query.restart) delete req.session.pending;
-  // Remember where the person was going, so they land back there after signing in.
-  const next = safeNext(req.query.next);
-  if (next) req.session.returnTo = next;
+  // Where the person was going goes into the form (not a session), so they
+  // land back there after signing in.
+  res.locals.next = safeNext(req.query.next) ?? "";
   return renderLogin(req, res, { step: req.session.pending ? "code" : "password" });
 });
 
-router.post("/login", limits.login, async (req, res) => {
+router.post("/login", limits.login, withPuzzle, async (req, res) => {
   const email = typeof req.body.email === "string" ? req.body.email.trim() : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
+  const returnTo = safeNext(req.body.next);
+  res.locals.next = returnTo ?? "";
   delete req.session.pending;
+
+  // The browser check comes before the password hash: every guess must cost
+  // the sender its own processor time first (utils/captcha.js).
+  const underAttack = signInNeedsTurnstile();
+  res.locals.loginTurnstile = underAttack;
+  const checkProblem = await browserCheckProblem(req, "login", { withTurnstile: underAttack });
+  if (checkProblem) return renderLogin(req, res, { error: checkProblem, status: 400 });
 
   const fail = async () => {
     await recordFailedLogin(req);
@@ -291,7 +352,7 @@ router.post("/login", limits.login, async (req, res) => {
     return fail();
   }
 
-  const user = await findByEmail(email);
+  const user = await findByInbox(email);
   if (!user) {
     await burnPasswordCheck(password, config.pepper);
     // Same database work as a wrong password for a real account (an audit
@@ -372,11 +433,10 @@ router.post("/login", limits.login, async (req, res) => {
   // Trusted browser (members only): the password was correct and this
   // browser was trusted after a previous full sign-in, so skip the code.
   if (await useTrustedBrowser(req, res, user)) {
-    const returnTo = safeNext(req.session.returnTo) ?? "/";
     await db.query("UPDATE users SET last_login_at = NOW() WHERE user_id = $1", [user.user_id]);
     await startSession(req, user);
     await audit(req, "login.success", { actorId: user.user_id, details: { method: "trusted-browser" } });
-    return res.redirect(303, returnTo);
+    return res.redirect(303, returnTo ?? "/");
   }
 
   // Second factor. Code entry can be paused for this account after too many
@@ -390,8 +450,11 @@ router.post("/login", limits.login, async (req, res) => {
   if (method === "email" && codesPerDay.isBlocked(user.user_id)) {
     return renderLogin(req, res, { error: CODES_USED_UP, status: 429 });
   }
+  // The first session row for this visitor: they have a correct password.
+  // It lasts as long as a signed-out form (signing in replaces it).
+  req.session.cookie.maxAge = ANONYMOUS_SESSION_MS;
   req.session.pending = {
-    userId: user.user_id, method, startedAt: Date.now(), attempts: 0, canTrust: user.role === "member",
+    userId: user.user_id, method, startedAt: Date.now(), attempts: 0, canTrust: user.role === "member", returnTo,
   };
   if (method === "email") await sendLoginCode(req, user);
   await audit(req, "login.password_ok", { actorId: user.user_id, details: { method } });
@@ -513,7 +576,7 @@ router.post("/login/verify", limits.otp, async (req, res) => {
 
   delete req.session.pending;
   limits.otp.refund(req); // a correct code isn't counted against the address
-  const returnTo = safeNext(req.session.returnTo) ?? "/";
+  const returnTo = safeNext(pending.returnTo) ?? "/";
   const { rows: [after] } = await db.query(
     `UPDATE users SET last_login_at = NOW(), failed_2fa = 0, failed_2fa_streak = 0, twofa_locked_until = NULL
      WHERE user_id = $1 RETURNING cardinality(recovery_codes) AS codes_left`,
@@ -565,11 +628,13 @@ router.post("/logout", (req, res, next) => {
 
 // ---------------------------------------------------------- password reset
 
-router.get("/forgot-password", withCsrf, (req, res) => {
+router.get("/forgot-password", withCsrf, withPuzzle, (req, res) => {
   res.render("forgot-password.ejs", { error: null });
 });
 
-router.post("/forgot-password", limits.passwordReset, async (req, res) => {
+router.post("/forgot-password", limits.passwordReset, withPuzzle, async (req, res) => {
+  const checkProblem = await browserCheckProblem(req, "reset", { withTurnstile: true });
+  if (checkProblem) return res.status(400).render("forgot-password.ejs", { error: checkProblem });
   let email;
   try {
     email = validateEmail(req.body.email);
@@ -580,7 +645,7 @@ router.post("/forgot-password", limits.passwordReset, async (req, res) => {
   // All the lookup and sending happens after the response, so the reply is
   // identical in content and timing for registered and unknown emails.
   sendInBackground(async () => {
-    const user = await findByEmail(email);
+    const user = await findByInbox(email);
     if (!user || user.status === "banned" || !canEmail(email)) return;
     const token = randomToken();
     await db.query(

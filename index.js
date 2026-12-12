@@ -353,6 +353,7 @@ app.get("/privacy", (req, res) => res.render("privacy.ejs", {
   version: TERMS_VERSION,
   auditDays: config.limits.auditKeepDays,
   auditFlaggedDays: config.limits.auditKeepFlaggedDays,
+  unconfirmedDays: config.limits.unconfirmedDays,
 }));
 app.get("/terms", (req, res) => res.render("terms.ejs", {
   operator: config.operator, contact: config.contactEmail, version: TERMS_VERSION,
@@ -366,6 +367,11 @@ app.use((req, res) => {
 // unless the error was created specifically to be shown (err.expose).
 export function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
+  // A link with broken %-encoding (/recipes/%E0%A4) can't be read: a plain
+  // 400, not logged, so a script can't fill the log with these.
+  if (err instanceof URIError) {
+    return res.status(400).render("error.ejs", { title: "Link not valid", message: "That link isn't valid. Check it and try again." });
+  }
   if (err.type === "entity.too.large") {
     return res.status(413).render("error.ejs", { title: "Too large", message: "That form was too large." });
   }
