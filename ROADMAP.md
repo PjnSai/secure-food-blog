@@ -61,7 +61,8 @@ they pass), the same tests inside Docker, a Dockerfile lint and an image scan
 (Trivy), npm audit, Dependabot (npm, actions, Docker), CodeQL code scanning,
 Gitleaks secret scan, dependency review on pull requests, an SBOM, an OWASP ZAP
 baseline scan of a copy of the app started inside the job, OpenSSF Scorecard,
-and a daily check of the live site. How to handle their results:
+a daily check of the live site, and branch protection on `main` (changes only
+through pull requests whose checks pass). How to handle their results:
 `docs/maintenance.md`.
 
 - Outside uptime check (optional, see `docs/maintenance.md`)
@@ -70,7 +71,6 @@ and a daily check of the live site. How to handle their results:
 - Sign the Docker image (cosign, keyless) and publish it to GitHub Container Registry
 - Load test the Docker stack (k6) to check the capacity figures
 - Threat model (OWASP Threat Dragon, STRIDE) and an incident runbook
-- Branch protection on `main`: changes only through pull requests with passing checks
 - Code coverage report in CI (`node --test --experimental-test-coverage`)
 - A staging service (second free Render service + Neon branch) that deploys from a `staging` branch
 - Lint and format checks (ESLint with `eslint-plugin-security`)

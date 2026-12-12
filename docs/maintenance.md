@@ -28,10 +28,11 @@ Steps for each pull request:
    for the words "breaking", "removed" or "security".
 3. Merge it on GitHub ("Squash and merge"). Render then deploys `main` once its
    checks pass.
-4. On your PC, bring the change into your branch before you work on anything
-   else, or your next push will be refused:
+4. On your PC, bring the change into your copy before you start anything
+   else:
 
    ```powershell
+   git switch production
    git pull
    npm ci
    npm test
@@ -57,7 +58,7 @@ so there's no rush.
 4. If something breaks and the fix is small, fix it on that branch and push.
    If not, close the pull request with a comment saying why, and Dependabot
    won't raise that version again. It will raise the next one.
-5. Go back to your branch: `git checkout production`.
+5. Go back to your main copy: `git switch production`, then `git pull`.
 
 New major versions of Node or PostgreSQL are never raised automatically. To
 move Node to a new major version, change all of these together: `NODE_VERSION`
@@ -89,12 +90,42 @@ in `render.yaml` (and on Render), `node-version` in the workflows, the
   fix. If a secret leaked: change it on the service, then on Render. Encryption
   keys: `npm run rotate-keys` (see README).
 
+## How changes reach `main`
+
+`main` is protected on GitHub (Settings > Branches): every change goes through
+a pull request, the `Tests (Node 22)` and `Container build, tests and image
+scan` checks must pass before it can be merged, nobody can bypass that (the
+owner included), and force pushes and deleting `main` are blocked. No approval
+is required, because GitHub doesn't let you approve your own pull request.
+Pushing straight to `main` is refused.
+
+The local branch `production` is your copy of `main`. Each change gets its own
+short-lived branch:
+
+```powershell
+git switch production
+git pull                          # start from the latest main
+git switch -c fix-something       # a short name for the change
+# make the change, npm test, commit
+git push origin fix-something
+```
+
+Then on GitHub: "Compare & pull request" > "Create pull request", wait for
+every check to go green, "Squash and merge" (one tidy commit on `main`), then
+"Delete branch". Render deploys `main` once its checks pass. Back on your PC:
+
+```powershell
+git switch production
+git pull
+git branch -D fix-something       # -D because a squash merge isn't seen as merged locally
+```
+
 ## Making a change safely
 
-1. Pull first: `git pull`.
+1. Start a branch from the latest `main` (see above).
 2. Database change: a new file in `db/migrations/` (next number, safe to run
    twice), the same change in `db/schema.sql`, then apply it to Neon with
-   `npm run migrate` BEFORE pushing code that needs it.
+   `npm run migrate` BEFORE merging the pull request that needs it.
 3. A new limit: one line in `utils/limitConfig.js`, its reason in
    `scripts/limits-doc.js`, then `npm run limits-doc`.
 4. Tests: every new protection gets a test, and the test must fail when the
@@ -103,7 +134,8 @@ in `render.yaml` (and on Render), `node-version` in the workflows, the
 5. `npm test` (all must pass).
 6. Before committing, check no image picked up hidden tool metadata:
    `git diff --stat` should show no image you didn't mean to change.
-7. Commit, `git push origin production:main`, and watch the checks.
+7. Commit, push the branch, open a pull request and merge it when every
+   check is green (see above).
 
 ## Keeping the site awake (optional)
 
